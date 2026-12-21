@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:scroll_to_index/scroll_to_index.dart';
 import '../../../models/topic.dart';
 import '../../../services/screen_track.dart';
@@ -114,11 +114,10 @@ class TopicDetailController extends ChangeNotifier {
   TopicDetailController({
     required this.scrollController,
     required this.screenTrack,
-    required bool trackEnabled,
+    required this._trackEnabled,
     this.onScrolled,
     int? initialPostNumber,
-  }) : _trackEnabled = trackEnabled,
-       _scrollState = TopicScrollState(jumpTargetPostNumber: initialPostNumber);
+  }) : _scrollState = TopicScrollState(jumpTargetPostNumber: initialPostNumber);
 
   // ============ 滚动状态 Getters ============
 

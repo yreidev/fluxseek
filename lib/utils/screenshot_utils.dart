@@ -44,14 +44,14 @@ class ScreenshotUtils {
         debugPrint(
           '[ScreenshotUtils] 直接截图 (${widgetWidth}x$widgetHeight @ $pixelRatio)',
         );
-        return _captureDirectly(boundary, pixelRatio);
+        return await _captureDirectly(boundary, pixelRatio);
       }
 
       // 纹理超限，分块截图拼接，保持原始 pixelRatio
       debugPrint(
         '[ScreenshotUtils] 分块截图 (${widgetWidth}x$widgetHeight @ $pixelRatio)',
       );
-      return _captureInChunks(boundary, pixelRatio);
+      return await _captureInChunks(boundary, pixelRatio);
     } catch (e) {
       debugPrint('[ScreenshotUtils] captureWidget error: $e');
       return null;
@@ -158,9 +158,9 @@ class ScreenshotUtils {
   static Future<bool> saveToGallery(Uint8List bytes, {String? filename}) async {
     try {
       // 检查权限
-      final hasAccess = await Gal.hasAccess();
+      final hasAccess = await Gal.hasPermission();
       if (!hasAccess) {
-        final granted = await Gal.requestAccess();
+        final granted = await Gal.requestPermission();
         if (!granted) {
           return false;
         }

@@ -1,5 +1,5 @@
 import 'package:ai_model_manager/ai_model_manager.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../../widgets/common/dismissible_popup_menu.dart';
 import '../../../l10n/s.dart';
 

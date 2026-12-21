@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../../../../pages/user_profile_page.dart';
 import '../../../../../utils/node_seek_url_parser.dart';
 import 'onebox_base.dart';

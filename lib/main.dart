@@ -3,11 +3,9 @@ import 'dart:io';
 
 import 'package:catcher_2/catcher_2.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:window_manager/window_manager.dart';
 import 'package:flutter_acrylic/flutter_acrylic.dart' as acrylic;
 import 'pages/topics_page.dart';
 import 'pages/data_management_page.dart';
@@ -107,9 +105,8 @@ Future<void> main() async {
     CookieJarService().initialize(),
     CsrfTokenService().init(),
   ];
-  // 桌面平台初始化 window_manager 和 flutter_acrylic
+  // 桌面平台初始化 flutter_acrylic（window_manager 0.7+ 基于 nativeapi 无需初始化）
   if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
-    futures.add(windowManager.ensureInitialized());
     futures.add(acrylic.Window.initialize());
   }
   final results = await Future.wait(futures);
@@ -125,23 +122,21 @@ Future<void> main() async {
           ? acrylic.WindowEffect.mica
           : acrylic.WindowEffect.disabled,
     );
-    final isVisible = await windowManager.isVisible();
-    await windowManager.setPreventClose(true);
+    final window = WindowStateService.instance.currentWindow;
+    final isVisible = window?.isVisible ?? false;
     // 立即开始监听窗口事件，确保在 OnboardingPage/PreheatGate 等
     // MainPage 尚未挂载的阶段也能正常响应窗口关闭
     WindowStateService.instance.startListening();
     if (isVisible) {
       await WindowStateService.instance.attach(prefs);
       if (Platform.isLinux) {
-        await windowManager.focus();
+        window?.focus();
       }
     } else {
-      await windowManager.waitUntilReadyToShow(null, () async {
-        await WindowStateService.instance.restore(prefs);
-        if (Platform.isLinux) {
-          await windowManager.focus();
-        }
-      });
+      await WindowStateService.instance.restore(prefs);
+      if (Platform.isLinux) {
+        window?.focus();
+      }
     }
   }
 
@@ -362,11 +357,7 @@ class MainApp extends ConsumerWidget {
               navigatorObservers: [appRouteObserver],
               title: AppConstants.appName,
               locale: TranslationProvider.of(context).flutterLocale,
-              localizationsDelegates: const [
-                GlobalMaterialLocalizations.delegate,
-                GlobalWidgetsLocalizations.delegate,
-                GlobalCupertinoLocalizations.delegate,
-              ],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
               themeMode: themeState.mode,
               theme: ThemeData(
@@ -451,7 +442,11 @@ class MainApp extends ConsumerWidget {
                   );
                 }
 
-                return result;
+                // 桥接未迁移至 package:material_ui 的第三方组件（如 catcher_2、
+                // flutter_math_fork、extended_nested_scroll_view、octo_image、
+                // flutter_inappwebview）
+                // ignore: deprecated_member_use
+                return MaterialUiCompatibilityBridge(child: result);
               },
               home: const OnboardingGate(child: PreheatGate(child: MainPage())),
             ),

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../common/grain_gradient_background.dart';
 import '../common/skeleton.dart';
 

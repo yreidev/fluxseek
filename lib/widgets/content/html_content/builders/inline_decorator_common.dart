@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 用于标记 spoiler 的特殊字体名称
 const String spoilerMarkerFont = '_SpoilerMarker_';

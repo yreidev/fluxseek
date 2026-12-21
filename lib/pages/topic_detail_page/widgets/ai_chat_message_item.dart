@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:ai_model_manager/ai_model_manager.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
 import 'package:super_clipboard/super_clipboard.dart';
@@ -447,7 +447,8 @@ class AiChatMessageItem extends StatelessWidget {
       return;
     }
     try {
-      final hasAccess = await Gal.hasAccess() || await Gal.requestAccess();
+      final hasAccess =
+          await Gal.hasPermission() || await Gal.requestPermission();
       if (!hasAccess) {
         if (context.mounted) {
           ToastService.showInfo(context.l10n.ai_imageSavePermission);

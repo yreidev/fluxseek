@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../l10n/s.dart';
 import '../widgets/auth/manual_cookie_login_dialog.dart';
 import 'webview_login_page.dart';

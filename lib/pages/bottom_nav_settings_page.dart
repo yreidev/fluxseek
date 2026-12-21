@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -86,7 +86,6 @@ class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
   }
 
   void _onReorder(int oldIndex, int newIndex) {
-    if (newIndex > oldIndex) newIndex -= 1;
     // 首页锁 0 位
     if (_enabledIds[oldIndex] == NavEntryIds.home) return;
     if (newIndex == 0) newIndex = 1;
@@ -311,7 +310,7 @@ class _PreviewBar extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         buildDefaultDragHandles: false,
-        onReorder: onReorder,
+        onReorderItem: onReorder,
         onReorderStart: (_) => HapticFeedback.mediumImpact(),
         onReorderEnd: (_) => HapticFeedback.selectionClick(),
         itemCount: entries.length,

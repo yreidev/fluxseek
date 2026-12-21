@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'dart:async';
 import 'package:fluxseek/l10n/s.dart';
 import 'package:fluxseek/models/tag_search_result.dart';

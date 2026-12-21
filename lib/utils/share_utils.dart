@@ -59,19 +59,20 @@ class ShareUtils {
   static Future<void> _saveFileDialog(XFile file) async {
     final fileName = p.basename(file.path);
     final ext = p.extension(fileName).replaceFirst('.', '');
-
-    final outputPath = await FilePicker.saveFile(
-      dialogTitle: S.current.share_selectSaveLocation,
-      fileName: fileName,
-      type: ext.isNotEmpty ? FileType.custom : FileType.any,
-      allowedExtensions: ext.isNotEmpty ? [ext] : null,
-    );
-
-    if (outputPath == null) return;
+    final extensions = ext.isNotEmpty ? [ext] : null;
 
     try {
-      final sourceFile = File(file.path);
-      await sourceFile.copy(outputPath);
+      final bytes = await File(file.path).readAsBytes();
+      final savedUri = await FilePicker.saveFile(
+        dialogTitle: S.current.share_selectSaveLocation,
+        fileName: fileName,
+        bytes: bytes,
+        darwinOptions: DarwinOptions(saveExtensions: extensions),
+        windowsOptions: WindowsOptions(saveExtensions: extensions),
+        linuxOptions: LinuxOptions(saveExtensions: extensions),
+      );
+
+      if (savedUri == null) return;
       ToastService.show(S.current.share_fileSaved);
     } catch (e) {
       debugPrint('[ShareUtils] saveFile failed: $e');

@@ -184,9 +184,9 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
-    implementation(platform("com.google.firebase:firebase-bom:34.13.0"))
+    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
     implementation("com.google.firebase:firebase-crashlytics-ndk")
     implementation("com.google.firebase:firebase-analytics")
-    implementation("org.json:json:20251224")
-    implementation("androidx.webkit:webkit:1.16.0")
+    implementation("org.json:json:20261213")
+    implementation("androidx.webkit:webkit:1.18.0")
 }

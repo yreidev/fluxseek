@@ -102,11 +102,9 @@ class UpdateService {
 
   UpdateService({
     Dio? dio,
-    SharedPreferences? prefs,
-    Future<String> Function()? currentVersionProvider,
-  }) : _dio = dio ?? Dio(),
-       _prefs = prefs,
-       _currentVersionProvider = currentVersionProvider;
+    this._prefs,
+    this._currentVersionProvider,
+  }) : _dio = dio ?? Dio();
 
   /// 获取自动检查更新设置
   bool getAutoCheckUpdate() {

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../models/topic.dart';
 import '../../pages/topic_detail_page/topic_detail_page.dart';
@@ -429,7 +429,7 @@ class _CollapsibleTopicSummaryState
         // 展开的摘要内容，使用 SizeTransition 优化展开动画
         SizeTransition(
           sizeFactor: _animation,
-          axisAlignment: -1.0, // 从顶部展开
+          alignment: AlignmentDirectional.topCenter, // 从顶部展开
           child: _hasRequested
               ? Padding(
                   padding: const EdgeInsets.only(top: 12),

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../../../l10n/s.dart';
 
 /// 解决方案跳转横幅（仅在主贴显示）

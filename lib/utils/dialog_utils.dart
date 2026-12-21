@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/preferences_provider.dart';
@@ -311,18 +311,14 @@ class _BlurRawDialogRoute<T> extends PopupRoute<T> {
 
   _BlurRawDialogRoute({
     required this.pageBuilder,
-    required bool barrierDismissible,
-    String? barrierLabel,
-    required Color barrierColor,
-    required Duration transitionDuration,
-    RouteTransitionsBuilder? transitionBuilder,
+    required this._barrierDismissible,
+    this._barrierLabel,
+    required this._barrierColor,
+    required this._transitionDuration,
+    this._transitionBuilder,
     super.settings,
     this.enableBlur = false,
-  }) : _barrierDismissible = barrierDismissible,
-       _barrierLabel = barrierLabel,
-       _barrierColor = barrierColor,
-       _transitionDuration = transitionDuration,
-       _transitionBuilder = transitionBuilder;
+  });
 
   @override
   bool get barrierDismissible => _barrierDismissible;

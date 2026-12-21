@@ -6,13 +6,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 class ResilientSecureStorage {
   ResilientSecureStorage({
     FlutterSecureStorage? secureStorage,
-    String fallbackPrefix = '__secure_fallback__',
+    this._fallbackPrefix = '__secure_fallback__',
   }) : _secureStorage =
            secureStorage ??
            const FlutterSecureStorage(
              mOptions: MacOsOptions(usesDataProtectionKeychain: false),
-           ),
-       _fallbackPrefix = fallbackPrefix;
+           );
 
   final FlutterSecureStorage _secureStorage;
   final String _fallbackPrefix;

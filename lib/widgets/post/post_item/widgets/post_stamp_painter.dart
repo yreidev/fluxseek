@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 模拟印章残缺边框的绘制器
 class PostStampPainter extends CustomPainter {

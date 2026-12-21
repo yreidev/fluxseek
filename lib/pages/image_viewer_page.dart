@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:extended_image_lite/extended_image_lite.dart';
 import 'package:jovial_svg/jovial_svg.dart';
 import 'package:gal/gal.dart';
@@ -235,9 +235,9 @@ class _ImageViewerPageState extends State<ImageViewerPage>
 
     try {
       // 检查权限
-      final hasAccess = await Gal.hasAccess();
+      final hasAccess = await Gal.hasPermission();
       if (!hasAccess) {
-        final granted = await Gal.requestAccess();
+        final granted = await Gal.requestPermission();
         if (!granted) {
           if (mounted) {
             ToastService.showInfo(S.current.imageViewer_grantPermission);
@@ -287,7 +287,8 @@ class _ImageViewerPageState extends State<ImageViewerPage>
     if (_isSaving || widget.imageBytes == null) return;
     setState(() => _isSaving = true);
     try {
-      final hasAccess = await Gal.hasAccess() || await Gal.requestAccess();
+      final hasAccess =
+          await Gal.hasPermission() || await Gal.requestPermission();
       if (!hasAccess) {
         if (mounted) {
           ToastService.showInfo(S.current.imageViewer_grantPermission);

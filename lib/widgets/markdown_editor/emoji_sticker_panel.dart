@@ -1,5 +1,4 @@
-import 'package:flutter/material.dart';
-import 'package:phosphor_flutter/phosphor_flutter.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../models/emoji.dart';
 import 'emoji_picker.dart';
@@ -182,8 +181,8 @@ class _EmojiStickerPanelState extends State<EmojiStickerPanel> {
                     _buildTabLabel(
                       theme: theme,
                       icon: _currentPage == 0
-                          ? PhosphorIcons.smileyBlank(PhosphorIconsStyle.fill)
-                          : PhosphorIcons.smileyBlank(PhosphorIconsStyle.bold),
+                          ? Icons.emoji_emotions
+                          : Icons.emoji_emotions_outlined,
                       label: S.current.emoji_tab,
                       selected: _currentPage == 0,
                       width: buttonWidth,
@@ -197,10 +196,8 @@ class _EmojiStickerPanelState extends State<EmojiStickerPanel> {
                     _buildTabLabel(
                       theme: theme,
                       icon: _currentPage == 1
-                          ? PhosphorIcons.smileyMelting(PhosphorIconsStyle.fill)
-                          : PhosphorIcons.smileyMelting(
-                              PhosphorIconsStyle.bold,
-                            ),
+                          ? Icons.sticky_note_2
+                          : Icons.sticky_note_2_outlined,
                       label: S.current.sticker_tab,
                       selected: _currentPage == 1,
                       width: buttonWidth,

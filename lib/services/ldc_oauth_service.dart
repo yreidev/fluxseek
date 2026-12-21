@@ -1,5 +1,5 @@
 import 'package:dio/dio.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:html/parser.dart' as html_parser;
 import 'network/node_seek_dio.dart';
 import 'network/exceptions/oauth_exception.dart';

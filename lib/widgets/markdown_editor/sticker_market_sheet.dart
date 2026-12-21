@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/sticker.dart';
@@ -178,7 +178,7 @@ class _StickerMarketSheetState extends ConsumerState<StickerMarketSheet> {
     return ListView.builder(
       controller: _scrollController,
       padding: const EdgeInsets.symmetric(vertical: 8),
-      cacheExtent: 200,
+      scrollCacheExtent: const ScrollCacheExtent.pixels(200),
       itemExtent: 72,
       itemCount: itemCount,
       itemBuilder: (context, index) {

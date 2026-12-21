@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../../../models/topic.dart';
 import '../../../../services/app_cache_manager.dart';
 import '../../../../utils/font_awesome_helper.dart';

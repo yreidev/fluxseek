@@ -3,4 +3,6 @@ include: package:flutter_lints/flutter.yaml
 analyzer:
   exclude:
     - build/**
-    - packages/flutter_inappwebview_linux/example/**
+    - packages/flutter_inappwebview_linux/**
+    - android/**
+    - linux/**

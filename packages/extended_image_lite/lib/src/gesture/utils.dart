@@ -1,5 +1,5 @@
 import 'dart:math';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../typedef.dart';
 import '../utils.dart';
 import 'slide_page.dart';

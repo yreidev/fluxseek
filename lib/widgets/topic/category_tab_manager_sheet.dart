@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../models/category.dart';
 import '../../providers/nodeseek_providers.dart';
@@ -578,7 +578,7 @@ class _EditContent extends ConsumerWidget {
             buildDefaultDragHandles: false,
             physics: const NeverScrollableScrollPhysics(),
             itemCount: pinnedCategories.length,
-            onReorder: (oldIndex, newIndex) {
+            onReorderItem: (oldIndex, newIndex) {
               ref
                   .read(pinnedCategoriesProvider.notifier)
                   .reorder(oldIndex, newIndex);

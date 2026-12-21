@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:popover/popover.dart';
 import '../html_content_widget.dart';
 
@@ -83,18 +83,20 @@ class _FootnoteRefWidget extends StatelessWidget {
               galleryImages: galleryImages,
             ),
             direction: PopoverDirection.bottom,
-            arrowHeight: 8,
-            arrowWidth: 12,
-            backgroundColor: theme.colorScheme.surfaceContainerHigh,
-            barrierColor: Colors.transparent,
-            radius: 8,
-            shadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.15),
-                blurRadius: 8,
-                offset: const Offset(0, 2),
-              ),
-            ],
+            style: PopoverStyle(
+              arrowHeight: 8,
+              arrowWidth: 12,
+              backgroundColor: theme.colorScheme.surfaceContainerHigh,
+              barrierColor: Colors.transparent,
+              radius: 8,
+              shadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.15),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
           );
         }
       },

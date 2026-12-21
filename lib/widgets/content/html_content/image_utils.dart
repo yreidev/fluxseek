@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:html/parser.dart' as html_parser;
 import '../../../pages/image_viewer_page.dart';
 import '../../../services/nodeseek/node_seek_client.dart';
@@ -25,11 +25,10 @@ class GalleryInfo {
 
   GalleryInfo._({
     required this.originalUrls,
-    required Map<String, int> thumbnailToIndex,
+    required this._thumbnailToIndex,
     List<String?>? filenames,
     Set<String>? spoilerImageUrls,
-  }) : _thumbnailToIndex = thumbnailToIndex,
-       filenames = filenames ?? List.filled(originalUrls.length, null),
+  }) : filenames = filenames ?? List.filled(originalUrls.length, null),
        _spoilerImageUrls = spoilerImageUrls ?? {};
 
   /// 获取指定索引的文件名

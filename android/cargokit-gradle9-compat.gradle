@@ -1,0 +1,19 @@
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
+
+// Gradle 9 移除了 Project.exec(Closure)，但 super_clipboard 0.9.1 传递依赖的
+// cargokit 插件脚本仍在调用 project.exec { ... }。此处通过官方 ExecOperations
+// 仅为对应子工程提供兼容桥接，不改动 pub-cache。
+abstract class CargokitGradle9ExecBridge {
+    @Inject
+    abstract ExecOperations getExecOperations()
+}
+
+def execOps = project.objects.newInstance(CargokitGradle9ExecBridge).execOperations
+project.ext.exec = { Closure closure ->
+    execOps.exec { spec ->
+        def cloned = closure.rehydrate(spec, closure.owner, closure.thisObject)
+        cloned.resolveStrategy = Closure.DELEGATE_FIRST
+        cloned.call()
+    }
+}

@@ -1,3 +1,6 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
+
 allprojects {
     repositories {
         google()
@@ -17,10 +20,33 @@ subprojects {
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
 subprojects {
+    if (name == "irondash_engine_context" || name == "super_native_extensions") {
+        apply(from = rootProject.file("cargokit-gradle9-compat.gradle"))
+    }
     afterEvaluate {
         if (plugins.hasPlugin("com.android.library")) {
-            extensions.configure<com.android.build.api.dsl.LibraryExtension>("android") {
-                compileSdk = 36
+            val libraryExtension =
+                extensions.getByType(com.android.build.api.dsl.LibraryExtension::class.java)
+            if ((libraryExtension.compileSdk ?: 0) < 36) {
+                libraryExtension.compileSdk = 36
+            }
+            if (name == "flutter_avif_android") {
+                // flutter_avif_android 3.1.0 同时包含同包同名的 FlutterAvifPlugin.java 与
+                // 未使用的 FlutterAvifPlugin.kt，AGP 9 启用 Kotlin 编译时会触发重复声明。
+                tasks.withType(KotlinJvmCompile::class.java).configureEach {
+                    enabled = false
+                }
+            } else {
+                tasks.withType(KotlinJvmCompile::class.java).configureEach {
+                    val target = runCatching {
+                        libraryExtension.compileOptions.targetCompatibility
+                    }.getOrNull() ?: return@configureEach
+                    val normalizedTarget =
+                        if (target < JavaVersion.VERSION_1_8) "1.8" else target.toString()
+                    compilerOptions {
+                        jvmTarget.set(JvmTarget.fromTarget(normalizedTarget))
+                    }
+                }
             }
         }
     }

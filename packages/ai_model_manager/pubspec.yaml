@@ -11,19 +11,21 @@ resolution: workspace
 dependencies:
   flutter:
     sdk: flutter
+  material_ui: ^1.14.0
+  cupertino_ui: ^1.1.8
   flutter_riverpod:
   dio:
-  http: ^1.6.0
+  http: ^1.7.0
   flutter_secure_storage:
   shared_preferences:
   path_provider:
   path:
   uuid:
-  jovial_svg: ^1.1.29  # 用于渲染 ModelIcon 中的 brand SVG（CC0 simple-icons 资产）
+  jovial_svg: ^1.1.32  # 用于渲染 ModelIcon 中的 brand SVG（CC0 simple-icons 资产）
   # 直接用各 LLM provider 的官方 SDK，不经过 langchain_dart 抽象层
-  openai_dart: ^5.0.0           # 同时覆盖 Chat Completions + Responses API
-  googleai_dart: ^6.3.0         # Gemini
-  anthropic_sdk_dart: ^2.2.0    # Anthropic + Extended Thinking
+  openai_dart: ^14.0.0           # 同时覆盖 Chat Completions + Responses API
+  googleai_dart: ^14.0.0         # Gemini
+  anthropic_sdk_dart: ^11.0.0    # Anthropic + Extended Thinking
 
 dev_dependencies:
   flutter_test:

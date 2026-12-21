@@ -119,7 +119,7 @@ class NotificationChannelNotifier extends Notifier<void> {
 
         // 仅在通知列表已加载（面板已打开过）时做增量更新，
         // 避免 ref.read() 意外触发 build() 发起 API 请求
-        if (ref.exists(recentNotificationsProvider)) {
+        if (ref.read(recentNotificationsProvider.exists)) {
           final recentState = ref.read(recentNotificationsProvider);
           if (recentState.hasValue) {
             final recentNotifier = ref.read(

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../pages/user_profile_page.dart';
 import '../../services/app_cache_manager.dart';
 import '../../utils/url_helper.dart';

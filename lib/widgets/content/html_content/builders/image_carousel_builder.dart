@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../../../services/app_cache_manager.dart';
 import '../image_utils.dart';
 import 'image_grid_builder.dart';

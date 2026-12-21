@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:fluxseek/l10n/s.dart';
 import 'package:fluxseek/models/category.dart';
 import 'package:fluxseek/utils/font_awesome_helper.dart';

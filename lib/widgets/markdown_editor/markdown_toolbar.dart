@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:file_picker/file_picker.dart';
@@ -880,9 +880,9 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
   /// 选择并上传附件（支持任意文件类型）
   Future<void> _pickAndUploadFile() async {
     try {
-      final result = await FilePicker.pickFiles();
-      if (result == null || result.files.isEmpty) return;
-      final file = result.files.first;
+      final files = await FilePicker.pickFiles();
+      if (files.isEmpty) return;
+      final file = files.first;
       if (file.path == null) return;
 
       setState(() => _uploadingCount++);

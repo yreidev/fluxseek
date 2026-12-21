@@ -259,11 +259,11 @@ class AppConstants {
   }
 
   /// 构建默认 User-Agent（降级方案）
-  /// 版本号对齐 Chrome 131 (2024.11)，避免过旧被 Cloudflare 等拦截
+  /// 版本号对齐 Chrome 159 (2026.12)，避免过旧被 Cloudflare 等拦截
   static String _buildDefaultUserAgent() {
     if (Platform.isAndroid) {
       return 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 '
-          '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+          '(KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36';
     }
     if (Platform.isIOS) {
       return 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) '
@@ -272,7 +272,7 @@ class AppConstants {
     }
     if (Platform.isWindows) {
       return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-          '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+          '(KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
     }
     if (Platform.isMacOS) {
       // macOS 底层是 WKWebView (WebKit)，使用 Safari 风格的 UA 与引擎匹配

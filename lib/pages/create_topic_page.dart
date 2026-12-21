@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fluxseek/widgets/common/loading_spinner.dart';
 import 'package:fluxseek/widgets/markdown_editor/markdown_editor.dart';

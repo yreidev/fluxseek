@@ -10,7 +10,7 @@ import 'package:window_manager/window_manager.dart';
 ///
 /// 保存/恢复窗口的大小、位置和最大化状态。
 /// 通过 [startListening] 监听窗口变化并自动保存（防抖 500ms）。
-class WindowStateService with WindowListener {
+class WindowStateService {
   WindowStateService._();
   static final WindowStateService instance = WindowStateService._();
 
@@ -25,55 +25,74 @@ class WindowStateService with WindowListener {
   Timer? _saveTimer;
   File? _stateFile;
   bool? _isMaximizedCache;
-  bool _isListening = false;
+  Window? _listenedWindow;
+  ListenerId? _listenerId;
+  bool _isClosing = false;
+
+  /// 获取当前主窗口（兼容启动期隐藏窗口场景）
+  Window? get currentWindow {
+    final current = WindowManager.instance.getCurrent();
+    if (current != null) return current;
+    final all = WindowManager.instance.getAll();
+    return all.isEmpty ? null : all.first;
+  }
 
   Future<void> attach(SharedPreferences prefs) async {
     _prefs = prefs;
-    _isMaximizedCache = await windowManager.isMaximized();
+    _isMaximizedCache = currentWindow?.isMaximized ?? false;
   }
 
   /// 恢复上次保存的窗口状态并显示窗口
   Future<void> restore(SharedPreferences prefs) async {
     await attach(prefs);
 
+    final window = currentWindow;
+    if (window == null) return;
+
     final state = await _loadState();
     _isMaximizedCache = state?.isMaximized ?? false;
 
     if (state?.bounds != null) {
-      await windowManager.setBounds(state!.bounds);
+      window.bounds = state!.bounds!.toNative();
     }
     if (state?.isMaximized == true) {
-      await windowManager.maximize();
+      window.maximize();
     }
-    await windowManager.show();
+    window.show();
   }
 
   /// 开始监听窗口变化
   void startListening() {
-    if (_isListening) return;
-    _isListening = true;
-    windowManager.addListener(this);
+    if (_listenerId != null) return;
+    final window = currentWindow;
+    if (window == null) return;
+    _listenedWindow = window;
+    _listenerId = window.addListener(_onWindowEvent);
   }
 
   /// 停止监听并清理资源
   void stopListening() {
     _saveTimer?.cancel();
-    _isListening = false;
-    windowManager.removeListener(this);
+    final listenerId = _listenerId;
+    if (listenerId != null) {
+      _listenedWindow?.removeListener(listenerId);
+    }
+    _listenerId = null;
+    _listenedWindow = null;
   }
 
   /// 立即保存当前窗口状态
   Future<void> save() async {
     try {
+      final window = _listenedWindow ?? currentWindow;
       final file = await _getStateFile();
-      final isMaximized =
-          _isMaximizedCache ?? await windowManager.isMaximized();
+      final isMaximized = _isMaximizedCache ?? window?.isMaximized ?? false;
       Rect? bounds;
       _isMaximizedCache = isMaximized;
 
       // 最大化时不覆盖尺寸和位置，恢复时使用最大化前的值
-      if (!isMaximized) {
-        bounds = await windowManager.getBounds();
+      if (!isMaximized && window != null) {
+        bounds = window.bounds.toRect();
       }
 
       final state = _StoredWindowState(
@@ -94,35 +113,39 @@ class WindowStateService with WindowListener {
     _saveTimer = Timer(const Duration(milliseconds: 500), save);
   }
 
-  @override
-  void onWindowResized() => _scheduleSave();
-
-  @override
-  void onWindowMoved() => _scheduleSave();
-
-  @override
-  void onWindowMaximize() {
-    _isMaximizedCache = true;
-    _scheduleSave();
+  void _onWindowEvent(WindowEvent event) {
+    switch (event) {
+      case WindowResizedEvent():
+      case WindowMovedEvent():
+        _scheduleSave();
+      case WindowMaximizedEvent():
+        _isMaximizedCache = true;
+        _scheduleSave();
+      case WindowRestoredEvent():
+        _isMaximizedCache =
+            (_listenedWindow ?? currentWindow)?.isMaximized ?? false;
+        _scheduleSave();
+      case WindowCloseRequestedEvent(:final request):
+        if (_isClosing) break;
+        request.cancel();
+        unawaited(_handleWindowClose());
+      default:
+        break;
+    }
   }
 
-  @override
-  void onWindowUnmaximize() {
-    _isMaximizedCache = false;
-    _scheduleSave();
-  }
-
-  @override
-  void onWindowClose() async {
+  Future<void> _handleWindowClose() async {
     _saveTimer?.cancel();
+    final window = _listenedWindow ?? currentWindow;
     // 先隐藏窗口，让用户感知上立即关闭，再执行耗时的保存和清理
-    await windowManager.hide();
+    window?.hide();
     try {
       await save();
     } finally {
-      if (!Platform.isMacOS) {
+      if (!Platform.isMacOS && window != null) {
         // macOS: 隐藏即可，Dock 图标可以重新唤起；其他平台需要销毁
-        await windowManager.destroy();
+        _isClosing = true;
+        window.close();
       }
     }
   }

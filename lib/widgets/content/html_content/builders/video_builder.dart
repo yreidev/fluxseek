@@ -1,9 +1,10 @@
 import 'dart:async';
 
 import 'package:chewie/chewie.dart' as lib;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart' as lib;
 import 'package:window_manager/window_manager.dart';
+import '../../../../services/window_state_service.dart';
 
 import '../../../../providers/preferences_provider.dart';
 import '../../../../services/navigation/app_route_observer.dart';
@@ -60,11 +61,13 @@ class ContentVideoPlayer extends StatefulWidget {
 }
 
 class _ContentVideoPlayerState extends State<ContentVideoPlayer>
-    with WidgetsBindingObserver, WindowListener, RouteAware {
+    with WidgetsBindingObserver, RouteAware {
   lib.ChewieController? _controller;
   dynamic _error;
   lib.VideoPlayerController? _vpc;
   bool _didLockLayout = false;
+  Window? _desktopWindow;
+  ListenerId? _windowListenerId;
 
   /// 上层路由（对话框/BottomSheet）弹出时自动暂停视频，
   /// 避免 BackdropFilter 对视频纹理每帧重做高斯模糊造成卡顿。
@@ -94,7 +97,12 @@ class _ContentVideoPlayerState extends State<ContentVideoPlayer>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     if (_isDesktop) {
-      windowManager.addListener(this);
+      _desktopWindow = WindowStateService.instance.currentWindow;
+      _windowListenerId = _desktopWindow?.addListener((event) {
+        if (event is WindowExitedFullScreenEvent) {
+          _onWindowLeaveFullScreen();
+        }
+      });
     }
     _initControllers();
   }
@@ -130,8 +138,10 @@ class _ContentVideoPlayerState extends State<ContentVideoPlayer>
   void dispose() {
     appRouteObserver.unsubscribe(this);
     WidgetsBinding.instance.removeObserver(this);
-    if (_isDesktop) {
-      windowManager.removeListener(this);
+    if (_isDesktop && _windowListenerId != null) {
+      _desktopWindow?.removeListener(_windowListenerId!);
+      _windowListenerId = null;
+      _desktopWindow = null;
     }
     _controller?.removeListener(_onControllerChanged);
     // 释放 LayoutLock（含等待恢复的延迟释放）
@@ -247,8 +257,7 @@ class _ContentVideoPlayerState extends State<ContentVideoPlayer>
     }
   }
 
-  @override
-  void onWindowLeaveFullScreen() {
+  void _onWindowLeaveFullScreen() {
     // 桌面端：窗口退出全屏动画完成，安全释放 LayoutLock
     if (_pendingLockRelease) {
       _pendingLockRelease = false;
@@ -270,7 +279,8 @@ class _ContentVideoPlayerState extends State<ContentVideoPlayer>
       if (_isDesktop) {
         // 延迟到下一帧，确保 chewie 全屏路由已推入后再触发窗口变化
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          windowManager.setFullScreen(true);
+          (_desktopWindow ?? WindowStateService.instance.currentWindow)
+              ?.isFullScreen = true;
         });
       }
     } else if (!isFullScreen && _didLockLayout) {
@@ -280,11 +290,12 @@ class _ContentVideoPlayerState extends State<ContentVideoPlayer>
       // 不立即释放 LayoutLock，等屏幕尺寸恢复后再释放，
       // 防止恢复期间触发布局切换导致控制器被销毁。
       // 移动端：didChangeMetrics 回调中释放
-      // 桌面端：onWindowLeaveFullScreen 回调中释放
+      // 桌面端：_onWindowLeaveFullScreen 回调中释放
       _pendingLockRelease = true;
       if (_isDesktop) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          windowManager.setFullScreen(false);
+          (_desktopWindow ?? WindowStateService.instance.currentWindow)
+              ?.isFullScreen = false;
         });
       }
     }
