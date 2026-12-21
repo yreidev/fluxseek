@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../../models/topic.dart';
+import '../../providers/theme_provider.dart';
 import '../../utils/responsive.dart';
 import 'topic_card.dart';
 import 'topic_preview_dialog.dart';
@@ -17,6 +18,7 @@ Widget buildTopicItem({
   Widget? topWidget,
   Widget? bottomWidget,
   bool showAvatar = true,
+  TopicCardDisplayConfig? displayConfig,
   List<PreviewAction>? previewActions,
 }) {
   Widget child;
@@ -53,6 +55,7 @@ Widget buildTopicItem({
       topWidget: topWidget,
       bottomWidget: bottomWidget,
       showAvatar: showAvatar,
+      displayConfig: displayConfig,
     );
   }
 

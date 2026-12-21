@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../models/topic.dart';
 import '../../models/category.dart';
 import '../../providers/nodeseek_providers.dart';
+import '../../providers/theme_provider.dart';
 import '../../utils/font_awesome_helper.dart';
 import '../../utils/platform_utils.dart';
 import '../../utils/url_helper.dart';
@@ -23,6 +24,7 @@ class TopicCard extends ConsumerWidget {
   final Widget? topWidget;
   final Widget? bottomWidget;
   final bool showAvatar;
+  final TopicCardDisplayConfig? displayConfig;
 
   const TopicCard({
     super.key,
@@ -34,11 +36,15 @@ class TopicCard extends ConsumerWidget {
     this.topWidget,
     this.bottomWidget,
     this.showAvatar = true,
+    this.displayConfig,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final TopicCardDisplayConfig config =
+        displayConfig ??
+        ref.watch(themeProvider.select((s) => s.topicCardConfig));
     final isUnread = topic.unseen || topic.unread > 0;
     // 全部读完：进入过话题且没有未读帖子
     final isFullyRead =
@@ -63,6 +69,30 @@ class TopicCard extends ConsumerWidget {
       faIcon = FontAwesomeHelper.getIcon(parent?.icon);
       logoUrl = parent?.uploadedLogo;
     }
+
+    final useColumnAvatar =
+        showAvatar && config.avatarLayout == TopicCardAvatarLayout.column;
+    final useInlineAvatar =
+        showAvatar && config.avatarLayout == TopicCardAvatarLayout.inline;
+    final titleColor = isUnread
+        ? theme.colorScheme.onSurface
+        : theme.colorScheme.onSurfaceVariant;
+    final titleStyle = theme.textTheme.titleMedium?.copyWith(
+      fontSize: config.titleFontSize,
+      fontWeight: FontWeight.w600,
+      height: 1.3,
+      color: titleColor,
+    );
+    final authorName = _resolveAuthorName(topic);
+    final plainExcerpt = config.showExcerpt
+        ? _plainExcerpt(topic.excerpt)
+        : '';
+    final rightStats = <Widget>[
+      if (config.showViews && topic.views > 0)
+        _buildStat(context, Icons.visibility_outlined, topic.views),
+      if (config.showLikes && topic.likeCount > 0)
+        _buildStat(context, Icons.favorite_border_rounded, topic.likeCount),
+    ];
 
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
@@ -94,15 +124,15 @@ class TopicCard extends ConsumerWidget {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (showAvatar) ...[
-                      // 左侧：楼主头像
+                    if (useColumnAvatar) ...[
+                      // 左侧：楼主头像独立列
                       Padding(
                         padding: const EdgeInsets.only(top: 2),
-                        child: _buildOriginalPosterAvatar(context),
+                        child: _buildOriginalPosterAvatar(context, radius: 17),
                       ),
                       const SizedBox(width: 10),
                     ],
-                    // 右侧：两行内容
+                    // 右侧：标题、可选摘要、元信息行
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -114,16 +144,7 @@ class TopicCard extends ConsumerWidget {
                               Expanded(
                                 child: Text.rich(
                                   TextSpan(
-                                    style: theme.textTheme.titleMedium
-                                        ?.copyWith(
-                                          fontWeight: FontWeight.w600,
-                                          height: 1.3,
-                                          color: isUnread
-                                              ? theme.colorScheme.onSurface
-                                              : theme
-                                                    .colorScheme
-                                                    .onSurfaceVariant,
-                                        ),
+                                    style: titleStyle,
                                     children: [
                                       if (topic.closed)
                                         WidgetSpan(
@@ -136,11 +157,7 @@ class TopicCard extends ConsumerWidget {
                                             child: Icon(
                                               Icons.lock_outline,
                                               size: 16,
-                                              color: isUnread
-                                                  ? theme.colorScheme.onSurface
-                                                  : theme
-                                                        .colorScheme
-                                                        .onSurfaceVariant,
+                                              color: titleColor,
                                             ),
                                           ),
                                         ),
@@ -177,15 +194,7 @@ class TopicCard extends ConsumerWidget {
                                       ...EmojiText.buildEmojiSpans(
                                         context,
                                         topic.title,
-                                        theme.textTheme.titleMedium?.copyWith(
-                                          fontWeight: FontWeight.w600,
-                                          height: 1.3,
-                                          color: isUnread
-                                              ? theme.colorScheme.onSurface
-                                              : theme
-                                                    .colorScheme
-                                                    .onSurfaceVariant,
-                                        ),
+                                        titleStyle,
                                       ),
                                       // 未读蓝点追加在标题末尾
                                       if (topic.unseen)
@@ -214,23 +223,62 @@ class TopicCard extends ConsumerWidget {
                               // 右上角：回复数或未读数
                               Padding(
                                 padding: const EdgeInsets.only(top: 2),
-                                child: _buildReplyOrUnread(context),
+                                child: _buildReplyOrUnread(
+                                  context,
+                                  showReplies: config.showReplies,
+                                ),
                               ),
                             ],
                           ),
 
+                          if (plainExcerpt.isNotEmpty) ...[
+                            const SizedBox(height: 5),
+                            Text(
+                              plainExcerpt,
+                              maxLines: config.maxCollapsedLines,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                                height: 1.35,
+                              ),
+                            ),
+                          ],
+
                           const SizedBox(height: 6),
 
-                          // 第2行：分类+标签（左） + 热度+时间（右）
+                          // 第2行：行内头像/作者/分类+标签（左） + 统计+时间（右）
                           Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                            crossAxisAlignment: CrossAxisAlignment.center,
                             children: [
-                              // 左侧：分类和标签
+                              if (useInlineAvatar) ...[
+                                _buildOriginalPosterAvatar(
+                                  context,
+                                  radius: 10,
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                              // 左侧：作者、分类和标签
                               Expanded(
                                 child: Wrap(
                                   spacing: 6,
                                   runSpacing: 6,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
+                                    if (config.showAuthor &&
+                                        authorName != null &&
+                                        authorName.isNotEmpty)
+                                      Text(
+                                        authorName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                              color: theme
+                                                  .colorScheme
+                                                  .onSurfaceVariant,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                      ),
                                     if (category != null)
                                       CategoryBadge(
                                         category: category,
@@ -238,25 +286,22 @@ class TopicCard extends ConsumerWidget {
                                         logoUrl: logoUrl,
                                         size: BadgeSize.topic,
                                       ),
-                                    ...topic.tags.map(
-                                      (tag) => TagBadge(
-                                        name: tag.name,
-                                        size: BadgeSize.topic,
+                                    if (config.showTags)
+                                      ...topic.tags.map(
+                                        (tag) => TagBadge(
+                                          name: tag.name,
+                                          size: BadgeSize.topic,
+                                        ),
                                       ),
-                                    ),
                                   ],
                                 ),
                               ),
-                              // 右侧：热度 + 时间
+                              // 右侧：浏览量/点赞 + 时间
                               Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  if (topic.likeCount > 0) ...[
-                                    _buildStat(
-                                      context,
-                                      Icons.favorite_border_rounded,
-                                      topic.likeCount,
-                                    ),
+                                  for (final stat in rightStats) ...[
+                                    stat,
                                     const SizedBox(width: 6),
                                     Text(
                                       '·',
@@ -291,7 +336,12 @@ class TopicCard extends ConsumerWidget {
             // 底部附属区域
             if (bottomWidget != null)
               Padding(
-                padding: EdgeInsets.fromLTRB(showAvatar ? 56 : 14, 2, 14, 8),
+                padding: EdgeInsets.fromLTRB(
+                  useColumnAvatar ? 56 : 14,
+                  2,
+                  14,
+                  8,
+                ),
                 child: bottomWidget!,
               ),
           ],
@@ -301,40 +351,71 @@ class TopicCard extends ConsumerWidget {
   }
 
   /// 构建楼主头像
-  Widget _buildOriginalPosterAvatar(BuildContext context) {
+  Widget _buildOriginalPosterAvatar(
+    BuildContext context, {
+    double radius = 17,
+  }) {
     final theme = Theme.of(context);
     // 取第一个 poster（Original Poster）
     if (topic.posters.isNotEmpty) {
       final op = topic.posters.first;
       if (op.user != null) {
-        final avatarUrl = op.user!.getAvatarUrl(size: 68);
+        final hasTemplate = op.user!.avatarTemplate.isNotEmpty;
+        final avatarUrl = hasTemplate
+            ? op.user!.getAvatarUrl(size: (radius * 4).round())
+            : '';
         return SmartAvatar(
           imageUrl: avatarUrl,
-          radius: 17,
+          radius: radius,
           fallbackText: op.user!.username,
+          backgroundColor: hasTemplate
+              ? null
+              : theme.colorScheme.secondaryContainer,
+          foregroundColor: hasTemplate
+              ? null
+              : theme.colorScheme.onSecondaryContainer,
         );
       }
     }
     // fallback：用 lastPosterUsername 首字母
-    if (topic.lastPosterUsername != null) {
+    if (topic.lastPosterUsername != null &&
+        topic.lastPosterUsername!.isNotEmpty) {
       return CircleAvatar(
-        radius: 17,
+        radius: radius,
         backgroundColor: theme.colorScheme.secondaryContainer,
         child: Text(
           topic.lastPosterUsername![0].toUpperCase(),
           style: TextStyle(
-            fontSize: 13,
+            fontSize: radius * 0.76,
             fontWeight: FontWeight.w600,
             color: theme.colorScheme.onSecondaryContainer,
           ),
         ),
       );
     }
-    return const SizedBox(width: 34, height: 34);
+    return SizedBox(width: radius * 2, height: radius * 2);
+  }
+
+  String? _resolveAuthorName(Topic topic) {
+    if (topic.posters.isNotEmpty) {
+      final username = topic.posters.first.user?.username.trim();
+      if (username != null && username.isNotEmpty) return username;
+    }
+    final lastPoster = topic.lastPosterUsername?.trim();
+    if (lastPoster != null && lastPoster.isNotEmpty) return lastPoster;
+    return null;
+  }
+
+  String _plainExcerpt(String? raw) {
+    if (raw == null || raw.isEmpty) return '';
+    return raw
+        .replaceAll(RegExp(r'<[^>]*>'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
   }
 
   /// 回复数/未读数切换
-  Widget _buildReplyOrUnread(BuildContext context) {
+  Widget _buildReplyOrUnread(BuildContext context, {bool showReplies = true}) {
     final theme = Theme.of(context);
     if (topic.unread > 0) {
       // 未读数：主题色圆角徽章
@@ -352,19 +433,19 @@ class TopicCard extends ConsumerWidget {
           ),
         ),
       );
-    } else {
-      // 回复数：带热度颜色
-      final replies = (topic.postsCount - 1).clamp(0, 999999);
-      if (replies <= 0) return const SizedBox.shrink();
-      final heatColor = _replyHeatColor(topic, theme);
-      return _buildStat(
-        context,
-        Icons.chat_bubble_outline_rounded,
-        replies,
-        color: heatColor,
-        bold: heatColor != null,
-      );
     }
+    if (!showReplies) return const SizedBox.shrink();
+    // 回复数：带热度颜色
+    final replies = (topic.postsCount - 1).clamp(0, 999999);
+    if (replies <= 0) return const SizedBox.shrink();
+    final heatColor = _replyHeatColor(topic, theme);
+    return _buildStat(
+      context,
+      Icons.chat_bubble_outline_rounded,
+      replies,
+      color: heatColor,
+      bold: heatColor != null,
+    );
   }
 
   /// 计算 likes/posts 比率

@@ -1,13 +1,176 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ignore: depend_on_referenced_packages
 import 'package:flutter_riverpod/legacy.dart';
+import 'package:m3e_ui/m3e_ui.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../theme/app_theme.dart';
+import '../theme/custom_themes.dart';
+import '../theme/shape_presets.dart';
+import '../theme/theme_registry.dart';
+import '../theme/theme_spec.dart';
 
 /// 内置字体选项
 enum AppFontFamily {
   /// 跟随系统默认字体
   system,
+}
+
+/// 话题卡片头像布局模式
+enum TopicCardAvatarLayout {
+  /// 行内小头像
+  inline,
+
+  /// 左侧独立头像列
+  column,
+}
+
+/// 话题卡片显示配置（不可变值对象 + JSON 持久化）。
+class TopicCardDisplayConfig {
+  final bool showAuthor;
+  final bool showTags;
+  final bool showReplies;
+  final bool showLikes;
+  final bool showViews;
+  final TopicCardAvatarLayout avatarLayout;
+  final double titleFontSize;
+  final bool animatedAvatar;
+  final bool showExcerpt;
+  final int maxCollapsedLines;
+
+  static const double minTitleFontSize = 13.0;
+  static const double maxTitleFontSize = 18.0;
+  static const double defaultTitleFontSize = 15.0;
+
+  static const TopicCardDisplayConfig defaults = TopicCardDisplayConfig();
+
+  const TopicCardDisplayConfig({
+    this.showAuthor = true,
+    this.showTags = true,
+    this.showReplies = true,
+    this.showLikes = true,
+    this.showViews = false,
+    this.avatarLayout = TopicCardAvatarLayout.column,
+    this.titleFontSize = defaultTitleFontSize,
+    this.animatedAvatar = true,
+    this.showExcerpt = false,
+    this.maxCollapsedLines = 2,
+  });
+
+  /// 仅包含离散开关的 key，连续字号滑块拖动时不触发整卡闪烁切换。
+  String get discreteKey => [
+    showAuthor,
+    showTags,
+    showReplies,
+    showLikes,
+    showViews,
+    avatarLayout.name,
+    animatedAvatar,
+    showExcerpt,
+    maxCollapsedLines,
+  ].join('|');
+
+  factory TopicCardDisplayConfig.fromJson(Map<String, dynamic> json) {
+    final layoutRaw = json['avatarLayout'] as String?;
+    final layout = TopicCardAvatarLayout.values.firstWhere(
+      (e) => e.name == layoutRaw,
+      orElse: () => TopicCardAvatarLayout.column,
+    );
+    final rawSize = (json['titleFontSize'] as num?)?.toDouble();
+    final titleFontSize = (rawSize ?? defaultTitleFontSize)
+        .clamp(minTitleFontSize, maxTitleFontSize)
+        .toDouble();
+    final rawLines = (json['maxCollapsedLines'] as num?)?.toInt();
+    final maxCollapsedLines = (rawLines ?? 2).clamp(1, 3);
+
+    return TopicCardDisplayConfig(
+      showAuthor: json['showAuthor'] as bool? ?? true,
+      showTags: json['showTags'] as bool? ?? true,
+      showReplies: json['showReplies'] as bool? ?? true,
+      showLikes: json['showLikes'] as bool? ?? true,
+      showViews: json['showViews'] as bool? ?? false,
+      avatarLayout: layout,
+      titleFontSize: titleFontSize,
+      animatedAvatar: json['animatedAvatar'] as bool? ?? true,
+      showExcerpt: json['showExcerpt'] as bool? ?? false,
+      maxCollapsedLines: maxCollapsedLines,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'showAuthor': showAuthor,
+    'showTags': showTags,
+    'showReplies': showReplies,
+    'showLikes': showLikes,
+    'showViews': showViews,
+    'avatarLayout': avatarLayout.name,
+    'titleFontSize': titleFontSize,
+    'animatedAvatar': animatedAvatar,
+    'showExcerpt': showExcerpt,
+    'maxCollapsedLines': maxCollapsedLines,
+  };
+
+  TopicCardDisplayConfig copyWith({
+    bool? showAuthor,
+    bool? showTags,
+    bool? showReplies,
+    bool? showLikes,
+    bool? showViews,
+    TopicCardAvatarLayout? avatarLayout,
+    double? titleFontSize,
+    bool? animatedAvatar,
+    bool? showExcerpt,
+    int? maxCollapsedLines,
+  }) {
+    return TopicCardDisplayConfig(
+      showAuthor: showAuthor ?? this.showAuthor,
+      showTags: showTags ?? this.showTags,
+      showReplies: showReplies ?? this.showReplies,
+      showLikes: showLikes ?? this.showLikes,
+      showViews: showViews ?? this.showViews,
+      avatarLayout: avatarLayout ?? this.avatarLayout,
+      titleFontSize: titleFontSize != null
+          ? titleFontSize.clamp(minTitleFontSize, maxTitleFontSize).toDouble()
+          : this.titleFontSize,
+      animatedAvatar: animatedAvatar ?? this.animatedAvatar,
+      showExcerpt: showExcerpt ?? this.showExcerpt,
+      maxCollapsedLines: maxCollapsedLines != null
+          ? maxCollapsedLines.clamp(1, 3)
+          : this.maxCollapsedLines,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TopicCardDisplayConfig &&
+          other.showAuthor == showAuthor &&
+          other.showTags == showTags &&
+          other.showReplies == showReplies &&
+          other.showLikes == showLikes &&
+          other.showViews == showViews &&
+          other.avatarLayout == avatarLayout &&
+          other.titleFontSize == titleFontSize &&
+          other.animatedAvatar == animatedAvatar &&
+          other.showExcerpt == showExcerpt &&
+          other.maxCollapsedLines == maxCollapsedLines;
+
+  @override
+  int get hashCode => Object.hash(
+    showAuthor,
+    showTags,
+    showReplies,
+    showLikes,
+    showViews,
+    avatarLayout,
+    titleFontSize,
+    animatedAvatar,
+    showExcerpt,
+    maxCollapsedLines,
+  );
 }
 
 /// App Theme State
@@ -24,6 +187,30 @@ class ThemeState {
   /// 系统动态色原始 primary（由 DynamicColorBuilder 提供）
   final Color? dynamicPrimary;
 
+  /// AMOLED 纯黑深色模式
+  final bool pureBlack;
+
+  /// 无色相中性灰表面（开启时生成式主题切至 minimal）
+  final bool neutralSurface;
+
+  /// Material 3 Expressive 动效与组件形态开关
+  final bool m3eEnabled;
+
+  /// 当前选中的主题 ID（见 [ThemeRegistry]）
+  final String selectedThemeId;
+
+  /// 按主题族 ID 记忆的强调色 ID（或 `#RRGGBB` 自定义强调色）
+  final Map<String, String> themeAccents;
+
+  /// 圆角风格覆盖（null 表示跟随当前主题推荐）
+  final ShapePreset? shapeOverride;
+
+  /// 用户自定义 / 导入的主题列表
+  final List<ThemeSpec> customThemes;
+
+  /// 话题卡片显示配置
+  final TopicCardDisplayConfig topicCardConfig;
+
   const ThemeState({
     required this.mode,
     required this.seedColor,
@@ -32,6 +219,14 @@ class ThemeState {
     this.schemeVariant = DynamicSchemeVariant.tonalSpot,
     this.customColors = const [],
     this.dynamicPrimary,
+    this.pureBlack = false,
+    this.neutralSurface = false,
+    this.m3eEnabled = true,
+    this.selectedThemeId = ThemeRegistry.materialId,
+    this.themeAccents = const {},
+    this.shapeOverride,
+    this.customThemes = const [],
+    this.topicCardConfig = TopicCardDisplayConfig.defaults,
   });
 
   /// 获取实际用于 ThemeData 的 fontFamily 字符串
@@ -42,6 +237,45 @@ class ThemeState {
     }
   }
 
+  /// 当前生效的主题定义；若原主题已删除则回退 Material。
+  ThemeSpec get activeThemeSpec {
+    final spec = ThemeRegistry.byId(selectedThemeId);
+    if (neutralSurface && spec.id == ThemeRegistry.materialId) {
+      return ThemeRegistry.minimal;
+    }
+    return spec;
+  }
+
+  /// 当前主题族记忆的强调色 ID（固定配色主题用）。
+  String? get activeAccentId => themeAccents[activeThemeSpec.familyId];
+
+  /// 当前生效的圆角预设。
+  ShapePreset get effectiveShape => shapeOverride ?? activeThemeSpec.shape;
+
+  /// 当前生效的圆角 token。
+  UiShapes get effectiveShapes => effectiveShape.shapes;
+
+  /// 有效种子色（动态色优先）。
+  Color get effectiveSeedColor =>
+      useDynamicColor ? (dynamicPrimary ?? seedColor) : seedColor;
+
+  /// 便捷构建当前状态对应的明暗两套 [ThemeData]。
+  /// [fontFamilyFallback] 保持由调用方传入 `SystemChineseFont.fontFamilyFallback`。
+  ({ThemeData light, ThemeData dark}) buildThemes({
+    List<String>? fontFamilyFallback,
+  }) => buildLightAndDarkThemes(
+    spec: activeThemeSpec,
+    mode: mode,
+    pureBlack: pureBlack,
+    seedColor: effectiveSeedColor,
+    schemeVariant: schemeVariant,
+    m3eEnabled: m3eEnabled,
+    accentId: activeAccentId,
+    shapeOverride: shapeOverride,
+    fontFamily: fontFamilyName,
+    fontFamilyFallback: fontFamilyFallback,
+  );
+
   ThemeState copyWith({
     ThemeMode? mode,
     Color? seedColor,
@@ -50,6 +284,16 @@ class ThemeState {
     DynamicSchemeVariant? schemeVariant,
     List<Color>? customColors,
     Color? dynamicPrimary,
+    bool clearDynamicPrimary = false,
+    bool? pureBlack,
+    bool? neutralSurface,
+    bool? m3eEnabled,
+    String? selectedThemeId,
+    Map<String, String>? themeAccents,
+    ShapePreset? shapeOverride,
+    bool clearShapeOverride = false,
+    List<ThemeSpec>? customThemes,
+    TopicCardDisplayConfig? topicCardConfig,
   }) {
     return ThemeState(
       mode: mode ?? this.mode,
@@ -58,7 +302,19 @@ class ThemeState {
       fontFamily: fontFamily ?? this.fontFamily,
       schemeVariant: schemeVariant ?? this.schemeVariant,
       customColors: customColors ?? this.customColors,
-      dynamicPrimary: dynamicPrimary ?? this.dynamicPrimary,
+      dynamicPrimary: clearDynamicPrimary
+          ? null
+          : (dynamicPrimary ?? this.dynamicPrimary),
+      pureBlack: pureBlack ?? this.pureBlack,
+      neutralSurface: neutralSurface ?? this.neutralSurface,
+      m3eEnabled: m3eEnabled ?? this.m3eEnabled,
+      selectedThemeId: selectedThemeId ?? this.selectedThemeId,
+      themeAccents: themeAccents ?? this.themeAccents,
+      shapeOverride: clearShapeOverride
+          ? null
+          : (shapeOverride ?? this.shapeOverride),
+      customThemes: customThemes ?? this.customThemes,
+      topicCardConfig: topicCardConfig ?? this.topicCardConfig,
     );
   }
 }
@@ -71,6 +327,14 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
   static const String _fontFamilyKey = 'font_family';
   static const String _schemeVariantKey = 'scheme_variant';
   static const String _customColorsKey = 'custom_colors';
+  static const String _pureBlackKey = 'theme_pure_black';
+  static const String _neutralSurfaceKey = 'theme_neutral_surface';
+  static const String _m3eEnabledKey = 'theme_m3e_enabled';
+  static const String _selectedThemeIdKey = 'selected_theme_id';
+  static const String _themeAccentsKey = 'theme_accents';
+  static const String _shapeOverrideKey = 'theme_shape_override';
+  static const String _topicCardConfigKey = 'topic_card_display_config';
+
   final SharedPreferences _prefs;
 
   // Preset Colors
@@ -110,8 +374,8 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
     final useDynamicColor = prefs.getBool(_dynamicColorKey) ?? false;
 
     // Load Font Family. Legacy "miSans" values are intentionally treated as
-    // system to keep Android release APKs lean.
-    final fontFamily = AppFontFamily.system;
+    // system to keep release bundles lean.
+    const fontFamily = AppFontFamily.system;
 
     // Load Scheme Variant
     final savedVariant = prefs.getString(_schemeVariantKey);
@@ -127,9 +391,58 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
     final savedCustomColors = prefs.getStringList(_customColorsKey) ?? [];
     final customColors = savedCustomColors
         .map((s) => int.tryParse(s))
-        .where((v) => v != null)
-        .map((v) => Color(v!))
+        .whereType<int>()
+        .map(Color.new)
         .toList();
+
+    // Load Custom Themes & register immediately before resolving selectedThemeId
+    final customThemes = CustomThemes.decode(
+      prefs.getString(CustomThemes.prefsKey),
+    );
+    ThemeRegistry.setCustom(customThemes);
+
+    // Load Extended Theme Settings
+    final pureBlack = prefs.getBool(_pureBlackKey) ?? false;
+    final neutralSurface = prefs.getBool(_neutralSurfaceKey) ?? false;
+    final m3eEnabled = prefs.getBool(_m3eEnabledKey) ?? true;
+
+    final rawThemeId = prefs.getString(_selectedThemeIdKey);
+    final selectedThemeId = rawThemeId != null
+        ? ThemeRegistry.byId(rawThemeId).id
+        : (neutralSurface
+              ? ThemeRegistry.minimalId
+              : ThemeRegistry.materialId);
+
+    Map<String, String> themeAccents = const {};
+    final rawAccents = prefs.getString(_themeAccentsKey);
+    if (rawAccents != null && rawAccents.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawAccents);
+        if (decoded is Map) {
+          themeAccents = {
+            for (final e in decoded.entries)
+              if (e.key is String && e.value is String)
+                e.key as String: e.value as String,
+          };
+        }
+      } catch (_) {}
+    }
+
+    final rawShape = prefs.getString(_shapeOverrideKey);
+    final shapeOverride = rawShape == null
+        ? null
+        : ShapePreset.values.asNameMap()[rawShape];
+
+    TopicCardDisplayConfig topicCardConfig = TopicCardDisplayConfig.defaults;
+    final rawCardConfig = prefs.getString(_topicCardConfigKey);
+    if (rawCardConfig != null && rawCardConfig.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawCardConfig);
+        if (decoded is Map<String, dynamic>) {
+          topicCardConfig = TopicCardDisplayConfig.fromJson(decoded);
+        }
+      } catch (_) {}
+    }
 
     return ThemeState(
       mode: mode,
@@ -138,6 +451,14 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
       fontFamily: fontFamily,
       schemeVariant: schemeVariant,
       customColors: customColors,
+      pureBlack: pureBlack,
+      neutralSurface: neutralSurface,
+      m3eEnabled: m3eEnabled,
+      selectedThemeId: selectedThemeId,
+      themeAccents: themeAccents,
+      shapeOverride: shapeOverride,
+      customThemes: List.unmodifiable(customThemes),
+      topicCardConfig: topicCardConfig,
     );
   }
 
@@ -165,7 +486,10 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
 
   void setDynamicPrimary(Color? color) {
     if (state.dynamicPrimary != color) {
-      state = state.copyWith(dynamicPrimary: color);
+      state = state.copyWith(
+        dynamicPrimary: color,
+        clearDynamicPrimary: color == null,
+      );
     }
   }
 
@@ -185,7 +509,6 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
         .where((c) => c.toARGB32() != color.toARGB32())
         .toList();
     state = state.copyWith(customColors: newColors);
-    // 如果删除的正好是当前选中色，回退到默认蓝色
     if (state.seedColor.toARGB32() == color.toARGB32() &&
         !state.useDynamicColor) {
       await setSeedColor(Colors.blue);
@@ -206,6 +529,153 @@ class ThemeNotifier extends StateNotifier<ThemeState> {
       case AppFontFamily.system:
         await _prefs.setString(_fontFamilyKey, 'system');
     }
+  }
+
+  Future<void> setPureBlack(bool value) async {
+    state = state.copyWith(pureBlack: value);
+    await _prefs.setBool(_pureBlackKey, value);
+  }
+
+  Future<void> setNeutralSurface(bool value) async {
+    final active = state.activeThemeSpec;
+    final nextThemeId = active.isGenerated
+        ? (value ? ThemeRegistry.minimalId : ThemeRegistry.materialId)
+        : state.selectedThemeId;
+    state = state.copyWith(
+      neutralSurface: value,
+      selectedThemeId: nextThemeId,
+    );
+    await _prefs.setBool(_neutralSurfaceKey, value);
+    await _prefs.setString(_selectedThemeIdKey, nextThemeId);
+  }
+
+  Future<void> setM3eEnabled(bool value) async {
+    state = state.copyWith(m3eEnabled: value);
+    await _prefs.setBool(_m3eEnabledKey, value);
+  }
+
+  Future<void> setSelectedTheme(String themeId) async {
+    final resolved = ThemeRegistry.byId(themeId);
+    final nextNeutral = resolved.isGenerated
+        ? resolved.surface == GeneratedSurface.neutral
+        : state.neutralSurface;
+    state = state.copyWith(
+      selectedThemeId: resolved.id,
+      neutralSurface: nextNeutral,
+    );
+    await _prefs.setString(_selectedThemeIdKey, resolved.id);
+    await _prefs.setBool(_neutralSurfaceKey, nextNeutral);
+  }
+
+  Future<void> setThemeAccent(String familyId, String? accentId) async {
+    final updated = Map<String, String>.from(state.themeAccents);
+    if (accentId == null || accentId.isEmpty) {
+      updated.remove(familyId);
+    } else {
+      updated[familyId] = accentId;
+    }
+    state = state.copyWith(themeAccents: Map.unmodifiable(updated));
+    await _prefs.setString(_themeAccentsKey, jsonEncode(updated));
+  }
+
+  Future<void> setShapeOverride(ShapePreset? preset) async {
+    state = state.copyWith(
+      shapeOverride: preset,
+      clearShapeOverride: preset == null,
+    );
+    if (preset == null) {
+      await _prefs.remove(_shapeOverrideKey);
+    } else {
+      await _prefs.setString(_shapeOverrideKey, preset.name);
+    }
+  }
+
+  Future<void> setTopicCardConfig(TopicCardDisplayConfig config) async {
+    state = state.copyWith(topicCardConfig: config);
+    await _prefs.setString(_topicCardConfigKey, jsonEncode(config.toJson()));
+  }
+
+  Future<ThemeSpec> saveCustomTheme(ThemeSpec spec) async {
+    final normalized = spec.copyWith(
+      group: ThemeGroup.custom,
+      clearFamily: true,
+    );
+    final updated = [...state.customThemes];
+    final idx = updated.indexWhere((t) => t.id == normalized.id);
+    if (idx >= 0) {
+      updated[idx] = normalized;
+    } else {
+      updated.add(normalized);
+    }
+    ThemeRegistry.setCustom(updated);
+    state = state.copyWith(customThemes: List.unmodifiable(updated));
+    await _prefs.setString(CustomThemes.prefsKey, CustomThemes.encode(updated));
+    return normalized;
+  }
+
+  Future<void> deleteCustomTheme(String id) async {
+    final updated = state.customThemes.where((t) => t.id != id).toList();
+    ThemeRegistry.setCustom(updated);
+    final deletedActive = state.selectedThemeId == id;
+    final nextThemeId = deletedActive
+        ? ThemeRegistry.materialId
+        : state.selectedThemeId;
+    state = state.copyWith(
+      customThemes: List.unmodifiable(updated),
+      selectedThemeId: nextThemeId,
+      neutralSurface: deletedActive ? false : state.neutralSurface,
+    );
+    await _prefs.setString(CustomThemes.prefsKey, CustomThemes.encode(updated));
+    if (deletedActive) {
+      await _prefs.setString(_selectedThemeIdKey, nextThemeId);
+      await _prefs.setBool(_neutralSurfaceKey, false);
+    }
+  }
+
+  Future<ThemeSpec> importCustomTheme(
+    String rawJson, {
+    bool selectAfterImport = true,
+  }) async {
+    final existingIds = {for (final s in ThemeRegistry.all) s.id};
+    final imported = CustomThemes.importFrom(rawJson, existingIds: existingIds);
+    final saved = await saveCustomTheme(imported);
+    if (selectAfterImport) {
+      await setSelectedTheme(saved.id);
+    }
+    return saved;
+  }
+
+  String exportCustomTheme(ThemeSpec spec) => CustomThemes.export(spec);
+
+  /// 重置外观选项至默认值（保留用户已保存的自定义主题，避免误删创作内容）。
+  Future<void> resetAppearance() async {
+    state = state.copyWith(
+      mode: ThemeMode.system,
+      seedColor: Colors.blue,
+      useDynamicColor: false,
+      schemeVariant: DynamicSchemeVariant.tonalSpot,
+      pureBlack: false,
+      neutralSurface: false,
+      m3eEnabled: true,
+      selectedThemeId: ThemeRegistry.materialId,
+      themeAccents: const {},
+      clearShapeOverride: true,
+      topicCardConfig: TopicCardDisplayConfig.defaults,
+    );
+    await _prefs.setString(_themeModeKey, 'system');
+    await _prefs.setInt(_seedColorKey, Colors.blue.toARGB32());
+    await _prefs.setBool(_dynamicColorKey, false);
+    await _prefs.setString(
+      _schemeVariantKey,
+      DynamicSchemeVariant.tonalSpot.name,
+    );
+    await _prefs.setBool(_pureBlackKey, false);
+    await _prefs.setBool(_neutralSurfaceKey, false);
+    await _prefs.setBool(_m3eEnabledKey, true);
+    await _prefs.setString(_selectedThemeIdKey, ThemeRegistry.materialId);
+    await _prefs.remove(_themeAccentsKey);
+    await _prefs.remove(_shapeOverrideKey);
+    await _prefs.remove(_topicCardConfigKey);
   }
 }
 
