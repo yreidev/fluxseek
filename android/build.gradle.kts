@@ -19,16 +19,32 @@ subprojects {
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
+
+// Gradle 9 与 compileSdk 37 (android-37.0) 下的 cargokit 兼容桥接
+apply(from = rootProject.file("cargokit-gradle9-compat.gradle"))
+
+// 部分插件仅根据 AGP 版本判断内置 Kotlin 是否可用，忽略应用显式关闭它。
+// 当 android.builtInKotlin=false 且子库含 Kotlin 源码时，自动补齐 KGP。
 subprojects {
-    if (name == "irondash_engine_context" || name == "super_native_extensions") {
-        apply(from = rootProject.file("cargokit-gradle9-compat.gradle"))
+    plugins.withId("com.android.library") {
+        if (providers.gradleProperty("android.builtInKotlin").orNull == "false" &&
+            !fileTree("src").matching { include("**/*.kt") }.isEmpty
+        ) {
+            pluginManager.apply("org.jetbrains.kotlin.android")
+        }
     }
+}
+
+subprojects {
     afterEvaluate {
         if (plugins.hasPlugin("com.android.library")) {
             val libraryExtension =
                 extensions.getByType(com.android.build.api.dsl.LibraryExtension::class.java)
-            if ((libraryExtension.compileSdk ?: 0) < 36) {
-                libraryExtension.compileSdk = 36
+            val appCompileSdk = rootProject.project(":app")
+                .extensions.getByType(com.android.build.api.dsl.ApplicationExtension::class.java)
+                .compileSdk ?: 36
+            if ((libraryExtension.compileSdk ?: 0) < appCompileSdk) {
+                libraryExtension.compileSdk = appCompileSdk
             }
             if (name == "flutter_avif_android") {
                 // flutter_avif_android 3.1.0 同时包含同包同名的 FlutterAvifPlugin.java 与

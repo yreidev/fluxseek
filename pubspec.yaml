@@ -65,9 +65,7 @@ dependencies:
     path: packages/ai_model_manager
   paper_shaders:
     path: packages/paper_shaders
-  # 23.x 要求 Android compileSdk 37 (android-37.0)，会被 super_clipboard 0.9.1
-  # 传递依赖的 irondash_engine_context cargokit 整数解析器拦截，暂锁定 22.x 最新版。
-  flutter_local_notifications: ^22.3.3
+  flutter_local_notifications: ^23.2.0
   jovial_svg: ^1.1.32
   html: ^0.15.8
   dio_smart_retry: ^7.0.1

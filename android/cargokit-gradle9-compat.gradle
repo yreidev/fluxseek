@@ -1,19 +1,36 @@
 import javax.inject.Inject
 import org.gradle.process.ExecOperations
+import org.gradle.util.GradleVersion
 
-// Gradle 9 移除了 Project.exec(Closure)，但 super_clipboard 0.9.1 传递依赖的
-// cargokit 插件脚本仍在调用 project.exec { ... }。此处通过官方 ExecOperations
-// 仅为对应子工程提供兼容桥接，不改动 pub-cache。
-abstract class CargokitGradle9ExecBridge {
+abstract class FluxseekCargoKitExec {
     @Inject
     abstract ExecOperations getExecOperations()
 }
 
-def execOps = project.objects.newInstance(CargokitGradle9ExecBridge).execOperations
-project.ext.exec = { Closure closure ->
-    execOps.exec { spec ->
-        def cloned = closure.rehydrate(spec, closure.owner, closure.thisObject)
-        cloned.resolveStrategy = Closure.DELEGATE_FIRST
-        cloned.call()
+// Gradle 9 移除了 Project.exec(Closure)，且 super_clipboard 0.9.1 传递依赖的
+// cargokit 插件脚本按旧格式从 android-37 提取整数（AGP 9.3+ 返回 android-37.0）。
+// 仅对实际应用 CargoKitPlugin 的子工程提供兼容桥接，不修改 ~/.pub-cache。
+if (GradleVersion.current() >= GradleVersion.version('9.0')) {
+    subprojects { child ->
+        child.plugins.all { plugin ->
+            if (plugin.class.name == 'CargoKitPlugin') {
+                def android = rootProject.project(':app').extensions.getByName('android')
+                def sdk = android.compileSdkVersion
+                if (sdk ==~ /android-\d+\.0/) {
+                    def originalMetaClass = android.getMetaClass()
+                    def legacySdk = sdk.substring(0, sdk.lastIndexOf('.'))
+                    android.metaClass.getCompileSdkVersion = { -> legacySdk }
+                    child.gradle.projectsEvaluated {
+                        android.setMetaClass(originalMetaClass)
+                    }
+                }
+                def executor = child.objects.newInstance(FluxseekCargoKitExec)
+                child.ext.exec = { Closure configure ->
+                    executor.execOperations.exec { spec ->
+                        child.configure(spec, configure)
+                    }
+                }
+            }
+        }
     }
 }

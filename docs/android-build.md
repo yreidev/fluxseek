@@ -19,9 +19,10 @@
   - `android.builtInKotlin=false`
   - `android.newDsl=false`
 - 不要直接修改 `~/.pub-cache` 内的插件文件；插件兼容性问题统一在根 `android/build.gradle.kts` 与 `android/cargokit-gradle9-compat.gradle` 中治理：
-  - `cargokit`（来自 `super_clipboard` 传递依赖）在 Gradle 9 下通过 `ExecOperations` 桥接已移除的 `project.exec`。
+  - `cargokit`（来自 `super_clipboard` 传递依赖）在 Gradle 9 下通过 `ExecOperations` 桥接已移除的 `project.exec`；在 `compileSdk 37`（AGP 9.3+ 返回 `android-37.0`）下通过临时 Groovy `metaClass` 将其映射为 `android-37`，并在 `projectsEvaluated` 后恢复。
+  - 当 `android.builtInKotlin=false` 且 `com.android.library` 子库包含 `src/**/*.kt` 时，根 Gradle 自动补齐 `org.jetbrains.kotlin.android` 插件（按源码判断，不维护包名列表）。
   - `flutter_avif_android 3.1.0` 同时包含同包同名的 `FlutterAvifPlugin.java` 与未使用的 `FlutterAvifPlugin.kt`，需禁用其 Kotlin 编译任务避免重复声明。
-  - `com.android.library` 子项目若 `compileSdk` 低于 `:app`，在根 Gradle 脚本中抬升至下限，避免 `checkReleaseAarMetadata` 失败（不要强行降级已高于下限的插件）。
+  - `com.android.library` 子项目若 `compileSdk` 低于 `:app`（当前 `:app` 为 `maxOf(flutter.compileSdkVersion, 37)`），在根 Gradle 脚本中抬升至 `:app` 的 `compileSdk`，避免 `checkReleaseAarMetadata` 失败（不要强行降级已高于下限的插件）。
   - 为 `com.android.library` 子项目的 `KotlinJvmCompile` 对齐 `compileOptions.targetCompatibility`。
 - 16 GiB 内存开发机必须保留 `android/gradle.properties` 中的内存与并发上限：
   - `org.gradle.jvmargs=-Xmx3G -XX:MaxMetaspaceSize=1G -XX:ReservedCodeCacheSize=256m`
