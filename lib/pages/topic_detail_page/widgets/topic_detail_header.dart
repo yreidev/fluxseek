@@ -23,12 +23,16 @@ class TopicDetailHeader extends ConsumerWidget {
   /// 跳转到当前话题的指定帖子
   final void Function(int postNumber)? onJumpToPost;
 
+  /// 打开首帖纯净阅读模式
+  final VoidCallback? onOpenPureReading;
+
   const TopicDetailHeader({
     super.key,
     required this.detail,
     this.headerKey,
     this.onNotificationLevelChanged,
     this.onJumpToPost,
+    this.onOpenPureReading,
   });
 
   @override
@@ -221,6 +225,22 @@ class TopicDetailHeader extends ConsumerWidget {
                   ],
                 ),
               ),
+              if (onOpenPureReading != null)
+                TextButton.icon(
+                  onPressed: onOpenPureReading,
+                  icon: const Icon(Icons.auto_stories_outlined, size: 15),
+                  label: Text(context.l10n.topicReader_pureMode),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    textStyle: theme.textTheme.labelSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
             ],
           ),
 

@@ -47,7 +47,10 @@ import '../../widgets/content/html_content/chunked/chunked_html_content.dart';
 import '../../widgets/content/html_content/html_content_widget.dart';
 import '../../providers/nested_topic_provider.dart';
 import 'controllers/topic_detail_controller.dart';
+import 'widgets/inline_quick_reply_sheet.dart';
 import 'widgets/nested_post_list.dart';
+import 'widgets/pure_reading_page.dart';
+import 'widgets/topic_bottom_bar.dart';
 import 'widgets/topic_detail_overlay.dart';
 import 'widgets/topic_post_list.dart';
 import 'widgets/topic_detail_header.dart';
@@ -126,6 +129,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   // UI State
   final GlobalKey _headerKey = GlobalKey();
   final GlobalKey _centerKey = GlobalKey();
+  final GlobalKey _replyEntryKey = GlobalKey();
+  late final QuickReplySessionController _quickReplySession;
+  bool _autoHideBottomBar = true;
   bool _hasFirstPost = false;
   bool _isCheckTitleVisibilityScheduled = false;
   bool _isRefreshing = false;
@@ -242,6 +248,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
 
     _controller.scrollController.addListener(_onScroll);
     _pageController = PageController(initialPage: 0);
+    _quickReplySession = QuickReplySessionController(topicId: widget.topicId);
+    unawaited(_quickReplySession.ensureDraftLoaded());
+    unawaited(_loadBottomBarPrefs());
 
     if (widget.initialTitle?.isNotEmpty == true) {
       _recordBrowsingHistory(widget.initialTitle!);
@@ -415,6 +424,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     _searchFocusNode.dispose();
     _pageController.dispose();
     _currentPageNotifier.dispose();
+    _quickReplySession.dispose();
     _controller.scrollController.removeListener(_onScroll);
     _screenTrack.stop();
     _controller.dispose();
@@ -841,6 +851,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
               _shareTopic();
             case 'share_image':
               _shareAsImage();
+            case 'share_multi_image':
+              _shareMultiPostImage(detail);
+            case 'pure_reading':
+              _openPureReading(detail);
             case 'export':
               _showExportSheet();
             case 'open_in_browser':
@@ -968,6 +982,37 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 ],
               ),
             ),
+          if (!detail.isPrivateMessage)
+            PopupMenuItem(
+              value: 'share_multi_image',
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.collections_outlined,
+                    size: 20,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
+                  const SizedBox(width: 12),
+                  Text(context.l10n.topicReader_multiPostShare),
+                ],
+              ),
+            ),
+          PopupMenuItem(
+            value: 'pure_reading',
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.auto_stories_outlined,
+                  size: 20,
+                  color: Theme.of(context).colorScheme.onSurface,
+                ),
+                const SizedBox(width: 12),
+                Text(context.l10n.topicReader_pureMode),
+              ],
+            ),
+          ),
           PopupMenuItem(
             value: 'export',
             child: Row(
@@ -1053,12 +1098,120 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     ];
   }
 
+  Future<void> _loadBottomBarPrefs() async {
+    final autoHide = await TopicBottomBarPrefs.loadAutoHide();
+    if (!mounted) return;
+    if (_autoHideBottomBar != autoHide) {
+      setState(() => _autoHideBottomBar = autoHide);
+    }
+  }
+
+  void _handleAutoHideChanged(bool enabled) {
+    setState(() => _autoHideBottomBar = enabled);
+    unawaited(TopicBottomBarPrefs.saveAutoHide(enabled));
+  }
+
+  void _openPureReading(TopicDetail detail) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PureReadingPage(detail: detail),
+      ),
+    );
+  }
+
+  void _shareMultiPostImage(TopicDetail detail) {
+    ShareImagePreview.showMultiSelect(context, detail);
+  }
+
+  void _handleQuickReplyTap(TopicDetail detail, bool isLoggedIn) {
+    if (!isLoggedIn) {
+      unawaited(_handleReply(null));
+      return;
+    }
+    if (detail.closed) return;
+    _quickReplySession.open();
+  }
+
+  Future<Post?> _handleQuickReplySubmit(
+    String content,
+    Post? replyToPost,
+  ) async {
+    final params = _params;
+    final notifier = ref.read(topicDetailProvider(params).notifier);
+    final wasAtBottom = !notifier.hasMoreAfter;
+
+    final newPost = await NodeSeekClient().createReply(
+      topicId: widget.topicId,
+      raw: content,
+      replyToPostNumber: replyToPost?.postNumber,
+    );
+    if (!mounted) return newPost;
+    _updateNestedViewAfterReply(newPost);
+    final addedToView = notifier.addPost(newPost, wasAtBottom: wasAtBottom);
+    if (addedToView) {
+      _scrollAfterKeyboardDismiss(newPost.postNumber);
+    } else {
+      ToastService.show(
+        S.current.post_replySent,
+        type: ToastType.success,
+        actionLabel: S.current.post_replySentAction,
+        onAction: () => _scrollToPost(newPost.postNumber),
+      );
+    }
+    return newPost;
+  }
+
+  Future<void> _handleQuickReplyExpand(
+    QuickReplyExpansionPayload payload,
+    TopicDetail detail,
+  ) async {
+    final params = _params;
+    final notifier = ref.read(topicDetailProvider(params).notifier);
+    final wasAtBottom = !notifier.hasMoreAfter;
+    _quickReplySession.close(persist: true);
+
+    final newPost = await showReplySheet(
+      context: context,
+      topicId: widget.topicId,
+      categoryId: detail.categoryId,
+      replyToPost: payload.replyToPost,
+      initialContent: payload.text,
+      isPrivateMessageTopic: detail.isPrivateMessage,
+      shortcutSurface: const ShortcutSurfaceConfig(
+        id: ShortcutSurfaceIds.replyComposer,
+        triggerAction: ShortcutAction.replyTopic,
+        repeatActions: ShortcutSurfaceActionSets.replyComposerTriggers,
+      ),
+    );
+
+    if (newPost != null && mounted) {
+      await _quickReplySession.clearDraft();
+      _updateNestedViewAfterReply(newPost);
+      final addedToView = notifier.addPost(newPost, wasAtBottom: wasAtBottom);
+      if (addedToView) {
+        _scrollAfterKeyboardDismiss(newPost.postNumber);
+      } else {
+        ToastService.show(
+          S.current.post_replySent,
+          type: ToastType.success,
+          actionLabel: S.current.post_replySentAction,
+          onAction: () => _scrollToPost(newPost.postNumber),
+        );
+      }
+    }
+  }
+
   void _showTimelineSheet(TopicDetail detail) {
     showTopicTimelineSheet(
       context: context,
       currentIndex: _controller.currentVisibleStreamIndex,
       stream: detail.postStream.stream,
       onJumpToPostId: _scrollToPostById,
+      onJumpToFloor: _scrollToPost,
+      lastReadFloor: detail.lastReadPostNumber,
+      startDate: detail.createdAt,
+      endDate: detail.postStream.posts.lastOrNull?.createdAt,
+      loadedPosts: detail.postStream.posts,
       title: detail.title,
     );
   }
@@ -1432,40 +1585,51 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
             },
           ),
 
-        // TopicDetailOverlay (Bottom Bar)
-        // 使用 ValueListenableBuilder 隔离状态变化，避免整页重建
+        // TopicDetailOverlay (Bottom Bar + wide-screen side timeline + inline quick reply)
+        // 使用 ListenableBuilder 隔离状态变化，避免整页重建
         if (detail != null && !isSearchMode)
-          ValueListenableBuilder<bool>(
-            valueListenable: _controller.showBottomBarNotifier,
-            builder: (context, showBottomBar, _) {
-              return ValueListenableBuilder<int>(
-                valueListenable: _controller.streamIndexNotifier,
-                builder: (context, currentStreamIndex, _) {
-                  return TopicDetailOverlay(
-                    showBottomBar: showBottomBar,
-                    isLoggedIn: isLoggedIn,
-                    currentStreamIndex: currentStreamIndex,
-                    totalCount: detail.postStream.stream.length,
-                    detail: detail,
-                    onScrollToTop: _scrollToTop,
-                    onShare: _shareTopic,
-                    onShareAsImage: _shareAsImage,
-                    onExport: _showExportSheet,
-                    onOpenInBrowser: _openInBrowser,
-                    onReply: () => _handleReply(null),
-                    onProgressTap: () => _showTimelineSheet(detail),
-                    isSummaryMode: notifier.isSummaryMode,
-                    isAuthorOnlyMode: notifier.isAuthorOnlyMode,
-                    isTopLevelMode: notifier.isTopLevelMode,
-                    isNestedMode: _isNestedView,
-                    isLoading: _isSwitchingMode,
-                    onShowTopReplies: _handleShowTopReplies,
-                    onShowAuthorOnly: _handleShowAuthorOnly,
-                    onShowTopLevelReplies: _handleShowTopLevelReplies,
-                    onCancelFilter: _handleCancelFilter,
-                    onShowNestedView: _toggleNestedView,
-                  );
-                },
+          AnimatedBuilder(
+            animation: Listenable.merge([
+              _controller.showBottomBarNotifier,
+              _controller.streamIndexNotifier,
+              _controller,
+            ]),
+            builder: (context, _) {
+              return TopicDetailOverlay(
+                showBottomBar: _controller.showBottomBarNotifier.value,
+                showScrollToTop: _controller.showBackToTop,
+                autoHideEnabled: _autoHideBottomBar,
+                onAutoHideChanged: _handleAutoHideChanged,
+                isLoggedIn: isLoggedIn,
+                currentStreamIndex: _controller.streamIndexNotifier.value,
+                totalCount: detail.postStream.stream.length,
+                detail: detail,
+                onScrollToTop: _scrollToTop,
+                onShare: _shareTopic,
+                onShareAsImage: _shareAsImage,
+                onShareMultiPostImage: () => _shareMultiPostImage(detail),
+                onExport: _showExportSheet,
+                onOpenInBrowser: _openInBrowser,
+                onOpenPureReading: () => _openPureReading(detail),
+                onReply: () => _handleReply(null),
+                onQuickReplyTap: () => _handleQuickReplyTap(detail, isLoggedIn),
+                onProgressTap: () => _showTimelineSheet(detail),
+                onJumpToFloor: _scrollToPost,
+                quickReplySession: _quickReplySession,
+                onQuickReplySubmit: _handleQuickReplySubmit,
+                onQuickReplyExpand: (payload) =>
+                    _handleQuickReplyExpand(payload, detail),
+                replyEntryKey: _replyEntryKey,
+                isSummaryMode: notifier.isSummaryMode,
+                isAuthorOnlyMode: notifier.isAuthorOnlyMode,
+                isTopLevelMode: notifier.isTopLevelMode,
+                isNestedMode: _isNestedView,
+                isLoading: _isSwitchingMode,
+                onShowTopReplies: _handleShowTopReplies,
+                onShowAuthorOnly: _handleShowAuthorOnly,
+                onShowTopLevelReplies: _handleShowTopLevelReplies,
+                onCancelFilter: _handleCancelFilter,
+                onShowNestedView: _toggleNestedView,
               );
             },
           ),
@@ -1519,6 +1683,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                                       level,
                                     ),
                                 onJumpToPost: _scrollToPost,
+                                onOpenPureReading: () =>
+                                    _openPureReading(detail),
                               ),
                             ),
                           ),

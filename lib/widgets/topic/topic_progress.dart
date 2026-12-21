@@ -1,15 +1,19 @@
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
-import '../../utils/dialog_utils.dart';
-import '../../../../../l10n/s.dart';
+import 'dart:math' as math;
 
-/// 话题进度指示器，类似论坛的 topic-progress 组件
-/// 显示当前索引/总数（基于 stream 索引，不是 post_number）
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../../../l10n/s.dart';
+import '../../models/topic.dart';
+import '../../pages/topic_detail_page/widgets/topic_timeline.dart';
+import '../../utils/dialog_utils.dart';
+
+/// 话题进度指示器（适配 NodeSeek 1-based 楼层与分页）
 class TopicProgress extends StatelessWidget {
-  /// 当前 stream 索引（1-based）
+  /// 当前楼层 / 索引（1-based）
   final int currentIndex;
 
-  /// stream 总数（实际存在的帖子数量）
+  /// 总楼层数
   final int totalCount;
 
   /// 阅读进度百分比 (0.0 - 1.0)
@@ -29,6 +33,7 @@ class TopicProgress extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final page = TopicTimelineMath.pageForFloor(currentIndex);
 
     return Card(
       elevation: 4,
@@ -39,52 +44,59 @@ class TopicProgress extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: SizedBox(
-          height: 40,
-          width: 120, // 固定宽度或根据内容调整
+          height: 38,
+          width: 132,
           child: Stack(
             children: [
-              // 进度条背景
               Positioned.fill(
                 child: FractionallySizedBox(
                   alignment: Alignment.centerLeft,
                   widthFactor: progressPercent.clamp(0.0, 1.0),
                   child: Container(
-                    color: theme.colorScheme.primary.withValues(alpha: 0.12),
+                    color: theme.colorScheme.primary.withValues(alpha: 0.14),
                   ),
                 ),
               ),
-              // 楼层数字
               Center(
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Text(
                       '$currentIndex',
-                      style: theme.textTheme.titleMedium?.copyWith(
+                      style: theme.textTheme.titleSmall?.copyWith(
                         color: theme.colorScheme.primary,
                         fontWeight: FontWeight.bold,
-                        fontSize: 15,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 2),
                       child: Text(
                         '/',
-                        style: theme.textTheme.bodyMedium?.copyWith(
+                        style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant.withValues(
                             alpha: 0.5,
                           ),
-                          fontSize: 13,
                         ),
                       ),
                     ),
                     Text(
                       '$totalCount',
-                      style: theme.textTheme.titleMedium?.copyWith(
+                      style: theme.textTheme.titleSmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                         fontWeight: FontWeight.w600,
-                        fontSize: 15,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      'P$page',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 10,
+                        color: theme.colorScheme.onSurfaceVariant.withValues(
+                          alpha: 0.72,
+                        ),
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ],
@@ -98,17 +110,27 @@ class TopicProgress extends StatelessWidget {
   }
 }
 
-/// 全屏时间线组件，用于快速跳转到指定楼层
-/// 通过拖动滑块或点击轨道来选择目标位置（基于 stream 索引）
+/// 话题时间线底部弹窗（集成三档精细变速轨道、页码与楼层预览）
 class TopicTimelineSheet extends StatefulWidget {
-  /// 当前 stream 索引（1-based）
+  /// 当前楼层 / 索引（1-based）
   final int currentIndex;
 
-  /// stream 数组（帖子 ID 列表）
+  /// stream 数组（帖子 ID 或 NodeSeek 合成 ID 列表）
   final List<int> stream;
 
-  /// 跳转回调，参数是帖子 ID
+  /// 跳转回调（兼容旧调用方）
   final void Function(int postId) onJumpToPostId;
+
+  /// 直接按 NodeSeek 楼层跳转（优先于 onJumpToPostId）
+  final void Function(int floor)? onJumpToFloor;
+
+  /// 上次阅读楼层
+  final int? lastReadFloor;
+
+  /// 起止日期与已加载帖子（用于日期刻度与楼层预览摘要）
+  final DateTime? startDate;
+  final DateTime? endDate;
+  final List<Post> loadedPosts;
 
   /// 话题标题
   final String? title;
@@ -122,6 +144,11 @@ class TopicTimelineSheet extends StatefulWidget {
     required this.stream,
     required this.onJumpToPostId,
     required this.topPadding,
+    this.onJumpToFloor,
+    this.lastReadFloor,
+    this.startDate,
+    this.endDate,
+    this.loadedPosts = const [],
     this.title,
   });
 
@@ -130,18 +157,18 @@ class TopicTimelineSheet extends StatefulWidget {
 }
 
 class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
-  late int _selectedIndex;
-  bool _isDragging = false;
+  late int _selectedFloor;
   bool _isEditing = false;
-  late TextEditingController _textController;
+  TopicTimelineSpeed _speed = TopicTimelineSpeed.normal;
+  late final TextEditingController _textController;
   final FocusNode _focusNode = FocusNode();
 
-  int get _totalCount => widget.stream.length;
+  int get _totalCount => math.max(1, widget.stream.length);
 
   @override
   void initState() {
     super.initState();
-    _selectedIndex = widget.currentIndex.clamp(1, _totalCount);
+    _selectedFloor = widget.currentIndex.clamp(1, _totalCount);
     _textController = TextEditingController();
   }
 
@@ -155,30 +182,28 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
   void _enterEditMode() {
     setState(() {
       _isEditing = true;
-      _textController.text = '$_selectedIndex';
+      _textController.text = '$_selectedFloor';
       _textController.selection = TextSelection(
         baseOffset: 0,
         extentOffset: _textController.text.length,
       );
     });
-    // 延迟请求焦点，确保 TextField 已构建
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _focusNode.requestFocus();
+      if (mounted) _focusNode.requestFocus();
     });
   }
 
   void _commitEdit() {
     final value = int.tryParse(_textController.text);
     if (value != null && value >= 1 && value <= _totalCount) {
-      if (value != _selectedIndex) {
+      if (value != _selectedFloor) {
         HapticFeedback.selectionClick();
       }
       setState(() {
-        _selectedIndex = value;
+        _selectedFloor = value;
         _isEditing = false;
       });
     } else {
-      // 无效输入，恢复原值
       setState(() => _isEditing = false);
     }
     _focusNode.unfocus();
@@ -189,50 +214,12 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
     _focusNode.unfocus();
   }
 
-  void _updateIndex(double percent) {
-    final newIndex = (percent * (_totalCount - 1) + 1).round().clamp(
-      1,
-      _totalCount,
-    );
-    if (newIndex != _selectedIndex) {
-      HapticFeedback.selectionClick();
-      setState(() => _selectedIndex = newIndex);
-    }
-  }
-
-  void _handleDragStart(DragStartDetails details, BoxConstraints constraints) {
-    if (_isEditing) _cancelEdit();
-    setState(() => _isDragging = true);
-    _updateIndexFromOffset(details.localPosition.dy, constraints.maxHeight);
-  }
-
-  void _handleDragUpdate(
-    DragUpdateDetails details,
-    BoxConstraints constraints,
-  ) {
-    _updateIndexFromOffset(details.localPosition.dy, constraints.maxHeight);
-  }
-
-  void _handleDragEnd(DragEndDetails details) {
-    setState(() => _isDragging = false);
-  }
-
-  void _handleTap(TapUpDetails details, BoxConstraints constraints) {
-    if (_isEditing) _cancelEdit();
-    _updateIndexFromOffset(details.localPosition.dy, constraints.maxHeight);
-  }
-
-  void _updateIndexFromOffset(double dy, double maxHeight) {
-    const padding = 32.0;
-    final trackHeight = maxHeight - padding * 2;
-    final clampedY = (dy - padding).clamp(0.0, trackHeight);
-    final percent = clampedY / trackHeight;
-    _updateIndex(percent);
-  }
-
   void _commitJump() {
-    if (_selectedIndex >= 1 && _selectedIndex <= _totalCount) {
-      final postId = widget.stream[_selectedIndex - 1];
+    final targetFloor = _selectedFloor.clamp(1, _totalCount);
+    if (widget.onJumpToFloor != null) {
+      widget.onJumpToFloor!(targetFloor);
+    } else if (widget.stream.isNotEmpty) {
+      final postId = widget.stream[targetFloor - 1];
       widget.onJumpToPostId(postId);
     }
     Navigator.of(context).pop();
@@ -241,18 +228,18 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final percent = _totalCount > 1
-        ? (_selectedIndex - 1) / (_totalCount - 1)
-        : 0.0;
-
     final mediaQuery = MediaQuery.of(context);
     final bottomInset = mediaQuery.viewInsets.bottom;
     final screenHeight = mediaQuery.size.height;
-    // 内容区高度：键盘弹出时收缩，确保不超过屏幕顶部状态栏
-    // topPadding 从父 context 传入，因为 showModalBottomSheet 内部会清零 padding.top
-    final contentHeight = (screenHeight * 0.6).clamp(
-      0.0,
-      screenHeight - widget.topPadding - bottomInset,
+    final contentHeight = (screenHeight * 0.64)
+        .clamp(
+          260.0,
+          math.max(260.0, screenHeight - widget.topPadding - bottomInset),
+        )
+        .toDouble();
+    final preview = TopicTimelineMath.previewForFloor(
+      _selectedFloor,
+      widget.loadedPosts,
     );
 
     return Padding(
@@ -279,7 +266,7 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
               ),
               if (widget.title != null)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 20, 24, 0),
+                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
                   child: Text(
                     widget.title!,
                     style: theme.textTheme.titleMedium?.copyWith(
@@ -291,10 +278,10 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
                 ),
               Expanded(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(32, 24, 32, 16),
+                  padding: const EdgeInsets.fromLTRB(24, 16, 18, 12),
                   child: Row(
                     children: [
-                      // 左侧楼层信息展示
+                      // 左侧楼层、分页与预览摘要
                       Expanded(
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -304,18 +291,17 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
                               S.current.topic_currentFloor,
                               style: theme.textTheme.labelMedium?.copyWith(
                                 color: theme.colorScheme.onSurfaceVariant,
-                                letterSpacing: 1.2,
+                                letterSpacing: 1.0,
                               ),
                             ),
-                            const SizedBox(height: 8),
+                            const SizedBox(height: 6),
                             if (_isEditing)
-                              // 输入模式
                               Row(
                                 crossAxisAlignment: CrossAxisAlignment.baseline,
                                 textBaseline: TextBaseline.alphabetic,
                                 children: [
                                   SizedBox(
-                                    width: 90,
+                                    width: 92,
                                     child: TextField(
                                       controller: _textController,
                                       focusNode: _focusNode,
@@ -323,27 +309,18 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
                                       inputFormatters: [
                                         FilteringTextInputFormatter.digitsOnly,
                                       ],
-                                      style: theme.textTheme.displayMedium
+                                      style: theme.textTheme.displaySmall
                                           ?.copyWith(
                                             color: theme.colorScheme.primary,
                                             fontWeight: FontWeight.w900,
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
                                           ),
-                                      decoration: InputDecoration(
+                                      decoration: const InputDecoration(
                                         isDense: true,
-                                        contentPadding:
-                                            const EdgeInsets.symmetric(
-                                              vertical: 4,
-                                            ),
-                                        border: UnderlineInputBorder(
-                                          borderSide: BorderSide(
-                                            color: theme.colorScheme.primary,
-                                          ),
-                                        ),
-                                        focusedBorder: UnderlineInputBorder(
-                                          borderSide: BorderSide(
-                                            color: theme.colorScheme.primary,
-                                            width: 2,
-                                          ),
+                                        contentPadding: EdgeInsets.symmetric(
+                                          vertical: 4,
                                         ),
                                       ),
                                       onSubmitted: (_) => _commitEdit(),
@@ -352,16 +329,20 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
                                   const SizedBox(width: 8),
                                   Text(
                                     '/ $_totalCount',
-                                    style: theme.textTheme.titleLarge?.copyWith(
-                                      color: theme.colorScheme.onSurfaceVariant
-                                          .withValues(alpha: 0.4),
-                                      fontWeight: FontWeight.w500,
-                                    ),
+                                    style: theme.textTheme.titleMedium
+                                        ?.copyWith(
+                                          color: theme
+                                              .colorScheme
+                                              .onSurfaceVariant
+                                              .withValues(alpha: 0.45),
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
                                   ),
                                 ],
                               )
                             else
-                              // 显示模式：点击进入输入
                               GestureDetector(
                                 onTap: _enterEditMode,
                                 child: Row(
@@ -370,23 +351,28 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
                                   textBaseline: TextBaseline.alphabetic,
                                   children: [
                                     Text(
-                                      '$_selectedIndex',
-                                      style: theme.textTheme.displayMedium
+                                      '$_selectedFloor',
+                                      style: theme.textTheme.displaySmall
                                           ?.copyWith(
                                             color: theme.colorScheme.primary,
                                             fontWeight: FontWeight.w900,
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
                                           ),
                                     ),
                                     const SizedBox(width: 8),
                                     Text(
                                       '/ $_totalCount',
-                                      style: theme.textTheme.titleLarge
+                                      style: theme.textTheme.titleMedium
                                           ?.copyWith(
                                             color: theme
                                                 .colorScheme
                                                 .onSurfaceVariant
-                                                .withValues(alpha: 0.4),
-                                            fontWeight: FontWeight.w500,
+                                                .withValues(alpha: 0.45),
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
                                           ),
                                     ),
                                     const SizedBox(width: 6),
@@ -394,149 +380,172 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
                                       Icons.edit_outlined,
                                       size: 16,
                                       color: theme.colorScheme.onSurfaceVariant
-                                          .withValues(alpha: 0.4),
+                                          .withValues(alpha: 0.5),
                                     ),
                                   ],
                                 ),
                               ),
-                            const SizedBox(height: 16),
+                            const SizedBox(height: 8),
+                            // 页码与状态徽章
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: theme.colorScheme.primaryContainer
+                                        .withValues(alpha: 0.45),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    context.l10n.topicReader_floorPageLabel(
+                                      preview.floor,
+                                      preview.page,
+                                    ),
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color:
+                                          theme.colorScheme.onPrimaryContainer,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: theme
+                                        .colorScheme
+                                        .surfaceContainerHighest,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    _selectedFloor == widget.currentIndex
+                                        ? S.current.topic_atCurrentPosition
+                                        : S.current.topic_readyToJump,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
                             if (_isEditing)
                               Row(
                                 children: [
-                                  SizedBox(
-                                    height: 32,
-                                    child: TextButton(
-                                      onPressed: _cancelEdit,
-                                      style: TextButton.styleFrom(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 12,
-                                        ),
-                                        visualDensity: VisualDensity.compact,
-                                      ),
-                                      child: Text(S.current.common_cancel),
+                                  TextButton(
+                                    onPressed: _cancelEdit,
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
                                     ),
+                                    child: Text(S.current.common_cancel),
                                   ),
                                   const SizedBox(width: 8),
-                                  SizedBox(
-                                    height: 32,
-                                    child: FilledButton.tonal(
-                                      onPressed: _commitEdit,
-                                      style: FilledButton.styleFrom(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 12,
-                                        ),
-                                        visualDensity: VisualDensity.compact,
-                                      ),
-                                      child: Text(S.current.common_confirm),
+                                  FilledButton.tonal(
+                                    onPressed: _commitEdit,
+                                    style: FilledButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
                                     ),
+                                    child: Text(S.current.common_confirm),
                                   ),
                                 ],
                               )
-                            else
+                            else ...[
+                              // 目标楼层内容预览
                               Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 6,
-                                ),
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(10),
                                 decoration: BoxDecoration(
-                                  color: theme.colorScheme.primaryContainer
-                                      .withValues(alpha: 0.4),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Text(
-                                  _selectedIndex == widget.currentIndex
-                                      ? S.current.topic_atCurrentPosition
-                                      : S.current.topic_readyToJump,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: theme.colorScheme.onPrimaryContainer,
-                                    fontWeight: FontWeight.bold,
+                                  color: theme.colorScheme.surfaceContainerLow,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: theme.colorScheme.outlineVariant
+                                        .withValues(alpha: 0.45),
                                   ),
                                 ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    if (preview.username != null)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 3,
+                                        ),
+                                        child: Text(
+                                          '@${preview.username}',
+                                          style: theme.textTheme.labelSmall
+                                              ?.copyWith(
+                                                color:
+                                                    theme.colorScheme.primary,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                        ),
+                                      ),
+                                    Text(
+                                      preview.isLoaded
+                                          ? (preview.snippet?.isNotEmpty == true
+                                                ? preview.snippet!
+                                                : '…')
+                                          : context
+                                                .l10n
+                                                .topicReader_floorNotLoaded,
+                                      maxLines: 3,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: theme
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                            height: 1.4,
+                                          ),
+                                    ),
+                                  ],
+                                ),
                               ),
+                              const SizedBox(height: 8),
+                              Text(
+                                context.l10n.topicReader_dragSpeedHint(
+                                  _speed.label,
+                                ),
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant
+                                      .withValues(alpha: 0.7),
+                                  fontSize: 10.5,
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
-                      // 右侧垂直轨道
-                      Container(
-                        width: 80,
-                        alignment: Alignment.centerRight,
-                        child: LayoutBuilder(
-                          builder: (context, constraints) {
-                            const padding = 32.0;
-                            final trackHeight =
-                                constraints.maxHeight - padding * 2;
-                            final handleSize = _isDragging ? 56.0 : 48.0;
-                            final scrollerTop =
-                                padding +
-                                (percent * trackHeight) -
-                                (handleSize / 2);
-
-                            return GestureDetector(
-                              onVerticalDragStart: (d) =>
-                                  _handleDragStart(d, constraints),
-                              onVerticalDragUpdate: (d) =>
-                                  _handleDragUpdate(d, constraints),
-                              onVerticalDragEnd: _handleDragEnd,
-                              onTapUp: (d) => _handleTap(d, constraints),
-                              behavior: HitTestBehavior.opaque,
-                              child: Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  // 轨道背景
-                                  Positioned(
-                                    right: 20,
-                                    top: padding,
-                                    bottom: padding,
-                                    child: Container(
-                                      width: 6,
-                                      decoration: BoxDecoration(
-                                        color: theme
-                                            .colorScheme
-                                            .surfaceContainerHighest,
-                                        borderRadius: BorderRadius.circular(3),
-                                      ),
-                                    ),
-                                  ),
-                                  // 激活进度
-                                  Positioned(
-                                    right: 20,
-                                    top: padding,
-                                    height: percent * trackHeight,
-                                    child: Container(
-                                      width: 6,
-                                      decoration: BoxDecoration(
-                                        color: theme.colorScheme.primary
-                                            .withValues(alpha: 0.5),
-                                        borderRadius: BorderRadius.circular(3),
-                                      ),
-                                    ),
-                                  ),
-                                  // 起点标记 (直接放在轨道顶端)
-                                  Positioned(
-                                    right: 18,
-                                    top: padding - 5,
-                                    child: _buildMark(theme, true),
-                                  ),
-                                  // 终点标记 (直接放在轨道底端)
-                                  Positioned(
-                                    right: 18,
-                                    bottom: padding - 5,
-                                    child: _buildMark(theme, false),
-                                  ),
-                                  // 拖动手柄
-                                  AnimatedPositioned(
-                                    duration: _isDragging
-                                        ? Duration.zero
-                                        : const Duration(milliseconds: 200),
-                                    curve: Curves.easeOutCubic,
-                                    right: 0,
-                                    top: scrollerTop,
-                                    child: _buildHandle(theme),
-                                  ),
-                                ],
-                              ),
-                            );
+                      const SizedBox(width: 12),
+                      // 右侧三档精细变速轨道
+                      SizedBox(
+                        width: 104,
+                        child: TopicTimelineTrack(
+                          currentFloor: _selectedFloor,
+                          totalFloors: _totalCount,
+                          lastReadFloor: widget.lastReadFloor,
+                          startDate: widget.startDate,
+                          endDate: widget.endDate,
+                          loadedPosts: widget.loadedPosts,
+                          onChanged: (floor) {
+                            if (_isEditing) _cancelEdit();
+                            setState(() => _selectedFloor = floor);
                           },
+                          onSpeedChanged: (speed) {
+                            if (_speed != speed) {
+                              setState(() => _speed = speed);
+                            }
+                          },
+                          dragPreviewBuilder: (ctx, p) =>
+                              TopicFloorPreviewCard(preview: p),
                         ),
                       ),
                     ],
@@ -545,14 +554,14 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
               ),
               // 底部操作按钮
               Padding(
-                padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
                 child: Row(
                   children: [
                     Expanded(
                       child: TextButton(
                         onPressed: () => Navigator.of(context).pop(),
                         style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
                         ),
                         child: Text(S.current.common_cancel),
                       ),
@@ -562,7 +571,7 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
                       child: FilledButton(
                         onPressed: _commitJump,
                         style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(16),
                           ),
@@ -582,46 +591,6 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
       ),
     );
   }
-
-  Widget _buildMark(ThemeData theme, bool isStart) {
-    return Container(
-      width: 10,
-      height: 10,
-      decoration: BoxDecoration(
-        color: isStart ? theme.colorScheme.primary : theme.colorScheme.surface,
-        border: Border.all(color: theme.colorScheme.primary, width: 2),
-        shape: BoxShape.circle,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 2,
-            spreadRadius: 1,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildHandle(ThemeData theme) {
-    final size = _isDragging ? 52.0 : 44.0;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: theme.colorScheme.primary,
-        shape: BoxShape.circle,
-        boxShadow: [
-          BoxShadow(
-            color: theme.colorScheme.primary.withValues(alpha: 0.3),
-            blurRadius: _isDragging ? 12 : 8,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: const Icon(Icons.unfold_more, color: Colors.white),
-    );
-  }
 }
 
 /// 显示时间线底部弹窗的便捷方法
@@ -630,9 +599,13 @@ Future<void> showTopicTimelineSheet({
   required int currentIndex,
   required List<int> stream,
   required void Function(int postId) onJumpToPostId,
+  void Function(int floor)? onJumpToFloor,
+  int? lastReadFloor,
+  DateTime? startDate,
+  DateTime? endDate,
+  List<Post> loadedPosts = const [],
   String? title,
 }) {
-  // 在 modal 外部获取状态栏高度，因为 showModalBottomSheet 会清零 padding.top
   final topPadding = MediaQuery.of(context).padding.top;
   return showAppBottomSheet(
     context: context,
@@ -642,6 +615,11 @@ Future<void> showTopicTimelineSheet({
       currentIndex: currentIndex,
       stream: stream,
       onJumpToPostId: onJumpToPostId,
+      onJumpToFloor: onJumpToFloor,
+      lastReadFloor: lastReadFloor,
+      startDate: startDate,
+      endDate: endDate,
+      loadedPosts: loadedPosts,
       title: title,
       topPadding: topPadding,
     ),

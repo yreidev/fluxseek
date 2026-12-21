@@ -1,0 +1,139 @@
+{
+  "@@locale": "zh",
+  "topicReader_pureMode": "纯净阅读",
+  "topicReader_pureModeDesc": "仅看首帖，无干扰阅读",
+  "topicReader_readingTime": "约 {minutes} 分钟",
+  "@topicReader_readingTime": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "topicReader_toc": "目录",
+  "topicReader_tocEmpty": "暂无章节目录",
+  "topicReader_typesetting": "排版设置",
+  "topicReader_fontSize": "字号",
+  "topicReader_lineHeight": "行距",
+  "topicReader_lineHeightCompact": "紧凑",
+  "topicReader_lineHeightNormal": "适中",
+  "topicReader_lineHeightRelaxed": "宽松",
+  "topicReader_fontWeight": "字重",
+  "topicReader_fontWeightRegular": "常规",
+  "topicReader_fontWeightMedium": "中等",
+  "topicReader_fontWeightSemiBold": "粗体",
+  "topicReader_paperTheme": "纸张背景",
+  "topicReader_paperFollowTheme": "跟随主题",
+  "topicReader_paperWarm": "暖纸",
+  "topicReader_paperGreen": "护眼绿",
+  "topicReader_paperDarkHint": "深色模式下自动使用深色主题以保护视力",
+  "topicReader_loadingFirstPost": "正在加载首帖...",
+  "topicReader_firstPostLoadFailed": "首帖加载失败，请重试",
+  "topicReader_originalPost": "首帖",
+  "topicReader_floorPageLabel": "#{floor} · 第 {page} 页",
+  "@topicReader_floorPageLabel": {
+    "placeholders": {
+      "floor": {
+        "type": "int"
+      },
+      "page": {
+        "type": "int"
+      }
+    }
+  },
+  "topicReader_pageLabel": "第 {page} 页",
+  "@topicReader_pageLabel": {
+    "placeholders": {
+      "page": {
+        "type": "int"
+      }
+    }
+  },
+  "topicReader_floorNotLoaded": "该楼层尚未加载，松手后将跳转并加载",
+  "topicReader_dragSpeedHint": "横向滑离轨道可精细调速 · 当前 {speed}",
+  "@topicReader_dragSpeedHint": {
+    "placeholders": {
+      "speed": {
+        "type": "String"
+      }
+    }
+  },
+  "topicReader_timeline": "时间线",
+  "topicReader_jumpToTop": "回到首楼",
+  "topicReader_jumpToBottom": "跳到末尾",
+  "topicReader_autoHideBar": "下滑自动隐藏底栏",
+  "topicReader_autoHideBarDesc": "关闭后底栏保持常驻",
+  "topicReader_quickReplyHint": "写下回复...",
+  "topicReader_quickReplyExpand": "展开完整编辑器",
+  "topicReader_quickReplyDraft": "草稿",
+  "topicReader_quickReplySend": "发送",
+  "topicReader_quickReplyShortcut": "Ctrl/Cmd + Enter 发送",
+  "topicReader_quickReplyCharCount": "{count} 字",
+  "@topicReader_quickReplyCharCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "topicReader_quickReplyMinLength": "至少输入 {min} 个字符",
+  "@topicReader_quickReplyMinLength": {
+    "placeholders": {
+      "min": {
+        "type": "int"
+      }
+    }
+  },
+  "topicReader_quickReplyDiscard": "清空草稿",
+  "topicReader_quickReplyLogin": "登录后回复",
+  "topicReader_quickReplyClosed": "话题已关闭",
+  "topicReader_quickReplyNoPermission": "暂无回复权限",
+  "topicReader_quickReplyToFloor": "回复 #{floor} @{username}",
+  "@topicReader_quickReplyToFloor": {
+    "placeholders": {
+      "floor": {
+        "type": "int"
+      },
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "topicReader_quickReplyFailed": "发送回复失败，草稿已保留",
+  "topicReader_multiPostShare": "多选楼层分享图",
+  "topicReader_shareModeOpOnly": "仅首帖",
+  "topicReader_shareModeMulti": "多选楼层",
+  "topicReader_shareAddMoreFloors": "添加其他楼层",
+  "topicReader_shareSelectedCount": "已选 {count} 楼",
+  "@topicReader_shareSelectedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "topicReader_shareSelectAll": "全选已加载",
+  "topicReader_shareSelectOpOnly": "仅选楼主",
+  "topicReader_shareClearSelection": "清空",
+  "topicReader_shareMaxSelectionHint": "最多选择 {max} 个楼层以保障内存稳定",
+  "@topicReader_shareMaxSelectionHint": {
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "topicReader_shareHeavyHint": "楼层较多，生成长图可能耗时数秒",
+  "topicReader_shareNoPostSelected": "请至少选择一个楼层",
+  "topicReader_shareOwnerBadge": "楼主",
+  "topicReader_shareFloorCountBadge": "共 {count} 楼",
+  "@topicReader_shareFloorCountBadge": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "topicReader_scrubHint": "左右拖动切换楼层",
+  "topicReader_barMenu": "更多操作"
+}
