@@ -1,0 +1,28 @@
+{
+  "@@locale": "zh_TW",
+  "animatedImage_decodeFailed": "動圖解碼失敗",
+  "updater_cachedApkReady": "已快取校驗通過的安裝包，可直接安裝",
+  "updater_cachedApkUsed": "已重複使用本機校驗通過的安裝包",
+  "updater_checksumMismatchRedownload": "本機快取校驗不符，正在重新下載...",
+  "updater_downloadCanceled": "已取消下載",
+  "updater_fallbackSystemInstaller": "安裝確認頁不可用，正在切換至系統安裝器...",
+  "updater_inAppUnsupported": "目前平台不支援應用內安裝，請在發布頁手動下載更新",
+  "updater_installCachedApk": "直接安裝快取包",
+  "updater_notificationChannelDesc": "顯示應用更新下載進度與安裝提醒",
+  "updater_notificationChannelName": "應用更新",
+  "updater_notificationDownloadingBody": "下載進度 {progress}% · {name}",
+  "@updater_notificationDownloadingBody": {
+    "placeholders": {
+      "progress": {
+        "type": "int"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "updater_notificationDownloadingTitle": "正在下載更新",
+  "updater_notificationReady": "更新包已就緒，點選繼續安裝",
+  "updater_notificationVerifying": "正在校驗更新包...",
+  "updater_openReleasePage": "前往發布頁下載"
+}

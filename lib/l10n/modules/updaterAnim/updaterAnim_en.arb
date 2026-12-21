@@ -1,0 +1,18 @@
+{
+  "@@locale": "en",
+  "animatedImage_decodeFailed": "Failed to decode animated image",
+  "updater_cachedApkReady": "Verified update cached, ready to install",
+  "updater_cachedApkUsed": "Reusing verified cached APK",
+  "updater_checksumMismatchRedownload": "Cached file checksum mismatch, re-downloading...",
+  "updater_downloadCanceled": "Download canceled",
+  "updater_fallbackSystemInstaller": "Confirmation sheet unavailable, switching to system installer...",
+  "updater_inAppUnsupported": "In-app installation is not supported on this platform. Please download from the release page.",
+  "updater_installCachedApk": "Install cached APK",
+  "updater_notificationChannelDesc": "Shows app update download progress and install reminders",
+  "updater_notificationChannelName": "App updates",
+  "updater_notificationDownloadingBody": "Downloading {progress}% · {name}",
+  "updater_notificationDownloadingTitle": "Downloading update",
+  "updater_notificationReady": "Update ready, tap to continue installing",
+  "updater_notificationVerifying": "Verifying update package...",
+  "updater_openReleasePage": "Open release page"
+}

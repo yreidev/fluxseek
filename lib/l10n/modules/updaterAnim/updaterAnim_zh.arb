@@ -1,0 +1,28 @@
+{
+  "@@locale": "zh",
+  "animatedImage_decodeFailed": "动图解码失败",
+  "updater_cachedApkReady": "已缓存校验通过的安装包，可直接安装",
+  "updater_cachedApkUsed": "已复用本地校验通过的安装包",
+  "updater_checksumMismatchRedownload": "本地缓存校验不匹配，正在重新下载...",
+  "updater_downloadCanceled": "已取消下载",
+  "updater_fallbackSystemInstaller": "安装确认页不可用，正在切换至系统安装器...",
+  "updater_inAppUnsupported": "当前平台不支持应用内安装，请在发布页手动下载更新",
+  "updater_installCachedApk": "直接安装缓存包",
+  "updater_notificationChannelDesc": "显示应用更新下载进度与安装提醒",
+  "updater_notificationChannelName": "应用更新",
+  "updater_notificationDownloadingBody": "下载进度 {progress}% · {name}",
+  "@updater_notificationDownloadingBody": {
+    "placeholders": {
+      "progress": {
+        "type": "int"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "updater_notificationDownloadingTitle": "正在下载更新",
+  "updater_notificationReady": "更新包已就绪，点击继续安装",
+  "updater_notificationVerifying": "正在校验更新包...",
+  "updater_openReleasePage": "前往发布页下载"
+}

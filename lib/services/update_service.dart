@@ -12,6 +12,7 @@ import '../l10n/s.dart';
 class ApkAsset {
   final String downloadUrl;
   final String? sha256Url;
+  final String? sha256;
   final String architecture;
   final int size;
   final String name;
@@ -19,6 +20,7 @@ class ApkAsset {
   ApkAsset({
     required this.downloadUrl,
     this.sha256Url,
+    this.sha256,
     required this.architecture,
     required this.size,
     required this.name,
@@ -27,6 +29,7 @@ class ApkAsset {
   Map<String, dynamic> toJson() => {
     'downloadUrl': downloadUrl,
     'sha256Url': sha256Url,
+    'sha256': sha256,
     'architecture': architecture,
     'size': size,
     'name': name,
@@ -35,6 +38,7 @@ class ApkAsset {
   factory ApkAsset.fromJson(Map<String, dynamic> json) => ApkAsset(
     downloadUrl: json['downloadUrl'] as String,
     sha256Url: json['sha256Url'] as String?,
+    sha256: UpdateService.normalizeSha256(json['sha256'] as String?),
     architecture: json['architecture'] as String,
     size: json['size'] as int,
     name: json['name'] as String,
@@ -105,6 +109,31 @@ class UpdateService {
     this._prefs,
     this._currentVersionProvider,
   }) : _dio = dio ?? Dio();
+
+  static final RegExp _sha256Pattern = RegExp(r'^[a-fA-F0-9]{64}$');
+
+  /// 当前平台是否支持应用内 APK 下载安装。
+  static bool supportsInAppUpdate({bool? isAndroidOverride}) {
+    return isAndroidOverride ?? Platform.isAndroid;
+  }
+
+  /// 归一化 SHA-256 摘要。
+  ///
+  /// 兼容：
+  /// - 纯 64 位十六进制摘要
+  /// - GitHub Release API `digest` 格式（`sha256:<hex>`）
+  /// - `.sha256` 文件内容（`<hex>  <filename>`）
+  static String? normalizeSha256(String? raw) {
+    if (raw == null) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final firstToken = trimmed.split(RegExp(r'\s+')).first;
+    final normalized = firstToken.toLowerCase().startsWith('sha256:')
+        ? firstToken.substring(7)
+        : firstToken;
+    if (!_sha256Pattern.hasMatch(normalized)) return null;
+    return normalized.toLowerCase();
+  }
 
   /// 获取自动检查更新设置
   bool getAutoCheckUpdate() {
@@ -469,10 +498,12 @@ class UpdateService {
       final architecture = _extractArchitecture(name);
       if (architecture == null) continue;
 
+      final rawDigest = asset['digest'] as String? ?? asset['sha256'] as String?;
       apkAssets.add(
         ApkAsset(
           downloadUrl: asset['browser_download_url'] as String,
           sha256Url: sha256Map[name],
+          sha256: normalizeSha256(rawDigest),
           architecture: architecture,
           size: asset['size'] as int? ?? 0,
           name: name,

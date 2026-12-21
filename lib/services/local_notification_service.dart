@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import '../l10n/s.dart';
@@ -8,6 +10,12 @@ final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
 /// 本地系统通知服务
 class LocalNotificationService {
+  /// 应用更新下载进度固定通知 ID（避免百分比刷新产生多条通知）
+  static const int updateDownloadNotificationId = 9001;
+
+  /// 应用更新下载进度通知渠道 ID
+  static const String updateDownloadChannelId = 'app_update_download';
+
   static final LocalNotificationService _instance =
       LocalNotificationService._internal();
   factory LocalNotificationService() => _instance;
@@ -155,5 +163,70 @@ class LocalNotificationService {
       payload: payload,
     );
     debugPrint('[LocalNotification] 已发送: $title, payload=$payload');
+  }
+
+  /// 显示或更新应用更新下载进度通知（使用固定通知 ID，避免刷屏）。
+  ///
+  /// 仅在 Android 平台发送系统进度条通知；其他平台安全跳过。
+  Future<void> showDownloadProgress({
+    required String title,
+    required String body,
+    required int progress,
+    int maxProgress = 100,
+    bool indeterminate = false,
+    int id = updateDownloadNotificationId,
+  }) async {
+    if (!Platform.isAndroid) return;
+    if (!_initialized) {
+      await initialize();
+    }
+    if (!_permissionGranted) return;
+
+    final hasContext = navigatorKey.currentContext != null;
+    final channelName = hasContext
+        ? S.current.updater_notificationChannelName
+        : 'App updates';
+    final channelDesc = hasContext
+        ? S.current.updater_notificationChannelDesc
+        : 'Shows app update download progress and install reminders';
+
+    final safeMax = maxProgress <= 0 ? 100 : maxProgress;
+    final clampedProgress = progress.clamp(0, safeMax);
+
+    final androidDetails = AndroidNotificationDetails(
+      updateDownloadChannelId,
+      channelName,
+      channelDescription: channelDesc,
+      importance: Importance.low,
+      priority: Priority.low,
+      onlyAlertOnce: true,
+      ongoing: true,
+      autoCancel: false,
+      showProgress: true,
+      maxProgress: safeMax,
+      progress: clampedProgress,
+      indeterminate: indeterminate,
+    );
+
+    await _plugin.show(
+      id: id,
+      title: title,
+      body: body,
+      notificationDetails: NotificationDetails(android: androidDetails),
+    );
+  }
+
+  /// 取消应用更新下载进度通知（使用固定通知 ID）。
+  Future<void> cancelDownloadProgress({
+    int id = updateDownloadNotificationId,
+  }) async {
+    if (!_initialized) return;
+    await _plugin.cancel(id: id);
+  }
+
+  /// 取消指定 ID 的本地通知。
+  Future<void> cancel({required int id}) async {
+    if (!_initialized) return;
+    await _plugin.cancel(id: id);
   }
 }
