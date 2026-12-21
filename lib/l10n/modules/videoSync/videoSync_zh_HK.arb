@@ -1,0 +1,272 @@
+{
+  "@@locale": "zh_HK",
+  "videoPlayer_buffering": "緩衝中…",
+  "videoPlayer_errorTitle": "影片載入失敗",
+  "videoPlayer_errorRetry": "重試",
+  "videoPlayer_errorLibmpvMissing": "未檢測到 libmpv 運行庫，無法在桌面端播放影片。Linux 可安裝 mpv（如 pacman -S mpv / apt install libmpv2），Windows 請確認安裝包包含 libmpv-2.dll。",
+  "videoPlayer_errorSourceFailed": "無法載入或解碼此影片源：{error}",
+  "@videoPlayer_errorSourceFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "videoPlayer_resumedFrom": "已從 {time} 繼續播放",
+  "@videoPlayer_resumedFrom": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "videoPlayer_speed2xHold": "2.0x 倍速播放中",
+  "videoPlayer_speedLabel": "倍速",
+  "videoPlayer_volumeLabel": "音量",
+  "videoPlayer_brightnessLabel": "亮度",
+  "videoPlayer_fullscreen": "全屏",
+  "videoPlayer_exitFullscreen": "退出全屏",
+  "videoPlayer_playingInFullscreen": "正在全屏播放",
+  "videoPlayer_mute": "靜音",
+  "videoPlayer_unmute": "取消靜音",
+  "videoPlayer_play": "播放",
+  "videoPlayer_pause": "暫停",
+  "videoPlayer_seekBackward": "後退 {seconds} 秒",
+  "@videoPlayer_seekBackward": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "videoPlayer_seekForward": "前進 {seconds} 秒",
+  "@videoPlayer_seekForward": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "videoPlayer_openExternal": "外部打開",
+
+  "localBookmark_tabOnline": "在線書籤",
+  "localBookmark_tabLocal": "本地收藏",
+  "localBookmark_empty": "暫無本地收藏",
+  "localBookmark_emptyHint": "可從在線書籤導入，或導入 JSON 備份",
+  "localBookmark_searchHint": "搜索本地收藏、備註或標籤...",
+  "localBookmark_importFromOnline": "導入在線書籤",
+  "localBookmark_importedCount": "已導入 {added} 條，更新 {updated} 條",
+  "@localBookmark_importedCount": {
+    "placeholders": {
+      "added": {
+        "type": "int"
+      },
+      "updated": {
+        "type": "int"
+      }
+    }
+  },
+  "localBookmark_importOnlineEmpty": "沒有可導入的在線書籤",
+  "localBookmark_exportJson": "導出 JSON 備份",
+  "localBookmark_importJson": "導入 JSON 備份",
+  "localBookmark_exportSuccess": "已導出 {count} 條本地收藏",
+  "@localBookmark_exportSuccess": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "localBookmark_importSuccess": "備份導入完成：新增 {added}，更新 {updated}，跳過 {skipped}",
+  "@localBookmark_importSuccess": {
+    "placeholders": {
+      "added": {
+        "type": "int"
+      },
+      "updated": {
+        "type": "int"
+      },
+      "skipped": {
+        "type": "int"
+      }
+    }
+  },
+  "localBookmark_importFailed": "導入備份失敗：{error}",
+  "@localBookmark_importFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "localBookmark_filterAll": "全部",
+  "localBookmark_filterPinned": "置頂",
+  "localBookmark_filterOffline": "已離線",
+  "localBookmark_sortLatest": "最近更新",
+  "localBookmark_sortOldest": "最早收藏",
+  "localBookmark_sortMostViewed": "瀏覽最多",
+  "localBookmark_sortTitle": "標題排序",
+  "localBookmark_pin": "置頂",
+  "localBookmark_unpin": "取消置頂",
+  "localBookmark_editTitle": "編輯本地收藏",
+  "localBookmark_categoryLabel": "分類（可選）",
+  "localBookmark_categoryHint": "例如：技術、教程、資源",
+  "localBookmark_tagsLabel": "標籤（逗號分隔）",
+  "localBookmark_tagsHint": "例如：VPS, Linux, Docker",
+  "localBookmark_noteLabel": "備註（可選）",
+  "localBookmark_noteHint": "添加個人筆記或摘要...",
+  "localBookmark_offlineBadge": "離線",
+  "localBookmark_viewSnapshot": "離線快照",
+  "localBookmark_openOnline": "打開原帖",
+  "localBookmark_syncWebdav": "WebDAV 同步",
+  "localBookmark_syncNotion": "Notion 同步",
+  "localBookmark_exportToNotion": "導出到 Notion",
+  "localBookmark_deleted": "已移至回收狀態（同步時傳播刪除）",
+  "localBookmark_updated": "本地收藏已更新",
+  "localBookmark_accountIsolationHint": "本地收藏按當前賬號獨立隔離",
+  "localBookmark_viewsCount": "{count} 瀏覽",
+  "@localBookmark_viewsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+
+  "webdav_title": "WebDAV 收藏同步",
+  "webdav_enable": "啟用 WebDAV 同步",
+  "webdav_endpointLabel": "服務器地址",
+  "webdav_endpointHint": "https://dav.example.com/dav",
+  "webdav_usernameLabel": "用戶名",
+  "webdav_passwordLabel": "密碼 / 應用密碼",
+  "webdav_passwordHint": "安全存儲於系統密鑰鏈",
+  "webdav_remotePathLabel": "遠端目錄",
+  "webdav_remotePathHint": "fluxseek/bookmarks",
+  "webdav_syncArticles": "同時同步離線正文 (.md)",
+  "webdav_conflictStrategy": "衝突策略",
+  "webdav_conflictLatest": "最新優先",
+  "webdav_conflictLocal": "本地優先",
+  "webdav_conflictRemote": "遠端優先",
+  "webdav_testConnection": "測試連接",
+  "webdav_testSuccess": "WebDAV 連接成功",
+  "webdav_testFailed": "WebDAV 連接失敗：{error}",
+  "@webdav_testFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "webdav_syncNow": "立即同步",
+  "webdav_syncComplete": "WebDAV 同步完成（共 {total} 條，上傳正文 {uploaded}，下載正文 {downloaded}）",
+  "@webdav_syncComplete": {
+    "placeholders": {
+      "total": {
+        "type": "int"
+      },
+      "uploaded": {
+        "type": "int"
+      },
+      "downloaded": {
+        "type": "int"
+      }
+    }
+  },
+  "webdav_syncNoChanges": "WebDAV 已是最新，無變更",
+  "webdav_syncFailed": "WebDAV 同步失敗：{error}",
+  "@webdav_syncFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "webdav_notConfigured": "請先填寫完整的 WebDAV 配置",
+  "webdav_lastSync": "上次同步：{time}",
+  "@webdav_lastSync": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "webdav_neverSynced": "尚未同步",
+  "webdav_saved": "WebDAV 配置已保存",
+  "webdav_clearCredentials": "清除已存憑據",
+  "webdav_credentialsCleared": "已清除 WebDAV 憑據",
+  "webdav_securityHint": "用戶名與密碼使用 flutter_secure_storage 加密存儲，並按當前賬號隔離。",
+
+  "notion_title": "Notion 收藏同步",
+  "notion_enable": "啟用 Notion 同步",
+  "notion_tokenLabel": "Integration Token",
+  "notion_tokenHint": "secret_xxx 或 ntn_xxx",
+  "notion_databaseIdLabel": "Database ID",
+  "notion_databaseIdHint": "32 位數據庫 ID 或 Notion 數據庫鏈接",
+  "notion_autoSync": "後台靜默自動同步",
+  "notion_autoSyncInterval": "自動同步間隔（分鐘）",
+  "notion_testConnection": "測試連接",
+  "notion_testSuccess": "Notion 連接成功：{title}",
+  "@notion_testSuccess": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "notion_testFailed": "Notion 連接失敗：{error}",
+  "@notion_testFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "notion_syncNow": "立即同步",
+  "notion_syncContent": "同時同步正文 Blocks",
+  "notion_syncComplete": "Notion 同步完成（上傳 {uploaded}，拉取 {downloaded}，正文 {content}）",
+  "@notion_syncComplete": {
+    "placeholders": {
+      "uploaded": {
+        "type": "int"
+      },
+      "downloaded": {
+        "type": "int"
+      },
+      "content": {
+        "type": "int"
+      }
+    }
+  },
+  "notion_syncNoChanges": "Notion 已是最新，無變更",
+  "notion_syncFailed": "Notion 同步失敗：{error}",
+  "@notion_syncFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "notion_exportSuccess": "已導出到 Notion",
+  "notion_notConfigured": "請先填寫 Token 與 Database ID",
+  "notion_lastSync": "上次同步：{time}",
+  "@notion_lastSync": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "notion_neverSynced": "尚未同步",
+  "notion_saved": "Notion 配置已保存",
+  "notion_clearToken": "清除已存 Token",
+  "notion_tokenCleared": "已清除 Notion Token",
+  "notion_securityHint": "Integration Token 使用 flutter_secure_storage 存儲，元數據更新不會覆蓋已有正文。",
+  "notion_intervalMinutes": "{minutes} 分鐘",
+  "@notion_intervalMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  }
+}

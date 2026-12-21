@@ -1,0 +1,272 @@
+{
+  "@@locale": "en",
+  "videoPlayer_buffering": "Buffering…",
+  "videoPlayer_errorTitle": "Video failed to load",
+  "videoPlayer_errorRetry": "Retry",
+  "videoPlayer_errorLibmpvMissing": "libmpv runtime was not found for desktop video playback. On Linux install mpv (e.g. pacman -S mpv / apt install libmpv2); on Windows ensure libmpv-2.dll is bundled.",
+  "videoPlayer_errorSourceFailed": "Unable to load or decode this video source: {error}",
+  "@videoPlayer_errorSourceFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "videoPlayer_resumedFrom": "Resumed from {time}",
+  "@videoPlayer_resumedFrom": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "videoPlayer_speed2xHold": "Playing at 2.0x",
+  "videoPlayer_speedLabel": "Speed",
+  "videoPlayer_volumeLabel": "Volume",
+  "videoPlayer_brightnessLabel": "Brightness",
+  "videoPlayer_fullscreen": "Fullscreen",
+  "videoPlayer_exitFullscreen": "Exit fullscreen",
+  "videoPlayer_playingInFullscreen": "Playing in fullscreen",
+  "videoPlayer_mute": "Mute",
+  "videoPlayer_unmute": "Unmute",
+  "videoPlayer_play": "Play",
+  "videoPlayer_pause": "Pause",
+  "videoPlayer_seekBackward": "Back {seconds}s",
+  "@videoPlayer_seekBackward": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "videoPlayer_seekForward": "Forward {seconds}s",
+  "@videoPlayer_seekForward": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "videoPlayer_openExternal": "Open externally",
+
+  "localBookmark_tabOnline": "Online",
+  "localBookmark_tabLocal": "Local Library",
+  "localBookmark_empty": "No local bookmarks yet",
+  "localBookmark_emptyHint": "Import from online bookmarks or restore a JSON backup",
+  "localBookmark_searchHint": "Search local bookmarks, notes, or tags...",
+  "localBookmark_importFromOnline": "Import online bookmarks",
+  "localBookmark_importedCount": "Imported {added}, updated {updated}",
+  "@localBookmark_importedCount": {
+    "placeholders": {
+      "added": {
+        "type": "int"
+      },
+      "updated": {
+        "type": "int"
+      }
+    }
+  },
+  "localBookmark_importOnlineEmpty": "No online bookmarks to import",
+  "localBookmark_exportJson": "Export JSON backup",
+  "localBookmark_importJson": "Import JSON backup",
+  "localBookmark_exportSuccess": "Exported {count} local bookmarks",
+  "@localBookmark_exportSuccess": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "localBookmark_importSuccess": "Backup imported: {added} added, {updated} updated, {skipped} skipped",
+  "@localBookmark_importSuccess": {
+    "placeholders": {
+      "added": {
+        "type": "int"
+      },
+      "updated": {
+        "type": "int"
+      },
+      "skipped": {
+        "type": "int"
+      }
+    }
+  },
+  "localBookmark_importFailed": "Failed to import backup: {error}",
+  "@localBookmark_importFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "localBookmark_filterAll": "All",
+  "localBookmark_filterPinned": "Pinned",
+  "localBookmark_filterOffline": "Offline",
+  "localBookmark_sortLatest": "Latest",
+  "localBookmark_sortOldest": "Oldest",
+  "localBookmark_sortMostViewed": "Most viewed",
+  "localBookmark_sortTitle": "Title",
+  "localBookmark_pin": "Pin",
+  "localBookmark_unpin": "Unpin",
+  "localBookmark_editTitle": "Edit local bookmark",
+  "localBookmark_categoryLabel": "Category (optional)",
+  "localBookmark_categoryHint": "e.g. Tech, Guides, Resources",
+  "localBookmark_tagsLabel": "Tags (comma-separated)",
+  "localBookmark_tagsHint": "e.g. VPS, Linux, Docker",
+  "localBookmark_noteLabel": "Note (optional)",
+  "localBookmark_noteHint": "Add a personal note or summary...",
+  "localBookmark_offlineBadge": "Offline",
+  "localBookmark_viewSnapshot": "Offline snapshot",
+  "localBookmark_openOnline": "Open post",
+  "localBookmark_syncWebdav": "WebDAV Sync",
+  "localBookmark_syncNotion": "Notion Sync",
+  "localBookmark_exportToNotion": "Export to Notion",
+  "localBookmark_deleted": "Marked as deleted (propagates on sync)",
+  "localBookmark_updated": "Local bookmark updated",
+  "localBookmark_accountIsolationHint": "Local bookmarks are isolated per account",
+  "localBookmark_viewsCount": "{count} views",
+  "@localBookmark_viewsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+
+  "webdav_title": "WebDAV Bookmark Sync",
+  "webdav_enable": "Enable WebDAV sync",
+  "webdav_endpointLabel": "Server URL",
+  "webdav_endpointHint": "https://dav.example.com/dav",
+  "webdav_usernameLabel": "Username",
+  "webdav_passwordLabel": "Password / App password",
+  "webdav_passwordHint": "Stored securely in system keyring",
+  "webdav_remotePathLabel": "Remote path",
+  "webdav_remotePathHint": "fluxseek/bookmarks",
+  "webdav_syncArticles": "Sync offline articles (.md)",
+  "webdav_conflictStrategy": "Conflict strategy",
+  "webdav_conflictLatest": "Latest wins",
+  "webdav_conflictLocal": "Prefer local",
+  "webdav_conflictRemote": "Prefer remote",
+  "webdav_testConnection": "Test connection",
+  "webdav_testSuccess": "WebDAV connection succeeded",
+  "webdav_testFailed": "WebDAV connection failed: {error}",
+  "@webdav_testFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "webdav_syncNow": "Sync now",
+  "webdav_syncComplete": "WebDAV sync complete ({total} items, {uploaded} uploaded, {downloaded} downloaded)",
+  "@webdav_syncComplete": {
+    "placeholders": {
+      "total": {
+        "type": "int"
+      },
+      "uploaded": {
+        "type": "int"
+      },
+      "downloaded": {
+        "type": "int"
+      }
+    }
+  },
+  "webdav_syncNoChanges": "WebDAV is already up to date",
+  "webdav_syncFailed": "WebDAV sync failed: {error}",
+  "@webdav_syncFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "webdav_notConfigured": "Please complete the WebDAV configuration first",
+  "webdav_lastSync": "Last synced: {time}",
+  "@webdav_lastSync": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "webdav_neverSynced": "Never synced",
+  "webdav_saved": "WebDAV settings saved",
+  "webdav_clearCredentials": "Clear credentials",
+  "webdav_credentialsCleared": "WebDAV credentials cleared",
+  "webdav_securityHint": "Credentials are stored via flutter_secure_storage and isolated per account.",
+
+  "notion_title": "Notion Bookmark Sync",
+  "notion_enable": "Enable Notion sync",
+  "notion_tokenLabel": "Integration Token",
+  "notion_tokenHint": "secret_xxx or ntn_xxx",
+  "notion_databaseIdLabel": "Database ID",
+  "notion_databaseIdHint": "32-char database ID or Notion URL",
+  "notion_autoSync": "Silent background auto-sync",
+  "notion_autoSyncInterval": "Auto-sync interval (minutes)",
+  "notion_testConnection": "Test connection",
+  "notion_testSuccess": "Notion connected: {title}",
+  "@notion_testSuccess": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "notion_testFailed": "Notion connection failed: {error}",
+  "@notion_testFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "notion_syncNow": "Sync now",
+  "notion_syncContent": "Sync page body blocks",
+  "notion_syncComplete": "Notion sync complete ({uploaded} pushed, {downloaded} pulled, {content} bodies)",
+  "@notion_syncComplete": {
+    "placeholders": {
+      "uploaded": {
+        "type": "int"
+      },
+      "downloaded": {
+        "type": "int"
+      },
+      "content": {
+        "type": "int"
+      }
+    }
+  },
+  "notion_syncNoChanges": "Notion is already up to date",
+  "notion_syncFailed": "Notion sync failed: {error}",
+  "@notion_syncFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "notion_exportSuccess": "Exported to Notion",
+  "notion_notConfigured": "Please enter Token and Database ID first",
+  "notion_lastSync": "Last synced: {time}",
+  "@notion_lastSync": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "notion_neverSynced": "Never synced",
+  "notion_saved": "Notion settings saved",
+  "notion_clearToken": "Clear token",
+  "notion_tokenCleared": "Notion token cleared",
+  "notion_securityHint": "Integration Token is stored via flutter_secure_storage; metadata updates never overwrite page bodies.",
+  "notion_intervalMinutes": "{minutes} min",
+  "@notion_intervalMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  }
+}

@@ -442,3 +442,274 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
     );
   }
 }
+
+/// 编辑本地收藏的返回结果
+class LocalBookmarkEditResult {
+  final String? category;
+  final List<String> tags;
+  final String? note;
+  final bool pinned;
+  final bool deleted;
+
+  const LocalBookmarkEditResult({
+    this.category,
+    this.tags = const [],
+    this.note,
+    this.pinned = false,
+    this.deleted = false,
+  });
+}
+
+/// 本地收藏元数据编辑 BottomSheet（分类 / 标签 / 备注 / 置顶 / 删除）
+class LocalBookmarkEditSheet extends StatefulWidget {
+  final String title;
+  final String? initialCategory;
+  final List<String> initialTags;
+  final String? initialNote;
+  final bool initialPinned;
+
+  const LocalBookmarkEditSheet({
+    super.key,
+    required this.title,
+    this.initialCategory,
+    this.initialTags = const [],
+    this.initialNote,
+    this.initialPinned = false,
+  });
+
+  static Future<LocalBookmarkEditResult?> show(
+    BuildContext context, {
+    required String title,
+    String? initialCategory,
+    List<String> initialTags = const [],
+    String? initialNote,
+    bool initialPinned = false,
+  }) {
+    return showAppBottomSheet<LocalBookmarkEditResult>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => LocalBookmarkEditSheet(
+        title: title,
+        initialCategory: initialCategory,
+        initialTags: initialTags,
+        initialNote: initialNote,
+        initialPinned: initialPinned,
+      ),
+    );
+  }
+
+  @override
+  State<LocalBookmarkEditSheet> createState() => _LocalBookmarkEditSheetState();
+}
+
+class _LocalBookmarkEditSheetState extends State<LocalBookmarkEditSheet> {
+  late final TextEditingController _categoryController;
+  late final TextEditingController _tagsController;
+  late final TextEditingController _noteController;
+  late bool _pinned;
+
+  @override
+  void initState() {
+    super.initState();
+    _categoryController = TextEditingController(
+      text: widget.initialCategory ?? '',
+    );
+    _tagsController = TextEditingController(
+      text: widget.initialTags.join(', '),
+    );
+    _noteController = TextEditingController(text: widget.initialNote ?? '');
+    _pinned = widget.initialPinned;
+  }
+
+  @override
+  void dispose() {
+    _categoryController.dispose();
+    _tagsController.dispose();
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final category = _categoryController.text.trim();
+    final tags = _tagsController.text
+        .split(RegExp(r'[,，]'))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList();
+    final note = _noteController.text.trim();
+    Navigator.pop(
+      context,
+      LocalBookmarkEditResult(
+        category: category.isNotEmpty ? category : null,
+        tags: tags,
+        note: note.isNotEmpty ? note : null,
+        pinned: _pinned,
+      ),
+    );
+  }
+
+  Future<void> _confirmDelete() async {
+    final confirmed = await showAppDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(ctx.l10n.common_deleteBookmark),
+        content: Text(ctx.l10n.bookmark_deleteConfirm),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(ctx.l10n.common_cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+            ),
+            child: Text(ctx.l10n.common_delete),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      Navigator.pop(
+        context,
+        const LocalBookmarkEditResult(deleted: true),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final l10n = context.l10n;
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return Container(
+      margin: EdgeInsets.only(
+        left: 16,
+        right: 16,
+        top: 16,
+        bottom: 16 + bottomInset,
+      ),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.bookmarks_rounded, color: theme.colorScheme.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      l10n.localBookmark_editTitle,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close, size: 20),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                widget.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _categoryController,
+                decoration: InputDecoration(
+                  labelText: l10n.localBookmark_categoryLabel,
+                  hintText: l10n.localBookmark_categoryHint,
+                  prefixIcon: const Icon(Icons.folder_outlined, size: 20),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _tagsController,
+                decoration: InputDecoration(
+                  labelText: l10n.localBookmark_tagsLabel,
+                  hintText: l10n.localBookmark_tagsHint,
+                  prefixIcon: const Icon(Icons.tag_rounded, size: 20),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _noteController,
+                maxLines: 3,
+                minLines: 2,
+                decoration: InputDecoration(
+                  labelText: l10n.localBookmark_noteLabel,
+                  hintText: l10n.localBookmark_noteHint,
+                  prefixIcon: const Icon(Icons.notes_rounded, size: 20),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(l10n.localBookmark_pin),
+                secondary: Icon(
+                  _pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+                ),
+                value: _pinned,
+                onChanged: (v) => setState(() => _pinned = v),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  TextButton.icon(
+                    onPressed: _confirmDelete,
+                    icon: Icon(
+                      Icons.delete_outline,
+                      color: theme.colorScheme.error,
+                    ),
+                    label: Text(
+                      l10n.common_delete,
+                      style: TextStyle(color: theme.colorScheme.error),
+                    ),
+                  ),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: Text(l10n.common_cancel),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _save,
+                    child: Text(l10n.common_save),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
