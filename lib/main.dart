@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:catcher_2/catcher_2.dart';
+import 'package:chinese_font_library/chinese_font_library.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -350,6 +351,8 @@ class MainApp extends ConsumerWidget {
           );
         }
 
+        final chineseFallback = SystemChineseFont.fontFamilyFallback;
+
         return TranslationProvider(
           child: Builder(
             builder: (context) => MaterialApp(
@@ -360,10 +363,14 @@ class MainApp extends ConsumerWidget {
               localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
               themeMode: themeState.mode,
+              // 仅注入 fontFamilyFallback，不调用 chinese_font_library 的
+              // ThemeData.useSystemChineseFont（其基于 flutter/material 且会
+              // 覆盖 Android OEM 字体并导致视觉偏粗）。
               theme: ThemeData(
                 colorScheme: lightScheme,
                 useMaterial3: true,
                 fontFamily: themeState.fontFamilyName,
+                fontFamilyFallback: chineseFallback,
                 cardTheme: CardThemeData(
                   elevation: 0,
                   shape: RoundedRectangleBorder(
@@ -377,6 +384,7 @@ class MainApp extends ConsumerWidget {
                 colorScheme: darkScheme,
                 useMaterial3: true,
                 fontFamily: themeState.fontFamilyName,
+                fontFamilyFallback: chineseFallback,
                 cardTheme: CardThemeData(
                   elevation: 0,
                   shape: RoundedRectangleBorder(
