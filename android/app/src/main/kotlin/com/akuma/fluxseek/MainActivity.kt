@@ -41,6 +41,11 @@ class MainActivity : FlutterActivity() {
         window.decorView.requestApplyInsets()
     }
 
+    override fun onPostResume() {
+        super.onPostResume()
+        sk.fourq.otaupdate.InstallResultReceiver.resumePendingConfirmation(this)
+    }
+
     private val CHANNEL = "com.akuma.fluxseek/browser"
     private val CRASHLYTICS_CHANNEL = "com.akuma.fluxseek/crashlytics"
     private val ICON_CHANNEL = "com.akuma.fluxseek/app_icon"

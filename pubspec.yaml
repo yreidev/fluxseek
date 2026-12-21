@@ -10,6 +10,8 @@ workspace:
   - packages/ai_model_manager
   - packages/enhanced_cookie_jar
   - packages/extended_image_lite
+  - packages/fluxdo_ocr
+  - packages/m3e_ui
   - packages/pangutext
   - packages/paper_shaders
 
@@ -20,6 +22,11 @@ dependencies:
     sdk: flutter
   material_ui: ^1.14.0
   cupertino_ui: ^1.1.8
+  material_new_shapes: ^1.0.0
+  m3e_ui:
+    path: packages/m3e_ui
+  fluxdo_ocr:
+    path: packages/fluxdo_ocr
   # tool/gen_l10n.dart 直接调用 slang 内部 runner，升级时需一起验证。
   slang: 4.19.4
   slang_flutter: 4.19.0
@@ -100,6 +107,19 @@ dependencies:
 
   flutter_dynamic_icon_plus: ^1.6.0  # 动态应用图标切换
 
+  native_animated_image: ^0.3.4
+  crypto: ^3.0.8
+  file_selector: ^1.1.0
+  zxing2: ^0.2.4
+  archive: ^4.7.1
+  mime: ^2.1.0
+  yaml: ^3.1.4
+  wakelock_plus: ^1.8.2
+  volume_controller: ^3.7.1
+  screen_brightness: ^2.1.11
+  video_player_media_kit: ^2.0.0
+  media_kit_libs_windows_video: ^1.0.11
+  media_kit_libs_linux: ^1.2.1
   chewie: any
   video_player: any
   dio_compatibility_layer: ^0.1.1
@@ -110,6 +130,8 @@ dependency_overrides:
   device_info_plus: ^13.3.0
   flutter_inappwebview_linux:
     path: packages/flutter_inappwebview_linux
+  ota_update:
+    path: third_party/ota_update
 
 dev_dependencies:
   flutter_test:

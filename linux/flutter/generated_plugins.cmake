@@ -12,12 +12,16 @@ list(APPEND FLUTTER_PLUGIN_LIST
   flutter_secure_storage_linux
   flutter_timezone
   irondash_engine_context
+  media_kit_libs_linux
   super_native_extensions
   url_launcher_linux
+  volume_controller
+  media_kit_video
 )
 
 list(APPEND FLUTTER_FFI_PLUGIN_LIST
   jni
+  native_animated_image_linux
 )
 
 set(PLUGIN_BUNDLED_LIBRARIES)

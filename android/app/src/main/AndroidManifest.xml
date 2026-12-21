@@ -3,6 +3,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- APK 安装权限 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- 允许免重复确认更新已有安装（Android 12+） -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
     <!-- 查询所有已安装应用（内置浏览器解析应用链接需要获取目标应用图标和名称） -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
     <!--
@@ -137,6 +139,9 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/ota_update_filepaths" />
         </provider>
+        <receiver
+            android:name="sk.fourq.otaupdate.InstallResultReceiver"
+            android:exported="false" />
         <!-- ContentProvider for super_clipboard -->
         <provider
             android:name="com.superlist.super_native_extensions.DataProvider"

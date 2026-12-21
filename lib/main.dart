@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_acrylic/flutter_acrylic.dart' as acrylic;
+import 'package:video_player_media_kit/video_player_media_kit.dart';
 import 'pages/topics_page.dart';
 import 'pages/data_management_page.dart';
 import 'providers/nodeseek_providers.dart';
@@ -78,6 +79,14 @@ import 'utils/platform_utils.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Windows / Linux 使用 media_kit (libmpv) 作为 video_player 后端
+  if (Platform.isWindows || Platform.isLinux) {
+    VideoPlayerMediaKit.ensureInitialized(
+      windows: Platform.isWindows,
+      linux: Platform.isLinux,
+    );
+  }
 
   // 启用 Edge-to-Edge 模式（小白条沉浸式）
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -320,38 +329,13 @@ class MainApp extends ConsumerWidget {
           ref.read(themeProvider.notifier).setDynamicPrimary(rawDynamicPrimary);
         });
 
-        ColorScheme lightScheme;
-        ColorScheme darkScheme;
-
-        if (themeState.useDynamicColor &&
-            lightDynamic != null &&
-            darkDynamic != null) {
-          // Optimization: Use standard ColorScheme.fromSeed with the dynamic primary color
-          // This ensures better contrast and consistency than using the raw OEM scheme
-          lightScheme = ColorScheme.fromSeed(
-            seedColor: lightDynamic.primary,
-            brightness: Brightness.light,
-            dynamicSchemeVariant: themeState.schemeVariant,
-          );
-          darkScheme = ColorScheme.fromSeed(
-            seedColor: darkDynamic.primary,
-            brightness: Brightness.dark,
-            dynamicSchemeVariant: themeState.schemeVariant,
-          );
-        } else {
-          lightScheme = ColorScheme.fromSeed(
-            seedColor: themeState.seedColor,
-            brightness: Brightness.light,
-            dynamicSchemeVariant: themeState.schemeVariant,
-          );
-          darkScheme = ColorScheme.fromSeed(
-            seedColor: themeState.seedColor,
-            brightness: Brightness.dark,
-            dynamicSchemeVariant: themeState.schemeVariant,
-          );
-        }
-
+        // 仅注入 fontFamilyFallback，不调用 chinese_font_library 的
+        // ThemeData.useSystemChineseFont（其基于 flutter/material 且会
+        // 覆盖 Android OEM 字体并导致视觉偏粗）。
         final chineseFallback = SystemChineseFont.fontFamilyFallback;
+        final themes = themeState.buildThemes(
+          fontFamilyFallback: chineseFallback,
+        );
 
         return TranslationProvider(
           child: Builder(
@@ -363,37 +347,8 @@ class MainApp extends ConsumerWidget {
               localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
               themeMode: themeState.mode,
-              // 仅注入 fontFamilyFallback，不调用 chinese_font_library 的
-              // ThemeData.useSystemChineseFont（其基于 flutter/material 且会
-              // 覆盖 Android OEM 字体并导致视觉偏粗）。
-              theme: ThemeData(
-                colorScheme: lightScheme,
-                useMaterial3: true,
-                fontFamily: themeState.fontFamilyName,
-                fontFamilyFallback: chineseFallback,
-                cardTheme: CardThemeData(
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  color: lightScheme.surfaceContainerLow,
-                  margin: EdgeInsets.zero,
-                ),
-              ),
-              darkTheme: ThemeData(
-                colorScheme: darkScheme,
-                useMaterial3: true,
-                fontFamily: themeState.fontFamilyName,
-                fontFamilyFallback: chineseFallback,
-                cardTheme: CardThemeData(
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  color: darkScheme.surfaceContainerLow,
-                  margin: EdgeInsets.zero,
-                ),
-              ),
+              theme: themes.light,
+              darkTheme: themes.dark,
               builder: (context, child) {
                 final brightness = Theme.of(context).brightness;
                 final iconBrightness = brightness == Brightness.light

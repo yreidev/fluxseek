@@ -11,9 +11,11 @@ import 'appearance_page.dart';
 import 'bottom_nav_settings_page.dart';
 import 'data_management_page.dart';
 import 'network_settings_page/network_settings_page.dart';
+import 'notion_settings_page.dart';
 import 'preferences_page.dart';
 import 'reading_settings_page.dart';
 import 'shortcut_settings_page.dart';
+import 'webdav_bookmark_settings_page.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -282,6 +284,28 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute(builder: (_) => const DataManagementPage()),
+                ),
+              ),
+              _buildDivider(theme),
+              _buildOptionTile(
+                icon: Icons.cloud_sync_rounded,
+                iconColor: Colors.blue,
+                title: l10n.webdav_title,
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const WebDavBookmarkSettingsPage(),
+                  ),
+                ),
+              ),
+              _buildDivider(theme),
+              _buildOptionTile(
+                icon: Icons.table_chart_rounded,
+                iconColor: Colors.blueGrey,
+                title: l10n.notion_title,
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const NotionSettingsPage()),
                 ),
               ),
               // 快捷键（仅桌面端）
