@@ -1,6 +1,5 @@
 import java.io.File
 import java.util.Properties
-import org.gradle.api.tasks.Delete
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -111,6 +110,13 @@ android {
         }
     }
 
+    // 原生库压缩进 APK，安装时解压：显著减小下载包体积，代价是安装后多占一份解压副本。
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     // 显式根据构建目标过滤 ABI，防止 Cronet 等原生库引入不需要的架构
     val targetPlatform = project.findProperty("target-platform") as? String
     println("Target Platform: $targetPlatform")
@@ -143,34 +149,25 @@ android {
     }
 }
 
-val androidOnlyFlutterAssetExcludes = listOf(
-    "packages/pro_image_editor/lib/web/web_worker.dart.js",
-    "packages/pro_image_editor/lib/web/web_worker.dart.js.map",
-)
-
-fun configureAndroidOnlyFlutterAssetPruning(buildType: String) {
-    val capitalizedBuildType = buildType.replaceFirstChar { it.uppercaseChar() }
-    val pruneTask = tasks.register<Delete>("prune${capitalizedBuildType}AndroidOnlyFlutterAssets") {
-        description = "Removes web-only Flutter assets from Android $buildType packaging."
-        group = "build"
-        dependsOn("merge${capitalizedBuildType}Assets")
-        mustRunAfter("merge${capitalizedBuildType}Assets")
-        androidOnlyFlutterAssetExcludes.forEach { asset ->
-            delete(layout.buildDirectory.file("intermediates/flutter/$buildType/flutter_assets/$asset"))
-            delete(
-                layout.buildDirectory.file(
-                    "intermediates/assets/$buildType/merge${capitalizedBuildType}Assets/flutter_assets/$asset",
-                ),
-            )
+// 依赖包里只供 Web 端加载的资源（wasm 解码器、web worker、service worker 等）也会被
+// 打进原生包。在 Flutter 拷贝资源后通用剔除 flutter_assets/packages/**/web 目录。
+tasks.matching { it.name.startsWith("copyFlutterAssets") }.configureEach {
+    doLast {
+        outputs.files.forEach { output ->
+            File(output, "flutter_assets/packages").listFiles()?.forEach { pkg ->
+                pkg.walkTopDown()
+                    .filter { it.isDirectory && it.name == "web" }
+                    .toList()
+                    .forEach { dir ->
+                        if (dir.exists()) {
+                            logger.lifecycle("剔除 Web 专用资源: ${dir.relativeTo(output)}")
+                            dir.deleteRecursively()
+                        }
+                    }
+            }
         }
     }
-
-    tasks.matching { it.name == "compress${capitalizedBuildType}Assets" }.configureEach {
-        dependsOn(pruneTask)
-    }
 }
-
-listOf("profile", "release").forEach(::configureAndroidOnlyFlutterAssetPruning)
 
 kotlin {
     compilerOptions {

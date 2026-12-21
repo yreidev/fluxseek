@@ -33,7 +33,11 @@
 ## 依赖与资源裁剪规则
 
 - 当只需要 Android / Linux 实现，且 umbrella 包会把 Web 资产打入 APK 时，不要依赖 umbrella Flutter 插件（例如 `flutter_avif`：直接依赖 `flutter_avif_platform_interface` + `flutter_avif_android` / `flutter_avif_linux`）。
-- 不要用 Gradle `packaging.resources.excludes` 试图移除 `assets/flutter_assets/**`（不会生效）；应在 Flutter 资源合并后裁剪。
+- 不要用 Gradle `packaging.resources.excludes` 试图移除 `assets/flutter_assets/**`（不会生效）；应在 `copyFlutterAssets*` 的 `doLast` 中通用清理 `flutter_assets/packages/**/web` 目录（同时覆盖 `pro_image_editor`、`flutter_inappwebview_web`、`flutter_local_notifications_web` 等 Web 专用资源）。
+- `android/app/build.gradle.kts` 已启用 `packaging { jniLibs { useLegacyPackaging = true } }`，将原生库压缩进 APK 以显著减小下载体积（安装时解压到磁盘）。
+- 后续接入其他平台 runner 时需对称清理 Web 专用资产：
+  - iOS / macOS：在 Xcode Run Script Build Phase 中（或 `scripts/strip_web_assets.sh`）删除 `App.framework/flutter_assets/packages/**/web`（或 macOS `.app/Contents/Frameworks/App.framework/Resources/flutter_assets/packages/**/web`）。
+  - Windows / Linux：在各自 `CMakeLists.txt` 的 install 步骤之后删除 `<bundle>/data/flutter_assets/packages/**/web`。
 - R8 缺少可选类时检查 `build/app/outputs/mapping/release/missing_rules.txt`，添加最窄 keep 规则；Play Core deferred components 可使用 `-dontwarn com.google.android.play.core...`。
 - 不要提交签名密钥、keystore、生成 APK、mapping 文件或 split debug info。
 
