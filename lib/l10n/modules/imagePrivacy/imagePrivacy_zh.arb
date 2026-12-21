@@ -1,0 +1,70 @@
+{
+  "@@locale": "zh",
+  "imageMask_title": "隐私打码",
+  "imageMask_toolbarTooltip": "发图前隐私打码",
+  "imageMask_apply": "应用",
+  "imageMask_applyFailed": "应用隐私打码失败，请重试",
+  "imageMask_undo": "撤销",
+  "imageMask_selectAll": "全选",
+  "imageMask_clearAll": "取消全选",
+  "imageMask_maskedCount": "已遮挡 {count} 处",
+  "@imageMask_maskedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageMask_scanning": "正在扫描隐私信息...",
+  "imageMask_scanningQr": "正在检测二维码...",
+  "imageMask_detectingText": "正在检测文字区域...",
+  "imageMask_recognizingProgress": "正在识别文字 {completed}/{total}",
+  "@imageMask_recognizingProgress": {
+    "placeholders": {
+      "completed": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "imageMask_downloadingOcr": "正在下载 OCR 模型",
+  "imageMask_ocrDownloadFailed": "OCR 模型下载失败，请检查网络或稍后重试",
+  "imageMask_ocrNotDownloadedHint": "尚未下载离线文字识别模型，可先手动框选或下载后自动识别",
+  "imageMask_ocrUnavailableHint": "当前环境不支持本地文字识别，仍可检测二维码或手动框选打码",
+  "imageMask_downloadOcrAction": "下载模型",
+  "imageMask_ocrFailed": "文字识别失败，仍可手动框选打码",
+  "imageMask_modeAuto": "智能点选",
+  "imageMask_modeManual": "手动框选",
+  "imageMask_styleMosaic": "马赛克",
+  "imageMask_styleBlur": "模糊",
+  "imageMask_styleSolid": "纯色",
+  "imageMask_hintAuto": "点击高亮框开关遮挡，也可直接点按任意文字行补充打码",
+  "imageMask_hintManual": "在图片上拖动绘制矩形遮挡区域（已屏蔽系统返回手势）",
+  "imageMask_noneFound": "未自动检测到隐私信息，可点按文字行或切换到手动框选",
+  "imageMask_catPhone": "手机号",
+  "imageMask_catEmail": "邮箱",
+  "imageMask_catIdCard": "身份证",
+  "imageMask_catBankCard": "银行卡",
+  "imageMask_catSecret": "密钥/令牌",
+  "imageMask_catIp": "IP 地址",
+  "imageMask_catAccount": "账号/地址",
+  "imageMask_catQrCode": "二维码",
+  "imageMask_catManual": "手动",
+  "imageViewer_fitWidth": "适配宽度",
+  "imageViewer_actualSize": "1:1 原大",
+  "imageViewer_resetZoom": "还原缩放",
+  "imageViewer_rotateLeft": "向左旋转",
+  "imageViewer_rotateRight": "向右旋转",
+  "imageViewer_thumbnailsTitle": "共 {count} 张图片",
+  "@imageViewer_thumbnailsTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageViewer_saveImageToFile": "保存图片",
+  "imageViewer_scrubHint": "左右滑动预览并松手跳转"
+}

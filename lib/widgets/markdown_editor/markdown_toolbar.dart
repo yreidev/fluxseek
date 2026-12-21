@@ -15,6 +15,7 @@ import '../../services/app_error_handler.dart';
 import '../../services/nodeseek/node_seek_client.dart';
 import '../../services/toast_service.dart';
 import '../common/fading_edge_scroll_view.dart';
+import 'image_privacy_mask_page.dart';
 import 'image_upload_dialog.dart';
 import 'link_insert_dialog.dart';
 import '../common/dismissible_popup_menu.dart';
@@ -805,6 +806,34 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     }
   }
 
+  /// 选择单张图片进行隐私打码后再进入上传流程
+  Future<void> pickAndMaskImage() async {
+    try {
+      final image = await _picker.pickImage(source: ImageSource.gallery);
+      if (image == null || !mounted) return;
+      final rawBytes = await image.readAsBytes();
+      if (!mounted) return;
+      final maskedBytes = await showImagePrivacyMaskPage(
+        context,
+        bytes: rawBytes,
+        encodePng: true,
+      );
+      if (maskedBytes == null || !mounted) return;
+      final tempDir = await getTemporaryDirectory();
+      final baseName = p.basenameWithoutExtension(image.name);
+      final fileName =
+          '${baseName}_masked_${DateTime.now().millisecondsSinceEpoch}.png';
+      final tempFile = File(p.join(tempDir.path, fileName));
+      await tempFile.writeAsBytes(maskedBytes);
+      if (!mounted) return;
+      await uploadImageFromPath(imagePath: tempFile.path, imageName: fileName);
+    } on DioException catch (_) {
+      // 网络错误已由 ErrorInterceptor 处理
+    } catch (e, s) {
+      AppErrorHandler.handleUnexpected(e, s);
+    }
+  }
+
   Future<void> _pickAndUploadImages() async {
     try {
       final List<XFile> images = await _picker.pickMultiImage();
@@ -967,6 +996,11 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
                           onPressed: _isUploading ? null : _pickAndUploadImages,
                           isLoading: _isUploading,
                           label: _uploadProgress,
+                        ),
+                        _ToolbarButton(
+                          icon: FontAwesomeIcons.userShield,
+                          onPressed: _isUploading ? null : pickAndMaskImage,
+                          tooltip: S.current.imageMask_toolbarTooltip,
                         ),
                         _ToolbarButton(
                           icon: FontAwesomeIcons.paperclip,
