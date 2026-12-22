@@ -177,7 +177,7 @@ mixin _UsersMixin on _NodeSeekClientBase {
 
   Future<UserSummary> _fetchUserSummary(String username) async {
     if (_isOfficialNodeSeekHost) {
-      final uid = _uidForUsername(username);
+      final uid = await _resolveUidForUsername(username);
       final summary = uid == null
           ? UserSummary(
               daysVisited: 0,
@@ -213,7 +213,7 @@ mixin _UsersMixin on _NodeSeekClientBase {
     int offset = 0,
   }) async {
     if (_isOfficialNodeSeekHost) {
-      final uid = _uidForUsername(username);
+      final uid = await _resolveUidForUsername(username);
       if (uid == null) {
         return UserActionResponse.fromJson({
           'user_actions': <Map<String, dynamic>>[],
@@ -234,6 +234,19 @@ mixin _UsersMixin on _NodeSeekClientBase {
       queryParameters: queryParams,
     );
     return UserActionResponse.fromJson(response.data);
+  }
+
+  Future<int?> _resolveUidForUsername(String username) async {
+    final cached = _uidForUsername(username);
+    if (cached != null) return cached;
+
+    final matches = await NodeSeekService(_dio).searchMembers(username);
+    for (final user in matches) {
+      if (user.username == username && user.id > 0) {
+        return user.id;
+      }
+    }
+    return null;
   }
 
   int? _uidForUsername(String username) {
@@ -308,14 +321,18 @@ mixin _UsersMixin on _NodeSeekClientBase {
   /// 关注用户（NodeSeek 使用 uid）
   Future<void> followUser(String username) async {
     if (_isOfficialNodeSeekHost) {
-      final uid = _uidForUsername(username);
+      final uid = await _resolveUidForUsername(username);
       if (uid == null) {
         throw StateError('NodeSeek follow requires uid, cannot resolve: $username');
       }
-      await _dio.post(
+      final response = await _dio.post(
         '/api/fans/add',
         data: {'followed_member_id': uid},
       );
+      final data = NodeSeekService.asJsonMap(response.data);
+      if (data['success'] == false) {
+        throw Exception(data['message']?.toString() ?? '关注用户失败');
+      }
       return;
     }
 
@@ -329,14 +346,18 @@ mixin _UsersMixin on _NodeSeekClientBase {
   /// 取消关注用户（NodeSeek 使用 uid）
   Future<void> unfollowUser(String username) async {
     if (_isOfficialNodeSeekHost) {
-      final uid = _uidForUsername(username);
+      final uid = await _resolveUidForUsername(username);
       if (uid == null) {
         throw StateError('NodeSeek unfollow requires uid, cannot resolve: $username');
       }
-      await _dio.post(
+      final response = await _dio.post(
         '/api/fans/del',
         data: {'followed_member_id': uid},
       );
+      final data = NodeSeekService.asJsonMap(response.data);
+      if (data['success'] == false) {
+        throw Exception(data['message']?.toString() ?? '取消关注失败');
+      }
       return;
     }
 

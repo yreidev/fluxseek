@@ -344,4 +344,101 @@ void main() {
     expect(result.users.first.username, 'adminlaowang');
     expect(result.users.first.avatarTemplate, '/avatar/6380.png');
   });
+
+  test(
+    'parses commmentPerPage, postData extras, comment meta, and strips category suffix',
+    () {
+      const html = '''
+<html>
+  <body>
+    <ul class="post-list">
+      <li class="post-list-item">
+        <a href="/space/1"><img src="/avatar/1.png" data-uid="1" class="avatar-normal"></a>
+        <div class="post-title"><a href="/post-1-1">内版测试</a></div>
+        <span class="info-author"><a href="/space/1">op</a></span>
+        <a href="/categories/inside/page-2?sortBy=postTime" class="post-category">内版</a>
+      </li>
+    </ul>
+    <script id="temp-script" type="application/json">
+    {
+      "commmentPerPage": 12,
+      "allCategory": [{"key": "inside", "cn_text": "内版", "icon": "open-one"}],
+      "postData": {
+        "postId": 888,
+        "postPage": 1,
+        "postPageCount": 1,
+        "title": "meta test",
+        "views": 100,
+        "category": "inside",
+        "collectionCount": 7,
+        "award": 1,
+        "rank": 2,
+        "collected": true,
+        "op": {"uid": 1, "name": "op"},
+        "comments": [
+          {
+            "commentId": 9901,
+            "floorIndex": 0,
+            "hot": true,
+            "pined": true,
+            "collected": true,
+            "poster": {
+              "uid": 1,
+              "name": "op",
+              "roles": [{"name": "dev"}],
+              "info": "bio",
+              "isMe": true,
+              "isOp": true
+            },
+            "markdown": "hello"
+          }
+        ]
+      }
+    }
+    </script>
+  </body>
+</html>
+''';
+
+      final listData = parseNodeSeekSsrHtml(html);
+      expect(listData, isNotNull);
+      expect(listData!.categories.single.color, isNot('64748B'));
+      expect(listData.topicListResponse.topics.single.categorySlug, 'inside');
+
+      final detailData = parseNodeSeekTopicDetailSsrHtml(html);
+      expect(detailData, isNotNull);
+      expect(detailData!.commentPerPage, 12);
+      expect(detailData.collectionCount, 7);
+      expect(detailData.award, isTrue);
+      expect(detailData.rank, 2);
+      expect(detailData.detail.bookmarked, isTrue);
+      // comment-level collected fallback removed
+      expect(detailData.detail.postStream.posts.single.bookmarked, isFalse);
+
+      final meta = detailData.commentMetaById[9901];
+      expect(meta, isNotNull);
+      expect(meta!.hot, isTrue);
+      expect(meta.pined, isTrue);
+      expect(meta.isMe, isTrue);
+      expect(meta.isOp, isTrue);
+      expect(meta.posterInfo, 'bio');
+      expect(meta.posterRoles, hasLength(1));
+    },
+  );
+
+  test('does not hardcode more_topics_url for rotateTopics fallback', () {
+    const html = '''
+<script id="temp-script" type="application/json">
+{
+  "allCategory": [{"key": "daily", "cn_text": "日常"}],
+  "rotateTopics": [{"postId": 1, "titleText": "轮播", "comments": 0}]
+}
+</script>
+''';
+
+    final parsed = parseNodeSeekSsrHtml(html);
+    expect(parsed, isNotNull);
+    expect(parsed!.topicListResponse.topics, hasLength(1));
+    expect(parsed.topicListResponse.moreTopicsUrl, isNull);
+  });
 }

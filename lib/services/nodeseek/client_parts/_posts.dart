@@ -30,16 +30,12 @@ mixin _PostsMixin on _NodeSeekClientBase {
           extra: {'skipCsrf': true, 'skipWebViewAdapter': true},
         ),
       );
-      final respData = response.data;
-      if (respData is Map && respData['success'] == false) {
-        throw Exception(
-          respData['message']?.toString() ?? S.current.error_replyFailed,
-        );
-      }
+      final respData = _ensureNodeSeekPostSuccess(
+        response.data,
+        S.current.error_replyFailed,
+      );
 
-      final hash = respData is Map
-          ? respData['redirectHash']?.toString()
-          : null;
+      final hash = respData['redirectHash']?.toString();
       final postNumber = hash == null
           ? null
           : int.tryParse(hash.replaceFirst('#', ''));
@@ -118,13 +114,40 @@ mixin _PostsMixin on _NodeSeekClientBase {
     );
   }
 
+  Map<String, dynamic> _ensureNodeSeekPostSuccess(
+    Object? rawData,
+    String fallbackMessage,
+  ) {
+    final data = NodeSeekService.asJsonMap(rawData);
+    if (data['success'] == false) {
+      throw Exception(data['message']?.toString() ?? fallbackMessage);
+    }
+    return data;
+  }
+
+  void _syncCoinFromResponse(Map<String, dynamic> data) {
+    final rawCoin = data['coin'];
+    final coin = rawCoin is int
+        ? rawCoin
+        : rawCoin is num
+        ? rawCoin.toInt()
+        : int.tryParse(rawCoin?.toString() ?? '');
+    if (coin == null) return;
+    final user = currentUserNotifier.value;
+    if (user != null) {
+      currentUserNotifier.value = user.copyWith(gamificationScore: coin);
+    }
+  }
+
   /// 点赞帖子
   Future<void> likePost(int postId) async {
     if (_isOfficialNodeSeekHost) {
-      await _dio.post(
+      final response = await _dio.post(
         '/api/statistics/like',
         data: {'commentId': postId, 'action': 'add'},
       );
+      final data = _ensureNodeSeekPostSuccess(response.data, '点赞失败');
+      _syncCoinFromResponse(data);
       return;
     }
 
@@ -140,12 +163,16 @@ mixin _PostsMixin on _NodeSeekClientBase {
   }
 
   /// 取消点赞
+  ///
+  /// 注意：NodeSeek 网页端仅发送 `action: 'add'`，`action: 'remove'` 未在网页前端证实。
   Future<void> unlikePost(int postId) async {
     if (_isOfficialNodeSeekHost) {
-      await _dio.post(
+      final response = await _dio.post(
         '/api/statistics/like',
         data: {'commentId': postId, 'action': 'remove'},
       );
+      final data = _ensureNodeSeekPostSuccess(response.data, '取消点赞失败');
+      _syncCoinFromResponse(data);
       return;
     }
 
@@ -160,19 +187,32 @@ mixin _PostsMixin on _NodeSeekClientBase {
   }
 
   /// 切换踩
+  ///
+  /// 注意：NodeSeek 网页端仅发送 `action: 'add'`，`action: 'remove'` 未在网页前端证实。
   Future<void> toggleDislike(int postId, {required bool add}) async {
-    await _dio.post(
+    if (!_isOfficialNodeSeekHost) {
+      _unsupportedNodeSeekFeature('踩评论');
+    }
+    final response = await _dio.post(
       '/api/statistics/dislike',
       data: {'commentId': postId, 'action': add ? 'add' : 'remove'},
     );
+    final data = _ensureNodeSeekPostSuccess(response.data, '操作失败');
+    _syncCoinFromResponse(data);
   }
 
   /// 切换给鸡腿（upvote）
+  ///
+  /// 注意：NodeSeek 网页端仅发送 `action: 'add'`，`action: 'remove'` 未在网页前端证实。
   Future<void> toggleUpvote(int postId, {required bool add}) async {
-    await _dio.post(
+    if (!_isOfficialNodeSeekHost) {
+      _unsupportedNodeSeekFeature('加鸡腿');
+    }
+    final response = await _dio.post(
       '/api/statistics/upvote',
       data: {'commentId': postId, 'action': add ? 'add' : 'remove'},
     );
+    _ensureNodeSeekPostSuccess(response.data, '加鸡腿操作失败');
   }
 
   /// 获取帖子的回复历史
@@ -294,24 +334,22 @@ mixin _PostsMixin on _NodeSeekClientBase {
         isTopic ? '/api/content/edit-discussion' : '/api/content/edit-comment',
         data: payload,
       );
-      final respData = response.data;
-      if (respData is Map && respData['success'] == false) {
-        throw Exception(
-          respData['message']?.toString() ?? S.current.error_updatePostFailed,
-        );
-      }
-      // NodeSeek 编辑接口不返回完整评论对象，用 SSR 详情刷新
-      // （先按 postId 拉流，再筛出对应 id）
-      try {
-        final detail = await _nodeSeekPosts.getTopicDetail(
-          isTopic ? postId : 0,
-        );
-        final matched = detail?.postStream.posts
-            .where((p) => p.id == postId)
-            .firstOrNull;
-        if (matched != null) return matched;
-      } catch (_) {
-        // 忽略刷新失败，直接抛出最通用的成功占位
+      _ensureNodeSeekPostSuccess(
+        response.data,
+        S.current.error_updatePostFailed,
+      );
+      // NodeSeek 编辑接口不返回完整评论对象；仅 edit-discussion 时可用 SSR 详情刷新
+      // （edit-comment 只有 commentId，无法推导 topicId，绝不能请求 /post-0-1）
+      if (isTopic) {
+        try {
+          final detail = await _nodeSeekPosts.getTopicDetail(postId);
+          final matched = detail?.postStream.posts
+              .where((p) => p.id == postId || p.postNumber == 1)
+              .firstOrNull;
+          if (matched != null) return matched;
+        } catch (_) {
+          // 忽略刷新失败，返回占位对象
+        }
       }
       // 占位返回，调用方如需最新内容应重新拉列表
       return Post.fromJson({
@@ -352,10 +390,11 @@ mixin _PostsMixin on _NodeSeekClientBase {
     int? autoDeletePreference,
   }) async {
     if (_isOfficialNodeSeekHost) {
-      await _dio.post(
+      final response = await _dio.post(
         '/api/statistics/collection',
         data: {'postId': topicId, 'action': 'add'},
       );
+      _ensureNodeSeekPostSuccess(response.data, '收藏失败');
       return topicId;
     }
 
@@ -398,10 +437,11 @@ mixin _PostsMixin on _NodeSeekClientBase {
     int? autoDeletePreference,
   }) async {
     if (_isOfficialNodeSeekHost) {
-      await _dio.post(
+      final response = await _dio.post(
         '/api/statistics/collection',
         data: {'postId': postId, 'action': 'add'},
       );
+      _ensureNodeSeekPostSuccess(response.data, '收藏失败');
       return postId;
     }
 
@@ -493,10 +533,11 @@ mixin _PostsMixin on _NodeSeekClientBase {
   /// 删除书签
   Future<void> deleteBookmark(int bookmarkId) async {
     if (_isOfficialNodeSeekHost) {
-      await _dio.post(
+      final response = await _dio.post(
         '/api/statistics/collection',
         data: {'postId': bookmarkId, 'action': 'remove'},
       );
+      _ensureNodeSeekPostSuccess(response.data, '取消收藏失败');
       return;
     }
 
@@ -595,17 +636,19 @@ mixin _PostsMixin on _NodeSeekClientBase {
   /// 否则只删除评论/回复（delete-comment）。
   Future<void> deletePost(int postId, {bool isTopic = false}) async {
     if (_isOfficialNodeSeekHost) {
-      if (isTopic) {
-        await _dio.post(
-          '/api/content/delete-discussion',
-          data: {'mode': 'delete-discussion', 'postId': postId},
-        );
-      } else {
-        await _dio.post(
-          '/api/content/delete-comment',
-          data: {'mode': 'delete-comment', 'commentId': postId},
-        );
-      }
+      final response = isTopic
+          ? await _dio.post(
+              '/api/content/delete-discussion',
+              data: {'mode': 'delete-discussion', 'postId': postId},
+            )
+          : await _dio.post(
+              '/api/content/delete-comment',
+              data: {'mode': 'delete-comment', 'commentId': postId},
+            );
+      _ensureNodeSeekPostSuccess(
+        response.data,
+        isTopic ? '删除话题失败' : '删除评论失败',
+      );
       return;
     }
 

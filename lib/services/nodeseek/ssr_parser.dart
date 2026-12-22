@@ -24,16 +24,44 @@ class NodeSeekSsrData {
   final TopicListResponse topicListResponse;
 }
 
+class NodeSeekCommentMeta {
+  const NodeSeekCommentMeta({
+    this.hot = false,
+    this.pined = false,
+    this.posterRoles = const [],
+    this.posterInfo,
+    this.isMe = false,
+    this.isOp = false,
+  });
+
+  final bool hot;
+  final bool pined;
+  final List<dynamic> posterRoles;
+  final Object? posterInfo;
+  final bool isMe;
+  final bool isOp;
+}
+
 class NodeSeekTopicDetailSsrData {
   const NodeSeekTopicDetailSsrData({
     required this.detail,
     required this.page,
     required this.pageCount,
+    this.commentPerPage = 10,
+    this.collectionCount = 0,
+    this.award = false,
+    this.rank = 0,
+    this.commentMetaById = const {},
   });
 
   final TopicDetail detail;
   final int page;
   final int pageCount;
+  final int commentPerPage;
+  final int collectionCount;
+  final bool award;
+  final int rank;
+  final Map<int, NodeSeekCommentMeta> commentMetaById;
 }
 
 class NodeSeekMemberSearchData {
@@ -182,6 +210,12 @@ NodeSeekTopicDetailSsrData? parseNodeSeekTopicDetailSsrHtml(String html) {
   if (postId == null) return null;
   final page = _asInt(postData['postPage']) ?? 1;
   final pageCount = _asInt(postData['postPageCount']) ?? page;
+  // 原站字段拼写为 3 个 m：commmentPerPage
+  final rawCommentPerPage = _asInt(config['commmentPerPage']);
+  final commentPerPage =
+      (rawCommentPerPage != null && rawCommentPerPage > 0)
+      ? rawCommentPerPage
+      : 10;
 
   final categoryIdByKey = <String, int>{};
   final rawCategories = _asList(config['allCategory']);
@@ -193,6 +227,7 @@ NodeSeekTopicDetailSsrData? parseNodeSeekTopicDetailSsrHtml(String html) {
 
   final rawComments = _asList(postData['comments']);
   final posts = <Post>[];
+  final commentMetaById = <int, NodeSeekCommentMeta>{};
 
   // NodeSeek 数据结构：comments[0] (floorIndex=0) 是主帖，后续是回复
   // postNumber 映射：floorIndex + 1（主帖=1，第一个回复=2）
@@ -200,13 +235,22 @@ NodeSeekTopicDetailSsrData? parseNodeSeekTopicDetailSsrHtml(String html) {
     final raw = _asMap(rawComments[i]);
     if (raw == null) continue;
     final floor = _asInt(raw['floorIndex']) ?? i;
+    final commentId = _asInt(raw['commentId']) ?? postId * 1000 + floor;
     final poster = _asMap(raw['poster']);
     final posterName = poster?['name']?.toString();
     final posterId = _asInt(poster?['uid']);
     final createdAt = _parseTime(raw['time']) ?? DateTime.now();
+    commentMetaById[commentId] = NodeSeekCommentMeta(
+      hot: raw['hot'] == true || raw['hot'] == 1,
+      pined: raw['pined'] == true || raw['pined'] == 1,
+      posterRoles: _asList(poster?['roles']),
+      posterInfo: poster?['info'],
+      isMe: poster?['isMe'] == true || poster?['isMe'] == 1,
+      isOp: poster?['isOp'] == true || poster?['isOp'] == 1,
+    );
     posts.add(
       Post(
-        id: _asInt(raw['commentId']) ?? postId * 1000 + floor,
+        id: commentId,
         name: posterName,
         username: (posterName == null || posterName.isEmpty)
             ? 'user${posterId ?? floor}'
@@ -219,7 +263,6 @@ NodeSeekTopicDetailSsrData? parseNodeSeekTopicDetailSsrHtml(String html) {
         createdAt: createdAt,
         likeCount: _asInt(raw['likeCount']) ?? 0,
         replyCount: floor == 0 ? rawComments.length - 1 : 0,
-        bookmarked: raw['collected'] == true,
         hidden: raw['blocked'] == true,
         cookedHidden: raw['blocked'] == true,
         userId: posterId,
@@ -267,6 +310,11 @@ NodeSeekTopicDetailSsrData? parseNodeSeekTopicDetailSsrHtml(String html) {
   return NodeSeekTopicDetailSsrData(
     page: page < 1 ? 1 : page,
     pageCount: pageCount < 1 ? 1 : pageCount,
+    commentPerPage: commentPerPage,
+    collectionCount: _asInt(postData['collectionCount']) ?? 0,
+    award: postData['award'] == true || postData['award'] == 1,
+    rank: _asInt(postData['rank']) ?? 0,
+    commentMetaById: commentMetaById,
     detail: TopicDetail(
       id: postId,
       title: postData['title']?.toString() ?? '',
@@ -291,7 +339,7 @@ NodeSeekTopicDetailSsrData? parseNodeSeekTopicDetailSsrHtml(String html) {
               username: opName ?? 'user$opId',
               avatarTemplate: '/avatar/$opId.png',
             ),
-      bookmarked: postData['collected'] == true,
+      bookmarked: postData['collected'] == true || postData['collected'] == 1,
     ),
   );
 }
@@ -472,7 +520,7 @@ Map<String, dynamic> _buildTopicListData(
     'users': users.values.toList(),
     'topic_list': {
       'topics': topics,
-      'more_topics_url': topics.isEmpty ? null : '/page-2',
+      'more_topics_url': null,
     },
   };
 }
@@ -529,9 +577,9 @@ Map<String, dynamic>? _buildRenderedTopicListData(
         item.querySelector('a.post-category[href^="/categories/"]') ??
         item.querySelector('a[href^="/categories/"]');
     final categoryHref = categoryLink?.attributes['href'] ?? '';
-    final categoryKey = categoryHref.startsWith('/categories/')
-        ? categoryHref.substring('/categories/'.length)
-        : '';
+    final categoryKey =
+        RegExp(r'^/categories/([^/?#]+)').firstMatch(categoryHref)?.group(1) ??
+        '';
     final categoryWord = _cleanText(categoryLink?.text);
 
     final lastTime = item.querySelector('.info-last-comment-time time');
@@ -697,6 +745,7 @@ String _categoryColor(String key) {
     'dev': '2563EB',
     'photo-share': 'DB2777',
     'expose': 'B91C1C',
+    'inside': '475569',
     'meaningless': '64748B',
     'sandbox': '6B7280',
   };

@@ -1,5 +1,51 @@
 part of '../node_seek_client.dart';
 
+Map<String, dynamic>? _decodeAuthJsonMap(dynamic data) {
+  if (data is Map<String, dynamic>) return data;
+  if (data is Map) {
+    return data.map((key, value) => MapEntry(key.toString(), value));
+  }
+  if (data is String) {
+    final trimmed = data.trim();
+    if (trimmed.isEmpty || !trimmed.startsWith('{')) return null;
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is Map<String, dynamic>) return decoded;
+      if (decoded is Map) {
+        return decoded.map((key, value) => MapEntry(key.toString(), value));
+      }
+    } catch (_) {
+      return null;
+    }
+  }
+  return null;
+}
+
+/// 判断响应是否为 NodeSeek 的 `USER NOT FOUND`（HTTP 500 + body `status: 404`）。
+///
+/// 实测 NodeSeek 大量需登录接口在未登录或会话失效时返回：
+/// `{"message":"USER NOT FOUND","status":404,"success":false}`。
+bool isNodeSeekUserNotFoundResponse({
+  required int? statusCode,
+  required dynamic data,
+}) {
+  if (statusCode != 500) return false;
+  final map = _decodeAuthJsonMap(data);
+  if (map == null) return false;
+  final message = map['message']?.toString().trim().toUpperCase();
+  return map['success'] == false &&
+      map['status'] == 404 &&
+      message == 'USER NOT FOUND';
+}
+
+/// 排除会在已登录态误报 `USER NOT FOUND` 的接口。
+///
+/// 实测已登录态请求 `GET /api/account/getInfo/:other?signature=1` 也会返回
+/// 相同的 `HTTP 500 {"message":"USER NOT FOUND","status":404,"success":false}`。
+bool canTreatUserNotFoundAsAuthInvalid(Uri uri) {
+  return !uri.path.startsWith('/api/account/getInfo/');
+}
+
 /// 认证相关
 mixin _AuthMixin on _NodeSeekClientBase {
   // --- 保守登出复检机制 ---
@@ -130,8 +176,86 @@ mixin _AuthMixin on _NodeSeekClientBase {
     String? triggerInfo,
   }) async {
     if (NodeSeekService.isOfficialHost) {
-      _lastInconclusiveAt = DateTime.now();
-      return null;
+      try {
+        final response = await _dio.get(
+          '/api/notification/unread-count',
+          options: Options(
+            headers: const {'X-Requested-With': 'XMLHttpRequest'},
+            extra: const {
+              'skipAuthCheck': true,
+              'skipCsrf': true,
+              'isSilent': true,
+            },
+          ),
+        );
+        final data = _decodeAuthJsonMap(response.data);
+        if (data != null &&
+            data['success'] == true &&
+            data['unreadCount'] is Map) {
+          LogWriter.instance.write({
+            'timestamp': DateTime.now().toIso8601String(),
+            'level': 'info',
+            'type': 'auth',
+            'event': 'auth_probe_success',
+            'message': 'NodeSeek unread-count probe 确认会话有效，保持登录',
+            'source': source,
+            'trigger': ?triggerInfo,
+          });
+          _resetStrikes();
+          return true;
+        }
+        LogWriter.instance.write({
+          'timestamp': DateTime.now().toIso8601String(),
+          'level': 'warning',
+          'type': 'auth',
+          'event': 'auth_probe_inconclusive',
+          'message': 'NodeSeek unread-count probe 返回非预期结构，暂不登出',
+          'source': source,
+          'trigger': ?triggerInfo,
+          'statusCode': response.statusCode,
+        });
+        _lastInconclusiveAt = DateTime.now();
+        return null;
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        if (isNodeSeekUserNotFoundResponse(
+          statusCode: status,
+          data: e.response?.data,
+        )) {
+          LogWriter.instance.write({
+            'timestamp': DateTime.now().toIso8601String(),
+            'level': 'warning',
+            'type': 'auth',
+            'event': 'auth_probe_failed',
+            'message': 'NodeSeek unread-count probe 返回 USER NOT FOUND，确认会话失效',
+            'source': source,
+            'trigger': ?triggerInfo,
+          });
+          await _handleAuthInvalid(
+            S.current.auth_loginExpiredRelogin,
+            source: 'probe_confirmed',
+            triggerInfo: triggerInfo,
+          );
+          return false;
+        }
+        LogWriter.instance.write({
+          'timestamp': DateTime.now().toIso8601String(),
+          'level': 'warning',
+          'type': 'auth',
+          'event': 'auth_probe_inconclusive',
+          'message': 'NodeSeek unread-count probe 请求失败，暂不登出',
+          'source': source,
+          'trigger': ?triggerInfo,
+          'statusCode': status,
+          'errorType': e.type.toString(),
+        });
+        _lastInconclusiveAt = DateTime.now();
+        return null;
+      } catch (e) {
+        debugPrint('[Auth] NodeSeek probe 异常: $e');
+        _lastInconclusiveAt = DateTime.now();
+        return null;
+      }
     }
 
     final strikeSnapshot = _authStrikeCount;
@@ -317,6 +441,7 @@ mixin _AuthMixin on _NodeSeekClientBase {
           handler.next(options);
         },
         onResponse: (response, handler) async {
+          _captureAuthTokensFromResponse(response);
           final sessionState = await _syncSessionStateFromResponse(
             response.requestOptions,
             response: response,
@@ -334,32 +459,44 @@ mixin _AuthMixin on _NodeSeekClientBase {
           handler.next(response);
         },
         onError: (error, handler) async {
+          _captureAuthTokensFromResponse(error.response);
           final skipAuthCheck =
               error.requestOptions.extra['skipAuthCheck'] == true;
           final data = error.response?.data;
+          final dataMap = _decodeAuthJsonMap(data);
           debugPrint('[DIO] Error: ${error.response?.statusCode}');
 
           // BAD CSRF / high risk action 处理：
-          // NodeSeek 返回 403 + "high risk action" 通常是缺少 x-csrf-challenge header
-          // 用 extra 标记防止无限循环，只重试一次
+          // NodeSeek 内容写接口使用随机 16 位 `csrf-token`，invite/buyOne 使用持久化 `x-csrf-token`，
+          // 均携带 `x-csrf-challenge: simple-token`；不再请求失效的 `/session/csrf`。
+          // 用 extra 标记防止无限循环，只重试一次。
           if (error.response?.statusCode == 403 &&
               (_isBadCsrfResponse(data) || _isHighRiskResponse(data)) &&
               error.requestOptions.extra['_csrfRetried'] != true) {
             debugPrint(
-              '[DIO] CSRF/high-risk detected, retrying with x-csrf-challenge header',
+              '[DIO] CSRF/high-risk detected, retrying with refreshed CSRF headers',
             );
             // 用新 header 重试原请求
             final options = error.requestOptions;
             options.extra['_csrfRetried'] = true;
-            options.headers.remove('cookie');
-            options.headers.remove('Cookie');
-            removeHeaderCaseInsensitive(options.headers, 'X-CSRF-Token');
-            _cookieSync.clearCsrfToken();
-            await _cookieSync.updateCsrfToken();
-            final csrfToken = _cookieSync.csrfToken;
+            removeHeaderCaseInsensitive(options.headers, 'cookie');
+            removeHeaderCaseInsensitive(options.headers, 'csrf-token');
+            removeHeaderCaseInsensitive(options.headers, 'x-csrf-token');
             options.headers['x-csrf-challenge'] = 'simple-token';
-            if (csrfToken != null && csrfToken.isNotEmpty) {
-              options.headers['X-CSRF-Token'] = csrfToken;
+            if (_isNodeSeekContentWriteRequest(
+              options.method,
+              options.uri.path,
+            )) {
+              options.headers['csrf-token'] = _cookieSync
+                  .generateContentCsrfToken();
+            } else if (_isNodeSeekInviteBuyRequest(
+              options.method,
+              options.uri.path,
+            )) {
+              final csrfToken = _cookieSync.csrfToken;
+              if (csrfToken != null && csrfToken.isNotEmpty) {
+                options.headers['x-csrf-token'] = csrfToken;
+              }
             }
             try {
               final response = await _dio.fetch(options);
@@ -379,30 +516,48 @@ mixin _AuthMixin on _NodeSeekClientBase {
             requestOptions: error.requestOptions,
           );
 
+          final isLegacyNotLoggedIn =
+              dataMap != null && dataMap['error_type'] == 'not_logged_in';
+          final isNodeSeekNotLoggedIn =
+              isNodeSeekUserNotFoundResponse(
+                statusCode: error.response?.statusCode,
+                data: data,
+              ) &&
+              canTreatUserNotFoundAsAuthInvalid(error.requestOptions.uri) &&
+              (isAuthenticated || currentUserNotifier.value != null);
+
           if (!skipAuthCheck &&
-              data is Map &&
-              data['error_type'] == 'not_logged_in') {
+              (isLegacyNotLoggedIn || isNodeSeekNotLoggedIn)) {
             final jarTToken = sessionState.tToken;
+            final reason = isNodeSeekNotLoggedIn
+                ? 'nodeseek_user_not_found'
+                : (dataMap?['error_type']?.toString() ?? 'not_logged_in');
             await AuthLogService().logAuthInvalid(
-              source: 'error_response',
-              reason: data['error_type']?.toString() ?? 'not_logged_in',
+              source: isNodeSeekNotLoggedIn
+                  ? 'nodeseek_user_not_found'
+                  : 'error_response',
+              reason: reason,
               extra: {
                 'method': error.requestOptions.method,
                 'url': error.requestOptions.uri.toString(),
                 'statusCode': error.response?.statusCode,
-                'errors': data['errors'],
+                if (dataMap != null) 'errors': dataMap['errors'],
+                if (dataMap != null && dataMap['message'] != null)
+                  'message': dataMap['message'],
                 'jarHasToken': jarTToken != null && jarTToken.isNotEmpty,
                 'jarTokenLength': jarTToken?.length,
                 'memHasToken': _tToken != null && _tToken!.isNotEmpty,
               },
             );
-            // 服务端明确返回 not_logged_in 是强信号
+            // 服务端明确返回未登录 / USER NOT FOUND 是强信号，进入保守复检流程
             unawaited(
               _reportAuthSignal(
                 isStrong: true,
-                source: 'error_response_body',
+                source: isNodeSeekNotLoggedIn
+                    ? 'nodeseek_user_not_found'
+                    : 'error_response_body',
                 triggerInfo:
-                    '${error.requestOptions.method} ${error.requestOptions.uri} → ${error.response?.statusCode}, error_type=${data['error_type']}',
+                    '${error.requestOptions.method} ${error.requestOptions.uri} → ${error.response?.statusCode}, reason=$reason',
                 requestOptions: error.requestOptions,
                 statusCode: error.response?.statusCode,
               ),
@@ -594,10 +749,44 @@ mixin _AuthMixin on _NodeSeekClientBase {
         normalized == '["bad csrf"]';
   }
 
+  void _captureAuthTokensFromResponse(Response? response) {
+    if (response == null) return;
+    final securityToken = response.headers.value('x-security-token')?.trim();
+    if (securityToken != null && securityToken.isNotEmpty) {
+      _cookieSync.setSecurityToken(securityToken);
+    }
+    final csrfToken = response.headers.value('x-csrf-token')?.trim();
+    if (csrfToken != null && csrfToken.isNotEmpty) {
+      _cookieSync.setCsrfToken(csrfToken);
+    }
+  }
+
+  bool _isNodeSeekContentWriteRequest(String method, String path) {
+    if (method.toUpperCase() != 'POST') return false;
+    final normalized = path.length > 1 && path.endsWith('/')
+        ? path.substring(0, path.length - 1)
+        : path;
+    return const {
+      '/api/content/new-discussion',
+      '/api/content/new-comment',
+      '/api/content/edit-discussion',
+      '/api/content/edit-comment',
+    }.contains(normalized);
+  }
+
+  bool _isNodeSeekInviteBuyRequest(String method, String path) {
+    if (method.toUpperCase() != 'POST') return false;
+    final normalized = path.length > 1 && path.endsWith('/')
+        ? path.substring(0, path.length - 1)
+        : path;
+    return normalized == '/api/invite/buyOne';
+  }
+
   /// 判断响应是否为 NodeSeek 的 high risk action（缺少 x-csrf-challenge header）
   bool _isHighRiskResponse(dynamic data) {
-    if (data is Map) {
-      return data['success'] == false && data['message'] == 'high risk action';
+    final map = _decodeAuthJsonMap(data);
+    if (map != null) {
+      return map['success'] == false && map['message'] == 'high risk action';
     }
     return false;
   }
@@ -800,6 +989,7 @@ mixin _AuthMixin on _NodeSeekClientBase {
     final result = <String, String>{};
     final acceptedNames = {
       ...CookieJarService.sessionCookieNames,
+      ...CookieJarService.antiBotCookieNames,
       'cf_clearance',
       'colorscheme',
       'sortBy',
@@ -895,19 +1085,26 @@ mixin _AuthMixin on _NodeSeekClientBase {
     // 从 SSR __config__.user.unViewedCount 提取未读通知计数
     final unViewedCount = raw['unViewedCount'];
     int allUnread = 0;
+    int atMeUnread = 0;
     int replyUnread = 0;
     int messageUnread = 0;
     if (unViewedCount is Map) {
       allUnread = _asInt(unViewedCount['all']) ?? 0;
+      atMeUnread = _asInt(unViewedCount['atMe']) ?? 0;
       replyUnread = _asInt(unViewedCount['reply']) ?? 0;
       messageUnread = _asInt(unViewedCount['message']) ?? 0;
     }
+
+    final rawIsAdmin = raw['isAdmin'] ?? raw['admin'];
+    final isAdmin = rawIsAdmin == true || rawIsAdmin == 1;
 
     return {
       ...raw,
       'id': id,
       'username': username,
       'name': raw['name']?.toString() ?? username,
+      'admin': isAdmin,
+      'isAdmin': isAdmin,
       'avatar_template':
           raw['avatar_template']?.toString() ??
           (id > 0 ? '/avatar/$id.png' : null),
@@ -918,8 +1115,17 @@ mixin _AuthMixin on _NodeSeekClientBase {
       'created_at': raw['created_at'],
       'topic_count': _asInt(raw['topic_count']) ?? _asInt(raw['nPost']),
       'post_count': _asInt(raw['post_count']) ?? _asInt(raw['nComment']),
+      if (unViewedCount is Map)
+        'unViewedCount': {
+          ...unViewedCount,
+          'all': allUnread,
+          'atMe': atMeUnread,
+          'reply': replyUnread,
+          'message': messageUnread,
+        },
       // 映射 NodeSeek SSR unViewedCount 到标准通知计数字段
-      'unread_notifications': replyUnread,
+      'unread_notifications': replyUnread + atMeUnread,
+      'unread_at_me': atMeUnread,
       'unread_high_priority_notifications': messageUnread,
       'all_unread_notifications_count': allUnread,
     };
@@ -944,10 +1150,15 @@ mixin _AuthMixin on _NodeSeekClientBase {
     if (callApi) {
       try {
         if (NodeSeekService.isOfficialHost) {
-          // NodeSeek 使用 POST /api/account/signOut + x-csrf-challenge header
+          // NodeSeek 使用 POST /api/account/signOut + x-csrf-challenge + content-type
           await _dio.post(
             '/api/account/signOut',
-            options: Options(headers: {'x-csrf-challenge': 'simple-token'}),
+            options: Options(
+              headers: {
+                'x-csrf-challenge': 'simple-token',
+                Headers.contentTypeHeader: Headers.jsonContentType,
+              },
+            ),
           );
         } else {
           final usernameForLogout =

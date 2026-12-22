@@ -136,12 +136,23 @@ mixin _TopicsMixin on _NodeSeekClientBase {
   }
 
   /// 创建话题
+  ///
+  /// [rank] 阅读权限：`0` 公开、`1..N` 等级限制、`255` 私有（默认 `0`）。
   Future<int> createTopic({
     required String title,
     required String raw,
     required int categoryId,
     List<String>? tags,
+    int? rank,
   }) async {
+    final effectiveRank = rank ?? 0;
+    if (effectiveRank < 0 || effectiveRank > 255) {
+      throw ArgumentError.value(
+        effectiveRank,
+        'rank',
+        'must be 0, 1..N, or 255',
+      );
+    }
     final categorySlug = await _nodeSeekTopics.categorySlug(categoryId);
     if (categorySlug == null || categorySlug.isEmpty) {
       throw Exception('NodeSeek category not found: $categoryId');
@@ -153,16 +164,16 @@ mixin _TopicsMixin on _NodeSeekClientBase {
         'mode': 'new-discussion',
         'title': title,
         'category': categorySlug,
-        'rank': 0,
+        'rank': effectiveRank,
       },
     );
-    final data = response.data;
-    if (data is Map && data['success'] == false) {
+    final data = NodeSeekService.asJsonMap(response.data);
+    if (data['success'] == false) {
       throw Exception(
         data['message']?.toString() ?? S.current.error_createTopicFailed,
       );
     }
-    final redirect = data is Map ? data['redirect']?.toString() : null;
+    final redirect = data['redirect']?.toString();
     final match = redirect == null
         ? null
         : RegExp(r'/post-(\d+)').firstMatch(redirect);

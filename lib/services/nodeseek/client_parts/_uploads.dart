@@ -238,6 +238,9 @@ mixin _UploadsMixin on _NodeSeekClientBase {
 
   /// 上传文件（内置速率限制重试，支持图片和附件）
   Future<UploadResult> uploadFile(String filePath) async {
+    if (NodeSeekService.isOfficialHost) {
+      _unsupportedNodeSeekFeature('文件上传');
+    }
     const maxRetries = 3;
 
     for (int attempt = 0; attempt <= maxRetries; attempt++) {
@@ -338,6 +341,9 @@ mixin _UploadsMixin on _NodeSeekClientBase {
 
   /// 批量解析 short_url
   Future<List<Map<String, dynamic>>> lookupUrls(List<String> shortUrls) async {
+    if (NodeSeekService.isOfficialHost) {
+      _unsupportedNodeSeekFeature('文件上传');
+    }
     final missingUrls = shortUrls
         .where((url) => !_urlCache.containsKey(url))
         .toList();

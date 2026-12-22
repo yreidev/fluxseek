@@ -35,6 +35,7 @@ class NodeSeekService {
 
   final Dio _dio;
   final Map<int, NodeSeekTopicPaging> _topicPaging = {};
+  final Map<int, int> _topicRanks = {};
 
   static final Expando<NodeSeekService> _instances = Expando<NodeSeekService>();
   static bool _nativeSsrBlocked = false;
@@ -61,8 +62,23 @@ class NodeSeekService {
     return host == 'www.nodeseek.com';
   }
 
+  static Map<String, dynamic> asJsonMap(Object? rawData) {
+    final data = rawData is String ? _tryDecodeJson(rawData) : rawData;
+    if (data is Map) return data.cast<String, dynamic>();
+    return const <String, dynamic>{};
+  }
+
+  static Object? _tryDecodeJson(String raw) {
+    try {
+      return jsonDecode(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Category categoryFromJson(Map<String, dynamic> json, int index) {
     final key = json['key']?.toString() ?? '';
+    final isAdminOnly = json['adminOnly'] == true || json['adminOnly'] == 1;
     return Category(
       id: index + 2,
       name: json['cn_text']?.toString() ?? key,
@@ -71,8 +87,8 @@ class NodeSeekService {
       slug: key,
       description: json['description']?.toString(),
       icon: json['icon']?.toString(),
-      readRestricted: json['adminOnly'] == true,
-      permission: json['adminOnly'] == true ? 3 : 0,
+      readRestricted: isAdminOnly,
+      permission: isAdminOnly ? 3 : 0,
     );
   }
 
@@ -225,7 +241,9 @@ class NodeSeekService {
 
     final posts = firstPage.detail.postStream.posts;
     final pageCount = firstPage.pageCount < 1 ? 1 : firstPage.pageCount;
-    final pageSize = posts.isEmpty ? 1 : posts.length;
+    final pageSize = firstPage.commentPerPage > 0
+        ? firstPage.commentPerPage
+        : 10;
     var totalPosts = _maxPostNumber(posts);
 
     if (pageCount > 1 && firstPage.page != pageCount) {
@@ -272,6 +290,8 @@ class NodeSeekService {
     }
     throw Exception('NodeSeek topic not found: $slug');
   }
+
+  int? cachedTopicRank(int topicId) => _topicRanks[topicId];
 
   int pageForPostNumber(int topicId, int postNumber) {
     final paging = _topicPaging[topicId];
@@ -325,8 +345,11 @@ class NodeSeekService {
     }
 
     final response = await _dio.post('/api/content/list-categories');
-    final data = response.data;
-    final categories = data is Map ? data['data'] : null;
+    final data = asJsonMap(response.data);
+    if (data['success'] == false) {
+      throw Exception(data['message']?.toString() ?? '获取分类列表失败');
+    }
+    final categories = data['data'];
     if (categories is! List) return const [];
 
     return [
@@ -349,8 +372,12 @@ class NodeSeekService {
       '/api/statistics/list-collection',
       queryParameters: {'page': page + 1},
     );
-    final data = response.data;
-    final collections = data is Map ? data['collections'] : null;
+    final data = asJsonMap(response.data);
+    if (data['success'] == false) {
+      debugPrint('[NodeSeek] list-collection failed: ${data['message']}');
+      return TopicListResponse(topics: [], moreTopicsUrl: null);
+    }
+    final collections = data['collections'];
     final topics = <Map<String, dynamic>>[];
     final users = <Map<String, dynamic>>[];
     final seenUserIds = <int>{};
@@ -405,9 +432,12 @@ class NodeSeekService {
         });
       }
     }
+    final moreUrl = topics.length >= 15
+        ? '/api/statistics/list-collection?page=${page + 2}'
+        : null;
     return TopicListResponse.fromJson({
       'users': users,
-      'topic_list': {'topics': topics, 'more_topics_url': null},
+      'topic_list': {'topics': topics, 'more_topics_url': moreUrl},
     });
   }
 
@@ -451,7 +481,7 @@ class NodeSeekService {
         .where((topic) => (topic['id'] as int) > 0)
         .toList();
 
-    final moreUrl = topics.length >= 30
+    final moreUrl = topics.length >= 15
         ? '/api/content/list-discussions?uid=$uid&page=${page + 2}'
         : null;
     return TopicListResponse.fromJson({
@@ -520,8 +550,36 @@ class NodeSeekService {
     final term = query.trim();
     if (term.isEmpty) return const [];
 
+    final data = await _getNodeSeekJson(
+      '/api/account/find/${Uri.encodeComponent(term)}',
+    );
+    final users = data['success'] == false
+        ? const <SearchUser>[]
+        : _asMapList(data['memberList'])
+              .map((raw) {
+                final id = _asInt(raw['member_id']) ?? _asInt(raw['id']) ?? 0;
+                final username =
+                    raw['member_name']?.toString() ??
+                    raw['username']?.toString() ??
+                    '';
+                return SearchUser(
+                  id: id,
+                  username: username,
+                  name: username,
+                  avatarTemplate: '/avatar/$id.png',
+                );
+              })
+              .where((user) => user.id > 0 && user.username.isNotEmpty)
+              .toList();
+
+    if (data['success'] == false) {
+      debugPrint('[NodeSeek] account/find failed: ${data['message']}');
+    }
+
+    if (users.isNotEmpty) return users;
+
     final uid = int.tryParse(term);
-    if (uid != null) {
+    if (uid != null && data['success'] != false) {
       try {
         final user = await getUserByUid(uid);
         return [
@@ -534,18 +592,10 @@ class NodeSeekService {
         ];
       } catch (e) {
         debugPrint('[NodeSeek] uid search failed: $e');
-        return const [];
       }
     }
 
-    final path = Uri(path: '/member', queryParameters: {'q': term}).toString();
-    final response = await getSsrResponse(path);
-    if (_isExternalSearchRedirect(response)) return const [];
-
-    final html = response.data is String
-        ? response.data as String
-        : response.data?.toString() ?? '';
-    return parseNodeSeekMemberSearchHtml(html).users;
+    return const [];
   }
 
   Future<User> getUserByUid(int uid) async {
@@ -599,7 +649,7 @@ class NodeSeekService {
     String? filter,
     int offset = 0,
   }) async {
-    final page = offset ~/ 30 + 1;
+    final page = offset ~/ 15 + 1;
     final actions = <Map<String, dynamic>>[];
     final wantsTopics = filter == null || filter.contains('4');
     final wantsComments = filter == null || filter.contains('5');
@@ -699,10 +749,7 @@ class NodeSeekService {
         },
       ),
     );
-    final rawData = response.data;
-    final data = rawData is String ? jsonDecode(rawData) : rawData;
-    if (data is Map) return data.cast<String, dynamic>();
-    return const <String, dynamic>{};
+    return asJsonMap(response.data);
   }
 
   Future<NotificationListResponse> getRecentNotifications() async {
@@ -750,12 +797,8 @@ class NodeSeekService {
       }),
     ]);
 
-    final replyData = results[0].data is Map
-        ? (results[0].data as Map).cast<String, dynamic>()
-        : <String, dynamic>{};
-    final atMeData = results[1].data is Map
-        ? (results[1].data as Map).cast<String, dynamic>()
-        : <String, dynamic>{};
+    final replyData = asJsonMap(results[0].data);
+    final atMeData = asJsonMap(results[1].data);
 
     // 合并两个频道的原始通知 JSON
     final replyItems = _buildNotificationJsonList(
@@ -782,10 +825,29 @@ class NodeSeekService {
     });
   }
 
+  int? _currentUserUid() {
+    final current = PreloadedDataService().currentUserSync;
+    final id = _asInt(current?['id']) ?? _asInt(current?['member_id']);
+    return (id != null && id > 0) ? id : null;
+  }
+
   Future<Map<String, dynamic>> _getUserDetail(int uid) async {
-    final data = await _getNodeSeekJson('/api/account/getInfo/$uid');
+    // 查自己传 readme+signature+phone；查他人仅传 readme=1（带 signature=1 会 500）
+    final isSelf = _currentUserUid() == uid;
+    final data = await _getNodeSeekJson(
+      '/api/account/getInfo/$uid',
+      queryParameters: isSelf
+          ? const {'readme': 1, 'signature': 1, 'phone': 1}
+          : const {'readme': 1},
+    );
     final detail = data['detail'];
-    if (detail is Map) return detail.cast<String, dynamic>();
+    if (detail is Map) {
+      final map = Map<String, dynamic>.from(detail);
+      if (map.containsKey('isAdmin')) {
+        map['isAdmin'] = map['isAdmin'] == true || map['isAdmin'] == 1;
+      }
+      return map;
+    }
     throw Exception('NodeSeek user not found: $uid');
   }
 
@@ -890,14 +952,28 @@ class NodeSeekService {
     })));
   }
 
-  Future<void> markNotificationRead(int id) async {
-    // id 在 fluxseek 中对应 comment_id，使用新版 replys 接口
-    await _dio.post(
-      '/api/notification/reply-to-me/markViewed',
-      data: {
-        'replys': [id],
-      },
+  Future<void> markNotificationRead(
+    int id, {
+    NotificationType? notificationType,
+  }) async {
+    // 网页端按频道区分端点，且均传递通知 item.id
+    final isAtMe = notificationType == NotificationType.mentioned;
+    final response = await _dio.post(
+      isAtMe
+          ? '/api/notification/at-me/markViewed'
+          : '/api/notification/reply-to-me/markViewed',
+      data: isAtMe
+          ? {
+              'atMe': [id],
+            }
+          : {
+              'replys': [id],
+            },
     );
+    final data = asJsonMap(response.data);
+    if (data['success'] == false) {
+      throw Exception(data['message']?.toString() ?? '标记通知已读失败');
+    }
   }
 
   Future<NodeSeekTopicDetailSsrData?> _getTopicDetailPage(
@@ -912,7 +988,10 @@ class NodeSeekService {
     final data = response.data;
     final html = data is String ? data : data?.toString() ?? '';
     final parsed = parseNodeSeekTopicDetailSsrHtml(html);
-    if (parsed != null) return parsed;
+    if (parsed != null) {
+      _topicRanks[id] = parsed.rank;
+      return parsed;
+    }
 
     if (response.statusCode == 404 && html.contains('本帖需要注册用户才能查看')) {
       throw Exception('本帖需要注册用户才能查看，请先登录 NodeSeek 后再访问。');
