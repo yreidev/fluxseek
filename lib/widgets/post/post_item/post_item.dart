@@ -40,6 +40,7 @@ class PostItem extends ConsumerStatefulWidget {
   final bool useReplyDialog;
   final VoidCallback? onShowPostDetail;
   final bool hideRepliesButton;
+  final void Function(String username)? onMentionUser;
 
   const PostItem({
     super.key,
@@ -65,6 +66,7 @@ class PostItem extends ConsumerStatefulWidget {
     this.useReplyDialog = false,
     this.onShowPostDetail,
     this.hideRepliesButton = false,
+    this.onMentionUser,
   });
 
   @override
@@ -129,6 +131,7 @@ class _PostItemState extends ConsumerState<PostItem> {
                 showStamp: _acceptedAnswer,
                 padding: EdgeInsets.zero,
                 onJumpToPost: widget.onJumpToPost,
+                onMentionUser: widget.onMentionUser,
               ),
             ),
             const SizedBox(height: 12),

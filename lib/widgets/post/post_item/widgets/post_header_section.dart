@@ -29,6 +29,10 @@ class PostHeaderSection extends ConsumerStatefulWidget {
 
   /// 隐藏回复指示的目标帖子号（回复此帖时不显示指示器）
   final int? hideReplyToPostNumber;
+
+  /// 长按头像菜单「@用户」回调
+  final void Function(String username)? onMentionUser;
+
   const PostHeaderSection({
     super.key,
     required this.post,
@@ -40,6 +44,7 @@ class PostHeaderSection extends ConsumerStatefulWidget {
     this.disableReplyHistory = false,
     this.onReplyIndicatorTap,
     this.hideReplyToPostNumber,
+    this.onMentionUser,
   });
 
   @override
@@ -56,6 +61,7 @@ class _PostHeaderSectionState extends ConsumerState<PostHeaderSection> {
   );
   Widget? _cachedAvatarWidget;
   int? _cachedPostId;
+  void Function(String username)? _cachedOnMentionUser;
   ThemeData? _cachedAvatarThemeRaw;
   Object? _cachedAvatarThemeKey;
 
@@ -95,13 +101,17 @@ class _PostHeaderSectionState extends ConsumerState<PostHeaderSection> {
     }
     if (_cachedAvatarWidget == null ||
         _cachedPostId != widget.post.id ||
+        _cachedOnMentionUser != widget.onMentionUser ||
         themeChanged) {
       _cachedAvatarWidget = PostAvatar(
         key: ValueKey('avatar-${widget.post.id}'),
         post: widget.post,
         theme: theme,
+        topicId: widget.topicId,
+        onMentionUser: widget.onMentionUser,
       );
       _cachedPostId = widget.post.id;
+      _cachedOnMentionUser = widget.onMentionUser;
     }
   }
 

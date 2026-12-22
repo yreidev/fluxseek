@@ -6,29 +6,37 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../constants.dart';
 import '../../../../l10n/s.dart';
 import '../../../../models/topic.dart';
-import '../../../../pages/user_profile_page.dart';
 import '../../../../services/app_cache_manager.dart';
 import '../../../../services/emoji_handler.dart';
 import '../../../../utils/url_helper.dart';
 import '../../../common/avatar_glow.dart';
+import '../../../common/radial_long_press_menu.dart';
 import '../../../common/smart_avatar.dart';
+import '../../../user/avatar_action_menu.dart';
+import '../../../user/user_card.dart';
 
 /// 获取 emoji 图片 URL（未加载完成时返回空字符串，由 errorBuilder 处理）
 String _getEmojiUrl(String emojiName) {
   return EmojiHandler().getEmojiUrl(emojiName);
 }
 
-/// 帖子头像组件（独立widget避免不必要的重建）
+/// 帖子头像组件（1:1 对齐 FluxDO：点击弹 [showUserCard]，长按弹 [RadialLongPressMenu]）。
 class PostAvatar extends StatefulWidget {
   final Post post;
   final ThemeData theme;
   final double radius;
+  final int? topicId;
+
+  /// 长按菜单「@用户」回调（null = 链路不可回复，菜单不显示该项）
+  final void Function(String username)? onMentionUser;
 
   const PostAvatar({
     super.key,
     required this.post,
     required this.theme,
     this.radius = 20,
+    this.topicId,
+    this.onMentionUser,
   });
 
   @override
@@ -36,6 +44,22 @@ class PostAvatar extends StatefulWidget {
 }
 
 class _PostAvatarState extends State<PostAvatar> {
+  final LayerLink _link = LayerLink();
+
+  void _openUserCard() {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final topLeft = box.localToGlobal(Offset.zero);
+    final anchorRect = topLeft & box.size;
+    showUserCard(
+      context,
+      username: widget.post.username,
+      uid: widget.post.userId,
+      anchorRect: anchorRect,
+      layerLink: _link,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final avatarUrl = widget.post.getAvatarUrl();
@@ -57,17 +81,30 @@ class _PostAvatarState extends State<PostAvatar> {
       avatar = AvatarGlow(glowColor: glowColor, child: avatar);
     }
 
-    return GestureDetector(
-      onTap: () => Navigator.push(
+    return RadialLongPressMenu(
+      onTap: _openUserCard,
+      itemsBuilder: () => buildAvatarMenuItems(
         context,
-        InteractionPageRoute(
-          builder: (_) => UserProfilePage(
-            username: widget.post.username,
-            uid: widget.post.userId,
+        username: widget.post.username,
+        uid: widget.post.userId,
+        topicId: widget.topicId,
+        postNumber: widget.post.postNumber,
+        onMentionUser: widget.onMentionUser,
+      ),
+      // 按压替代显示：头像本身 + primary 圆环，语义是"按住的这个人浮在聚光层上"
+      pressAreaIndicatorBuilder: (ctx, rect, opacity) => Opacity(
+        opacity: opacity,
+        child: SmartAvatar(
+          imageUrl: avatarUrl.isNotEmpty ? avatarUrl : null,
+          radius: rect.shortestSide / 2,
+          fallbackText: widget.post.username,
+          border: Border.all(
+            color: Theme.of(ctx).colorScheme.primary,
+            width: 2,
           ),
         ),
       ),
-      child: avatar,
+      child: CompositedTransformTarget(link: _link, child: avatar),
     );
   }
 }

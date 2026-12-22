@@ -46,10 +46,12 @@ extension _ScrollActions on _TopicDetailPageState {
     final stream = detail.postStream.stream;
 
     if (Uri.tryParse(AppConstants.baseUrl)?.host == 'www.nodeseek.com') {
+      if (stream.isEmpty) return;
       _controller.updateStreamIndex(postNumber.clamp(1, stream.length));
       return;
     }
 
+    if (posts.isEmpty) return;
     final post = posts.firstWhere(
       (p) => p.postNumber == postNumber,
       orElse: () => posts.first,
@@ -197,11 +199,13 @@ extension _ScrollActions on _TopicDetailPageState {
   void _selectShortcutPostNumber(TopicDetail detail, int postNumber) {
     _controller.selectKeyboardPostNumber(postNumber);
     if (Uri.tryParse(AppConstants.baseUrl)?.host == 'www.nodeseek.com') {
+      if (detail.postStream.stream.isEmpty) return;
       _controller.updateStreamIndex(
         postNumber.clamp(1, detail.postStream.stream.length),
       );
       return;
     }
+    if (detail.postStream.posts.isEmpty) return;
     final post = detail.postStream.posts.firstWhere(
       (item) => item.postNumber == postNumber,
       orElse: () => detail.postStream.posts.first,

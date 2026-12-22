@@ -84,8 +84,8 @@ class TopicPostList extends StatefulWidget {
   /// 查看帖子详情回调
   final void Function(Post post)? onShowPostDetail;
 
-  /// 打开纯净阅读模式回调（透传给 TopicDetailHeader）
-  final VoidCallback? onOpenPureReading;
+  /// 长按头像菜单「@用户」回调
+  final void Function(String username)? onMentionUser;
 
   /// 宽屏停靠编辑器占用的底部高度（动态补齐列表末尾留白）
   final ValueListenable<double>? extraBottomPaddingListenable;
@@ -135,7 +135,7 @@ class TopicPostList extends StatefulWidget {
     this.onExpandHiddenPost,
     this.useReplyDialog = false,
     this.onShowPostDetail,
-    this.onOpenPureReading,
+    this.onMentionUser,
     this.extraBottomPaddingListenable,
     this.contentHorizontalPadding,
   });
@@ -657,7 +657,6 @@ class _TopicPostListState extends State<TopicPostList> {
                         detail: detail,
                         headerKey: headerKey,
                         onJumpToPost: onJumpToPost,
-                        onOpenPureReading: widget.onOpenPureReading,
                       ),
                     ),
                   ),
@@ -694,7 +693,6 @@ class _TopicPostListState extends State<TopicPostList> {
                             detail: detail,
                             headerKey: headerKey,
                             onJumpToPost: onJumpToPost,
-                            onOpenPureReading: widget.onOpenPureReading,
                           ),
                         ),
                       ),
@@ -827,6 +825,7 @@ class _TopicPostListState extends State<TopicPostList> {
             onShowPostDetail: widget.onShowPostDetail != null
                 ? () => widget.onShowPostDetail!(post)
                 : null,
+            onMentionUser: widget.onMentionUser,
           );
         case _PostRenderSegmentType.longHeader:
           return LongPostHeaderSegment(
@@ -838,6 +837,7 @@ class _TopicPostListState extends State<TopicPostList> {
             dateSeparatorLabel: dateSeparatorLabel,
             showDivider: showDivider,
             onJumpToPost: onJumpToPost,
+            onMentionUser: widget.onMentionUser,
           );
         case _PostRenderSegmentType.longChunk:
           return LongPostChunkSegment(

@@ -9,15 +9,15 @@ import '../../../providers/nodeseek_providers.dart';
 import '../../../theme/app_colors.dart';
 import '../../../utils/font_awesome_helper.dart';
 import '../../../utils/number_utils.dart';
-import '../../../utils/time_utils.dart';
 import '../../../widgets/common/emoji_text.dart';
 import '../../../widgets/common/relative_time_text.dart';
 import '../../../widgets/common/topic_badges.dart';
 import '../../../widgets/topic/topic_summary_widget.dart';
 import '../../category_topics_page.dart';
 import '../../tag_topics_page.dart';
+import 'topic_statistics.dart';
 
-/// 话题详情页头部组件
+/// 话题详情页头部组件（1:1 对齐 FluxDO 布局与基线排版 + 紧凑统计行）。
 class TopicDetailHeader extends ConsumerWidget {
   final TopicDetail detail;
   final GlobalKey? headerKey;
@@ -25,15 +25,11 @@ class TopicDetailHeader extends ConsumerWidget {
   /// 跳转到当前话题的指定帖子
   final void Function(int postNumber)? onJumpToPost;
 
-  /// 打开首帖纯净阅读模式
-  final VoidCallback? onOpenPureReading;
-
   const TopicDetailHeader({
     super.key,
     required this.detail,
     this.headerKey,
     this.onJumpToPost,
-    this.onOpenPureReading,
   });
 
   @override
@@ -178,78 +174,58 @@ class TopicDetailHeader extends ConsumerWidget {
             const SizedBox(height: 16),
           ],
 
-          // Metadata Row (Replies, Views, Date)
-          Row(
+          // 元数据行（回复、浏览、发布时间，与 FluxDO 同基线排版）
+          Wrap(
+            spacing: 12,
+            runSpacing: 4,
             children: [
-              Expanded(
-                child: Wrap(
-                  spacing: 12,
-                  runSpacing: 4,
-                  children: [
-                    _buildMetadataItem(
-                      context,
-                      Symbols.chat_bubble_rounded,
-                      '${detail.postsCount > 0 ? detail.postsCount - 1 : 0}',
-                      label: context.l10n.topicDetail_replyLabel,
-                    ),
-                    _buildMetadataItem(
-                      context,
-                      Symbols.visibility_rounded,
-                      NumberUtils.formatCount(detail.views),
-                      label: context.l10n.topicDetail_viewsLabel,
-                    ),
-                    Tooltip(
-                      message: TimeUtils.formatTooltipTime(detail.createdAt),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Symbols.schedule_rounded,
-                            size: 14,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant
-                                .withValues(alpha: 0.7),
-                          ),
-                          const SizedBox(width: 4),
-                          RelativeTimeText(
-                            dateTime: detail.createdAt,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant
-                                      .withValues(alpha: 0.8),
-                                  fontWeight: FontWeight.w500,
-                                ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+              _buildMetadataItem(
+                context,
+                Symbols.chat_bubble_rounded,
+                '${detail.postsCount > 0 ? detail.postsCount - 1 : 0}',
+                label: context.l10n.topicDetail_replyLabel,
               ),
-              if (onOpenPureReading != null)
-                TextButton.icon(
-                  onPressed: onOpenPureReading,
-                  icon: const Icon(Symbols.auto_stories_rounded, size: 15),
-                  label: Text(context.l10n.topicReader_pureMode),
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    shape: RoundedSuperellipseBorder(
-                      borderRadius: context.shapes.borderRadius(10),
-                    ),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    textStyle: theme.textTheme.labelSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
+              if (!detail.isPrivateMessage)
+                _buildMetadataItem(
+                  context,
+                  Symbols.visibility_rounded,
+                  NumberUtils.formatCount(detail.views),
+                  label: context.l10n.topicDetail_viewsLabel,
+                ),
+              if (detail.createdAt != null)
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      topicInlineIconSpan(
+                        Symbols.schedule_rounded,
+                        size: 14,
+                        color: theme.colorScheme.onSurfaceVariant.withValues(
+                          alpha: 0.7,
+                        ),
+                        textStyle: theme.textTheme.bodySmall ?? const TextStyle(),
+                      ),
+                      const WidgetSpan(child: SizedBox(width: 4)),
+                      WidgetSpan(
+                        alignment: PlaceholderAlignment.baseline,
+                        baseline: TextBaseline.alphabetic,
+                        child: RelativeTimeText(
+                          dateTime: detail.createdAt,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant
+                                .withValues(alpha: 0.8),
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
+                  style: theme.textTheme.bodySmall,
                 ),
             ],
           ),
+
+          // 紧凑统计行（参与者叠放头像 + 鸡腿数 + 估算阅读时长）
+          if (!detail.isPrivateMessage) TopicStatistics(detail: detail),
 
           // AI 摘要
           if (detail.summarizable) ...[
@@ -272,32 +248,35 @@ class TopicDetailHeader extends ConsumerWidget {
     String? label,
   }) {
     final theme = Theme.of(context);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(
-          icon,
-          size: 14,
-          color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
-        ),
-        const SizedBox(width: 4),
-        Text(
-          text,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.8),
-            fontWeight: FontWeight.w500,
+    final muted = theme.colorScheme.onSurfaceVariant;
+    final textStyle = theme.textTheme.bodySmall ?? const TextStyle();
+    return Text.rich(
+      TextSpan(
+        children: [
+          topicInlineIconSpan(
+            icon,
+            size: 14,
+            color: muted.withValues(alpha: 0.7),
+            textStyle: textStyle,
           ),
-        ),
-        if (label != null) ...[
-          const SizedBox(width: 2),
-          Text(
-            label,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+          const WidgetSpan(child: SizedBox(width: 4)),
+          TextSpan(
+            text: text,
+            style: TextStyle(
+              color: muted.withValues(alpha: 0.8),
+              fontWeight: FontWeight.w500,
             ),
           ),
+          if (label != null) ...[
+            const WidgetSpan(child: SizedBox(width: 2)),
+            TextSpan(
+              text: label,
+              style: TextStyle(color: muted.withValues(alpha: 0.5)),
+            ),
+          ],
         ],
-      ],
+      ),
+      style: theme.textTheme.bodySmall,
     );
   }
 }

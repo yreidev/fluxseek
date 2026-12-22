@@ -12,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../l10n/s.dart';
 import '../../constants.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/blocked_user_filter.dart';
 import '../../utils/html_text_mapper.dart';
 import '../../utils/html_to_markdown.dart';
 import '../../utils/code_selection_context.dart';
@@ -42,6 +43,7 @@ import '../../widgets/post/post_item_skeleton.dart';
 import '../../widgets/post/post_replies_sheet.dart';
 import '../../widgets/post/reply_sheet.dart';
 import '../../widgets/topic/topic_progress.dart';
+import '../../widgets/common/app_bottom_sheet.dart' show AppBottomSheet;
 import '../../widgets/common/emoji_text.dart';
 import '../../widgets/common/error_view.dart';
 import '../../widgets/content/html_content/chunked/chunked_html_content.dart';
@@ -50,6 +52,7 @@ import 'controllers/topic_detail_controller.dart';
 import 'widgets/inline_quick_reply_sheet.dart';
 import 'widgets/pure_reading_page.dart';
 import 'widgets/topic_bottom_bar.dart';
+import 'widgets/topic_bottom_menu_layer.dart';
 import 'widgets/topic_detail_overlay.dart';
 import 'widgets/topic_docked_composer.dart';
 import 'widgets/topic_jump_history.dart';
@@ -197,6 +200,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   final GlobalKey _headerKey = GlobalKey();
   final GlobalKey _centerKey = GlobalKey();
   final GlobalKey _replyEntryKey = GlobalKey();
+  final TopicBottomMenuSession _bottomMenuSession = TopicBottomMenuSession();
+  final GlobalKey _bottomMenuSourceKey = GlobalKey();
   late final QuickReplySessionController _quickReplySession;
   final ValueNotifier<bool> _autoHideBottomBarNotifier = ValueNotifier<bool>(
     true,
@@ -494,6 +499,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     _searchFocusNode.dispose();
     _pageController.dispose();
     _currentPageNotifier.dispose();
+    _bottomMenuSession.dispose();
     _quickReplySession.dispose();
     _jumpHistory.dispose();
     _tocController.dispose();
@@ -1194,6 +1200,155 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     ShareImagePreview.showMultiSelect(context, detail);
   }
 
+  void _showShareExportSheet(TopicDetail detail) {
+    AppBottomSheet.show<void>(
+      context: context,
+      title: context.l10n.common_share,
+      contentPadding: EdgeInsets.zero,
+      builder: (sheetCtx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: const Icon(Symbols.link_rounded),
+            title: Text(sheetCtx.l10n.topicDetail_shareLink),
+            onTap: () {
+              Navigator.pop(sheetCtx);
+              _shareTopic();
+            },
+          ),
+          ListTile(
+            leading: const Icon(Symbols.image_rounded),
+            title: Text(sheetCtx.l10n.topicDetail_generateShareImage),
+            onTap: () {
+              Navigator.pop(sheetCtx);
+              _shareAsImage();
+            },
+          ),
+          ListTile(
+            leading: const Icon(Symbols.collections_rounded),
+            title: Text(sheetCtx.l10n.topicReader_multiPostShare),
+            onTap: () {
+              Navigator.pop(sheetCtx);
+              _shareMultiPostImage(detail);
+            },
+          ),
+          ListTile(
+            leading: const Icon(Symbols.download_rounded),
+            title: Text(sheetCtx.l10n.topicDetail_exportArticle),
+            onTap: () {
+              Navigator.pop(sheetCtx);
+              _showExportSheet();
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _handleMentionUser(String username) {
+    final mention = '@$username ';
+    if (_dockedComposerEnabled) {
+      unawaited(_dockedComposer.open(quote: mention));
+      return;
+    }
+    if (!_railMode) {
+      final controller = _quickReplySession.textController;
+      final current = controller.text;
+      final next = current.isEmpty || current.endsWith(' ') || current.endsWith('\n')
+          ? '$current$mention'
+          : '$current $mention';
+      controller.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: next.length),
+      );
+      _quickReplySession.open();
+      return;
+    }
+    final detail = ref.read(topicDetailProvider(_params)).value;
+    unawaited(
+      showReplySheet(
+        context: context,
+        topicId: widget.topicId,
+        categoryId: detail?.categoryId,
+        initialContent: mention,
+        isPrivateMessageTopic: detail?.isPrivateMessage ?? false,
+      ),
+    );
+  }
+
+  Widget _buildBottomMenuLayer(
+    TopicDetailParams params,
+    TopicDetail? detail,
+    TopicDetailNotifier notifier,
+    bool isLoggedIn,
+  ) {
+    if (detail == null) return const SizedBox.shrink();
+    final isInReadLater = ref.watch(
+      readLaterProvider.select(
+        (items) => items.any((item) => item.topicId == widget.topicId),
+      ),
+    );
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        _tocController,
+        _autoHideBottomBarNotifier,
+      ]),
+      builder: (context, _) {
+        final hasToc = _tocController.hasToc;
+        return TopicBottomMenuLayer(
+          session: _bottomMenuSession,
+          sourceKey: _bottomMenuSourceKey,
+          data: TopicBottomMenuData(
+            filter: TopicFilterControls(
+              hasSummary: detail.hasSummary,
+              isSummaryMode: notifier.isSummaryMode,
+              isAuthorOnlyMode: notifier.isAuthorOnlyMode,
+              isTopLevelMode: notifier.isTopLevelMode,
+              isLoading: _isSwitchingMode,
+              onShowTopReplies: _handleShowTopReplies,
+              onShowAuthorOnly: _handleShowAuthorOnly,
+              onShowTopLevelReplies: _handleShowTopLevelReplies,
+              onCancelFilter: _handleCancelFilter,
+            ),
+            showBookmark: isLoggedIn,
+            bookmarked: detail.bookmarked,
+            isInReadLater: isInReadLater,
+            isPrivateMessage: detail.isPrivateMessage,
+            hasToc: hasToc,
+            autoHideEnabled: _autoHideBottomBarNotifier.value,
+            onBookmark: () => _handleBookmark(notifier),
+            onToggleReadLater: _handleReadLater,
+            onOpenFind: () => ref
+                .read(topicSearchProvider(widget.topicId).notifier)
+                .enterSearchMode(),
+            onShareOrExport: () => _showShareExportSheet(detail),
+            onOpenInBrowser: _openInBrowser,
+            onOpenReadingSettings: () {
+              Navigator.push(
+                context,
+                InteractionPageRoute(
+                  builder: (_) => const ReadingSettingsPage(),
+                ),
+              );
+            },
+            onOpenPureReading: detail.isPrivateMessage
+                ? null
+                : () => _openPureReading(detail),
+            onOpenToc: hasToc
+                ? () => showTopicTocBottomSheet(
+                    context: context,
+                    controller: _tocController,
+                    onEntryTap: (entry) => unawaited(_handleTocEntryTap(entry)),
+                    onOpenPureReading: () => _openPureReading(detail),
+                  )
+                : null,
+            onAutoHideChanged: _handleAutoHideChanged,
+          ),
+        );
+      },
+    );
+  }
+
   void _handleQuickReplyTap(TopicDetail detail, bool isLoggedIn) {
     if (!isLoggedIn) {
       unawaited(_handleReply(null));
@@ -1398,7 +1553,16 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
 
     final params = _params;
     final detailAsync = ref.watch(topicDetailProvider(params));
-    final detail = detailAsync.value;
+    final blockedUsernames = ref.watch(
+      preferencesProvider.select((p) => p.blockedUsernames),
+    );
+    final normalizedBlocked = BlockedUserFilter.normalizedUsernames(
+      blockedUsernames,
+    );
+    final rawDetail = detailAsync.value;
+    final detail = rawDetail == null
+        ? null
+        : BlockedUserFilter.filterTopicDetail(rawDetail, normalizedBlocked);
     final notifier = ref.read(topicDetailProvider(params).notifier);
 
     if (detail != null) {
@@ -1543,20 +1707,28 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       ),
     );
 
+    final Widget topicPageWithMenu = Stack(
+      fit: StackFit.expand,
+      children: [
+        topicScaffold,
+        _buildBottomMenuLayer(params, detail, notifier, isLoggedIn),
+      ],
+    );
+
     // 无 AI 模型或非滑动入口模式：普通布局
     if (!hasAiModel || !useSwipeEntry) {
       return LazyLoadScope(
         child: PopScope(
           canPop: !isSearchMode,
           onPopInvokedWithResult: (bool didPop, dynamic result) {
-            if (!didPop) {
+            if (!didPop && isSearchMode) {
               _searchController.clear();
               ref
                   .read(topicSearchProvider(widget.topicId).notifier)
                   .exitSearchMode();
             }
           },
-          child: topicScaffold,
+          child: topicPageWithMenu,
         ),
       );
     }
@@ -1577,7 +1749,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                     duration: const Duration(milliseconds: 300),
                     curve: Curves.easeOutCubic,
                   );
-                } else {
+                } else if (isSearchMode) {
                   _searchController.clear();
                   ref
                       .read(topicSearchProvider(widget.topicId).notifier)
@@ -1598,7 +1770,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 }
               },
               children: [
-                _KeepAlivePage(child: topicScaffold),
+                _KeepAlivePage(child: topicPageWithMenu),
                 _KeepAlivePage(
                   child: AiChatPage(
                     topicId: widget.topicId,
@@ -1918,7 +2090,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
             ),
           ),
 
-        // 窄屏/普通布局浮层：柔光玻璃悬浮底栏 + 弯曲进度线 + 跳回胶囊 + 目录入口 + 内联快捷回复
+        // 窄屏/普通布局浮层：移动贴底 PageBackdrop / 平板悬浮底栏 + 跳回胶囊 + 目录/回顶 FAB + 内联快捷回复
         // 使用 ListenableBuilder 隔离状态变化，避免整页重建
         if (detail != null && !isSearchMode && !railMode)
           AnimatedBuilder(
@@ -1926,6 +2098,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
               _controller.showBottomBarNotifier,
               _controller.streamIndexNotifier,
               _autoHideBottomBarNotifier,
+              _bottomMenuSession.activeNotifier,
               _tocController,
               _controller,
             ]),
@@ -1961,6 +2134,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 onQuickReplyExpand: (payload) =>
                     _handleQuickReplyExpand(payload, detail),
                 replyEntryKey: _replyEntryKey,
+                bookmarked: detail.bookmarked,
+                onBookmark: () => _handleBookmark(notifier),
+                menuSession: _bottomMenuSession,
+                menuSourceKey: _bottomMenuSourceKey,
                 isSummaryMode: notifier.isSummaryMode,
                 isAuthorOnlyMode: notifier.isAuthorOnlyMode,
                 isTopLevelMode: notifier.isTopLevelMode,
@@ -2019,8 +2196,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                                 detail: detail,
                                 headerKey: null,
                                 onJumpToPost: _jumpToPostWithHistory,
-                                onOpenPureReading: () =>
-                                    _openPureReading(detail),
                               ),
                             ),
                           ),
@@ -2127,7 +2302,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
         topicId: widget.topicId,
         onJumpToPost: _jumpToPostWithHistory,
       ),
-      onOpenPureReading: () => _openPureReading(detail),
+      onMentionUser: (isLoggedIn && !detail.closed) ? _handleMentionUser : null,
       extraBottomPaddingListenable: _dockedInset,
       contentHorizontalPadding: contentHorizontalPadding,
     );
