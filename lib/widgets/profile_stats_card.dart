@@ -1,13 +1,17 @@
 import 'dart:async';
-import 'package:material_ui/material_ui.dart';
+
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:m3e_ui/m3e_ui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../l10n/s.dart';
 import '../models/profile_stats_config.dart';
 import '../models/user.dart';
 import '../providers/core_providers.dart';
 import '../providers/profile_stats_provider.dart';
 import '../utils/number_utils.dart';
-import '../l10n/s.dart';
-import 'common/loading_spinner.dart';
 
 /// 统计卡片渲染组件（个人页使用）
 ///
@@ -22,29 +26,37 @@ class ProfileStatsCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final config = ref.watch(profileStatsConfigProvider);
     final theme = Theme.of(context);
+    final cardColor = PageBackgroundScope.contentColor(
+      context,
+      theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow,
+    );
+    final cardShape = RoundedSuperellipseBorder(
+      borderRadius: context.shapes.borderRadius(20),
+    );
 
     // 空状态：显示占位卡片，引导用户添加
     if (config.enabledStats.isEmpty) {
       return Card(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        color: cardColor,
+        shape: cardShape,
         child: InkWell(
           onTap: onEdit,
-          borderRadius: BorderRadius.circular(16),
+          customBorder: cardShape,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Icon(
-                  Icons.add_chart_rounded,
+                  Symbols.add_chart_rounded,
                   size: 20,
-                  color: theme.colorScheme.primary.withValues(alpha: 0.6),
+                  color: context.emphasis.accent.withValues(alpha: 0.6),
                 ),
                 const SizedBox(width: 8),
                 Text(
                   S.current.profileStats_addItems,
                   style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.primary.withValues(alpha: 0.8),
+                    color: context.emphasis.accent.withValues(alpha: 0.8),
                     fontWeight: FontWeight.w500,
                   ),
                 ),
@@ -83,23 +95,31 @@ class ProfileStatsCardPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cardColor = PageBackgroundScope.contentColor(
+      context,
+      theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow,
+    );
+    final cardShape = RoundedSuperellipseBorder(
+      borderRadius: context.shapes.borderRadius(20),
+    );
+
     if (config.enabledStats.isEmpty) {
       return SizedBox(
         width: double.infinity,
         child: Card(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
+          color: cardColor,
+          shape: cardShape,
           child: InkWell(
             onTap: onTap,
-            borderRadius: BorderRadius.circular(16),
+            customBorder: cardShape,
             child: Padding(
               padding: const EdgeInsets.all(24),
               child: Center(
                 child: Text(
                   S.current.profileStats_noItemsSelected,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
               ),
@@ -112,11 +132,12 @@ class ProfileStatsCardPreview extends StatelessWidget {
     return SizedBox(
       width: double.infinity,
       child: Card(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        color: cardColor,
+        shape: cardShape,
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(16),
+          customBorder: cardShape,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
             child: _buildLayout(context),
@@ -222,9 +243,11 @@ class ProfileStatsCardPreview extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            item.value,
+            item.isTimeValue
+                ? item.value
+                : NumberUtils.formatCount(item.rawValue),
             style: theme.textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.bold,
+              fontWeight: FontWeight.w600,
               color: theme.colorScheme.onSurface,
             ),
             maxLines: 1,
@@ -249,7 +272,7 @@ class ProfileStatsCardPreview extends StatelessWidget {
         stat == ProfileStatType.recentTimeRead) {
       return NumberUtils.formatDuration(value);
     }
-    return value.toString();
+    return NumberUtils.formatCount(value);
   }
 }
 
@@ -284,7 +307,7 @@ class _StatsCardContent extends ConsumerWidget {
             child: Tooltip(
               message: S.current.profileStats_loadError,
               child: Icon(
-                Icons.error_outline_rounded,
+                Symbols.error_rounded,
                 size: 16,
                 color: Theme.of(
                   context,
@@ -296,7 +319,7 @@ class _StatsCardContent extends ConsumerWidget {
     );
   }
 
-  /// 获取全量统计数据
+  /// 获取 NodeSeek 用户统计数据
   _ResolvedData _resolve(WidgetRef ref) {
     final state = ref.watch(userSummaryProvider);
     return _ResolvedData(
@@ -509,7 +532,9 @@ class _DraggableStatItemState extends State<_DraggableStatItem> {
             child: Material(
               elevation: 8,
               color: Colors.transparent,
-              borderRadius: BorderRadius.circular(8),
+              shape: RoundedSuperellipseBorder(
+                borderRadius: context.shapes.borderRadius(8),
+              ),
               child: DefaultTextStyle(
                 style: theme.textTheme.bodyMedium!,
                 child: widget.child,
@@ -517,14 +542,15 @@ class _DraggableStatItemState extends State<_DraggableStatItem> {
             ),
           ),
           childWhenDragging: Opacity(opacity: 0.15, child: widget.child),
-          // 用固定尺寸的 decoration 避免抖动：始终有 border，hover 时变色
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 100),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
+            decoration: ShapeDecoration(
               color: isHovered
                   ? theme.colorScheme.primary.withValues(alpha: 0.08)
                   : Colors.transparent,
+              shape: RoundedSuperellipseBorder(
+                borderRadius: context.shapes.borderRadius(8),
+              ),
             ),
             child: Opacity(
               opacity: _isDragging ? 0.15 : 1.0,

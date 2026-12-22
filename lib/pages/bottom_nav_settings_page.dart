@@ -1,6 +1,15 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:async';
+
+import 'package:app_icons/app_icons.dart';
+import 'package:flutter/gestures.dart'
+    show
+        DelayedMultiDragGestureRecognizer,
+        ImmediateMultiDragGestureRecognizer,
+        PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:m3e_ui/m3e_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../l10n/s.dart';
 import '../navigation/nav_action_bus.dart';
@@ -13,15 +22,16 @@ import '../settings/definitions/bottom_nav_defs.dart';
 import '../settings/settings_model.dart';
 import '../settings/settings_renderer.dart';
 import '../utils/dialog_utils.dart';
+import '../utils/responsive.dart';
 
 /// 底栏设置页
 ///
 /// 布局：
 /// - 顶部：真实底栏样式的预览，支持水平拖动排序（首页锁定第 0 位）
 /// - 中部：可添加的候选池（点 + 加入）
-/// - 底部：手势分组（复用 [SettingsRenderer] 渲染 bottom_nav_defs 的 ActionModel）
+/// - 底部：外观与手势分组（复用 [SettingsRenderer] 渲染 bottom_nav_defs）
 ///
-/// 约束：2 ≤ 已启用数量 ≤ 5；locked entry（home、profile）不可移除。
+/// 约束：2 ≤ 已启用数量 ≤ 上限；locked entry（home、profile）不可移除。
 class BottomNavSettingsPage extends ConsumerStatefulWidget {
   final String? highlightId;
 
@@ -34,7 +44,21 @@ class BottomNavSettingsPage extends ConsumerStatefulWidget {
 
 class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
   static const int _minCount = 2;
-  static const int _maxCount = 5;
+
+  final Map<String, GlobalKey> _itemKeys = {};
+  String? _highlightedId;
+  Timer? _highlightTimer;
+
+  int _maxCount(int totalAvailable) {
+    switch (Responsive.getDeviceType(context)) {
+      case DeviceType.mobile:
+        return 5;
+      case DeviceType.tablet:
+        return 7;
+      case DeviceType.desktop:
+        return totalAvailable;
+    }
+  }
 
   late List<String> _enabledIds;
 
@@ -43,6 +67,33 @@ class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
     super.initState();
     _enabledIds = List<String>.from(ref.read(preferencesProvider).bottomNavIds);
     _sanitize();
+    if (widget.highlightId != null) {
+      _highlightedId = widget.highlightId;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToHighlight());
+    }
+  }
+
+  @override
+  void dispose() {
+    _highlightTimer?.cancel();
+    super.dispose();
+  }
+
+  void _scrollToHighlight() {
+    if (!mounted) return;
+    final key = _itemKeys[_highlightedId];
+    if (key?.currentContext != null) {
+      Scrollable.ensureVisible(
+        key!.currentContext!,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeInOut,
+        alignment: 0.3,
+      );
+    }
+    _highlightTimer?.cancel();
+    _highlightTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _highlightedId = null);
+    });
   }
 
   /// 校验 + 首页锁 0 位
@@ -54,7 +105,6 @@ class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
     final cleaned = <String>[];
     final seen = <String>{};
 
-    // 首页永远第一位
     const homeId = NavEntryIds.home;
     if (byId.containsKey(homeId)) {
       cleaned.add(homeId);
@@ -69,7 +119,6 @@ class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
       seen.add(id);
     }
 
-    // 补 locked（profile 等）
     for (final id in locked) {
       if (seen.contains(id)) continue;
       cleaned.add(id);
@@ -86,7 +135,6 @@ class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
   }
 
   void _onReorder(int oldIndex, int newIndex) {
-    // 首页锁 0 位
     if (_enabledIds[oldIndex] == NavEntryIds.home) return;
     if (newIndex == 0) newIndex = 1;
     setState(() {
@@ -96,9 +144,9 @@ class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
     _persist();
   }
 
-  Future<void> _addEntry(NavEntry entry) async {
-    if (_enabledIds.length >= _maxCount) {
-      ToastService.showInfo(S.current.bottomNav_editorMaxReached(_maxCount));
+  Future<void> _addEntry(NavEntry entry, int maxCount) async {
+    if (_enabledIds.length >= maxCount) {
+      ToastService.showInfo(S.current.bottomNav_editorMaxReached(maxCount));
       return;
     }
     setState(() => _enabledIds.add(entry.id));
@@ -147,6 +195,7 @@ class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
     final user = ref.watch(currentUserProvider).value;
 
     final all = NavEntryRegistry.buildAll();
+    final maxCount = _maxCount(all.length);
     final byId = {for (final e in all) e.id: e};
     final enabled = _enabledIds
         .map((id) => byId[id])
@@ -166,6 +215,9 @@ class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
       ),
       body: ListView(
         padding: const EdgeInsets.symmetric(vertical: 12),
+        scrollCacheExtent: widget.highlightId != null
+            ? const ScrollCacheExtent.pixels(double.maxFinite)
+            : null,
         children: [
           _SectionHeader(
             title: l10n.bottomNav_editorTitle,
@@ -186,7 +238,7 @@ class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
               l10n.bottomNav_editorEnabledHint(
                 enabled.length,
                 _minCount,
-                _maxCount,
+                maxCount,
               ),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
@@ -213,34 +265,27 @@ class _BottomNavSettingsPageState extends ConsumerState<BottomNavSettingsPage> {
           else
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Card(
-                child: Column(
-                  children: [
-                    for (int i = 0; i < available.length; i++) ...[
-                      _AvailableTile(
-                        entry: available[i],
-                        canAdd:
-                            NavEntryRegistry.isAvailable(available[i], user) &&
-                            enabled.length < _maxCount,
-                        needsLogin: available[i].requiresLogin && user == null,
-                        onAdd: () => _addEntry(available[i]),
-                      ),
-                      if (i < available.length - 1)
-                        Divider(
-                          height: 1,
-                          indent: 56,
-                          color: theme.colorScheme.outlineVariant.withValues(
-                            alpha: 0.3,
-                          ),
-                        ),
-                    ],
-                  ],
-                ),
+              child: SegmentedCardGroup(
+                children: [
+                  for (final entry in available)
+                    _AvailableTile(
+                      entry: entry,
+                      canAdd:
+                          NavEntryRegistry.isAvailable(entry, user) &&
+                          enabled.length < maxCount,
+                      needsLogin: entry.requiresLogin && user == null,
+                      onAdd: () => _addEntry(entry, maxCount),
+                    ),
+                ],
               ),
             ),
           const SizedBox(height: 20),
           for (final group in buildBottomNavGroups(context))
-            _GestureGroup(group: group),
+            _GestureGroup(
+              group: group,
+              itemKeys: _itemKeys,
+              highlightedId: _highlightedId,
+            ),
         ],
       ),
     );
@@ -263,7 +308,7 @@ class _SectionHeader extends StatelessWidget {
           Text(
             title,
             style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w600,
+              fontWeight: FontWeight.w500,
               color: theme.colorScheme.primary,
             ),
           ),
@@ -301,9 +346,11 @@ class _PreviewBar extends StatelessWidget {
     final theme = Theme.of(context);
     return Container(
       height: 108,
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(20),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: context.shapes.borderRadius(20),
+        ),
       ),
       clipBehavior: Clip.antiAlias,
       child: ReorderableListView.builder(
@@ -325,7 +372,9 @@ class _PreviewBar extends StatelessWidget {
                   color: Colors.transparent,
                   elevation: 12 * lift,
                   shadowColor: Colors.black.withValues(alpha: 0.4),
-                  borderRadius: BorderRadius.circular(20),
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: context.shapes.borderRadius(20),
+                  ),
                   child: c,
                 ),
               );
@@ -340,7 +389,7 @@ class _PreviewBar extends StatelessWidget {
             key: ValueKey('preview-${e.id}'),
             entry: e,
             index: i,
-            canDrag: !e.locked,
+            canDrag: e.id != NavEntryIds.home,
             canRemove: canRemove,
             onRemove: () => onRemove(e),
           );
@@ -386,13 +435,16 @@ class _PreviewItem extends StatelessWidget {
                   Container(
                     width: 64,
                     height: 36,
-                    decoration: BoxDecoration(
+                    decoration: ShapeDecoration(
                       color: theme.colorScheme.secondaryContainer,
-                      borderRadius: BorderRadius.circular(18),
+                      shape: RoundedSuperellipseBorder(
+                        borderRadius: context.shapes.borderRadius(18),
+                      ),
                     ),
                     alignment: Alignment.center,
                     child: Icon(
                       entry.selectedIconData,
+                      fill: 1,
                       size: 22,
                       color: theme.colorScheme.onSecondaryContainer,
                     ),
@@ -407,16 +459,17 @@ class _PreviewItem extends StatelessWidget {
                         child: Container(
                           width: 20,
                           height: 20,
-                          decoration: BoxDecoration(
+                          decoration: ShapeDecoration(
                             color: theme.colorScheme.errorContainer,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: theme.colorScheme.surface,
-                              width: 1.5,
+                            shape: context.shapes.circle(
+                              side: BorderSide(
+                                color: theme.colorScheme.surface,
+                                width: 1.5,
+                              ),
                             ),
                           ),
                           child: Icon(
-                            Icons.close_rounded,
+                            Symbols.close_rounded,
                             size: 12,
                             color: theme.colorScheme.onErrorContainer,
                           ),
@@ -428,7 +481,7 @@ class _PreviewItem extends StatelessWidget {
                       top: -4,
                       right: 0,
                       child: Icon(
-                        Icons.lock_rounded,
+                        Symbols.lock_rounded,
                         size: 14,
                         color: theme.colorScheme.onSurfaceVariant.withValues(
                           alpha: 0.55,
@@ -451,15 +504,47 @@ class _PreviewItem extends StatelessWidget {
     );
 
     if (canDrag) {
-      // Delayed 避免水平滑动误触；长按 ~500ms 才进入拖动
-      return ReorderableDelayedDragStartListener(
+      return _PointerAwareDragStartListener(
         key: key,
         index: index,
         child: core,
       );
     }
-    // 首页等 locked 项：不包拖动监听，但仍需要有 Key
     return KeyedSubtree(key: key, child: core);
+  }
+}
+
+/// 按指针类型分流的拖拽监听：鼠标/触控板按下即拖，触屏长按进入拖拽。
+class _PointerAwareDragStartListener extends StatelessWidget {
+  const _PointerAwareDragStartListener({
+    super.key,
+    required this.index,
+    required this.child,
+  });
+
+  final int index;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      onPointerDown: (event) {
+        final list = SliverReorderableList.maybeOf(context);
+        if (list == null) return;
+        final recognizer = switch (event.kind) {
+          PointerDeviceKind.mouse || PointerDeviceKind.trackpad =>
+            ImmediateMultiDragGestureRecognizer(debugOwner: this),
+          _ => DelayedMultiDragGestureRecognizer(debugOwner: this),
+        };
+        list.startItemDragReorder(
+          index: index,
+          event: event,
+          recognizer: recognizer
+            ..gestureSettings = MediaQuery.maybeGestureSettingsOf(context),
+        );
+      },
+      child: child,
+    );
   }
 }
 
@@ -492,7 +577,7 @@ class _AvailableTile extends StatelessWidget {
           : null,
       trailing: IconButton(
         icon: Icon(
-          Icons.add_circle_outline_rounded,
+          Symbols.add_circle_rounded,
           color: canAdd
               ? theme.colorScheme.primary
               : theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
@@ -504,15 +589,27 @@ class _AvailableTile extends StatelessWidget {
   }
 }
 
-/// 手势分组：读取 [buildBottomNavGroups] 的 SettingsGroup，
-/// 用 SettingsRenderer 渲染 items
+/// 设置分组：读取 [buildBottomNavGroups] 的 SettingsGroup，
+/// 用 SegmentedCardGroup + SettingsRenderer 渲染 items。
 class _GestureGroup extends StatelessWidget {
-  const _GestureGroup({required this.group});
+  const _GestureGroup({
+    required this.group,
+    required this.itemKeys,
+    required this.highlightedId,
+  });
+
   final SettingsGroup group;
+  final Map<String, GlobalKey> itemKeys;
+  final String? highlightedId;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final visibleItems = group.items
+        .where(
+          (item) => item is! PlatformConditionalModel || item.shouldShow,
+        )
+        .toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -520,12 +617,12 @@ class _GestureGroup extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
           child: Row(
             children: [
-              Icon(group.icon, size: 18, color: theme.colorScheme.primary),
+              Icon(group.icon, size: 18, color: context.emphasis.accent),
               const SizedBox(width: 8),
               Text(
                 group.title,
                 style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
             ],
@@ -533,26 +630,20 @@ class _GestureGroup extends StatelessWidget {
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Card(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                for (int i = 0; i < group.items.length; i++) ...[
-                  SettingsRenderer(model: group.items[i]),
-                  if (i < group.items.length - 1)
-                    Divider(
-                      height: 1,
-                      indent: 56,
-                      color: theme.colorScheme.outlineVariant.withValues(
-                        alpha: 0.3,
-                      ),
-                    ),
-                ],
-              ],
-            ),
+          child: SegmentedCardGroup(
+            children: [
+              for (final item in visibleItems)
+                Material(
+                  key: itemKeys.putIfAbsent(item.id, () => GlobalKey()),
+                  animationDuration: const Duration(milliseconds: 500),
+                  color: highlightedId == item.id
+                      ? theme.colorScheme.primaryContainer.withValues(
+                          alpha: 0.4,
+                        )
+                      : Colors.transparent,
+                  child: SettingsRenderer(model: item),
+                ),
+            ],
           ),
         ),
         const SizedBox(height: 20),

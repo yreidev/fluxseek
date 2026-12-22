@@ -1,3 +1,5 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -5,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../l10n/s.dart';
 import '../providers/theme_provider.dart';
 import '../settings/definitions/appearance_defs.dart';
+import '../theme/app_colors.dart';
 import '../widgets/theme/theme_preview_card.dart';
 import 'appearance_section_page.dart';
 
@@ -38,36 +41,36 @@ class AppearancePage extends ConsumerWidget {
     final sections = [
       (
         section: AppearanceSection.themeGallery,
-        icon: Icons.palette_outlined,
-        color: Colors.teal,
+        icon: Symbols.palette_rounded,
+        color: context.appColors.teal,
         title: l10n.settingsExportUx_secTheme,
         subtitle: '$activeName · ${l10n.settingsExportUx_secThemeDesc}',
       ),
       (
         section: AppearanceSection.colors,
-        icon: Icons.color_lens_outlined,
-        color: Colors.indigo,
+        icon: Symbols.color_lens_rounded,
+        color: context.appColors.indigo,
         title: l10n.settingsExportUx_secColors,
         subtitle: l10n.settingsExportUx_secColorsDesc,
       ),
       (
         section: AppearanceSection.fonts,
-        icon: Icons.font_download_outlined,
-        color: Colors.deepPurple,
+        icon: Symbols.font_download_rounded,
+        color: context.appColors.deepPurple,
         title: l10n.settingsExportUx_secFonts,
         subtitle: l10n.settingsExportUx_secFontsDesc,
       ),
       (
         section: AppearanceSection.backgroundMotion,
-        icon: Icons.wallpaper_rounded,
-        color: Colors.orange,
+        icon: Symbols.wallpaper_rounded,
+        color: context.appColors.orange,
         title: l10n.settingsExportUx_secBackground,
         subtitle: l10n.settingsExportUx_secBackgroundDesc,
       ),
       (
         section: AppearanceSection.interface,
-        icon: Icons.dashboard_customize_outlined,
-        color: Colors.blue,
+        icon: Symbols.dashboard_customize_rounded,
+        color: context.appColors.blue,
         title: l10n.settingsExportUx_secInterface,
         subtitle: l10n.settingsExportUx_secInterfaceDesc,
       ),
@@ -81,11 +84,13 @@ class AppearancePage extends ConsumerWidget {
           // 当前主题概要预览条
           Container(
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
+            decoration: ShapeDecoration(
               color: cs.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                color: cs.outlineVariant.withValues(alpha: 0.4),
+              shape: RoundedSuperellipseBorder(
+                borderRadius: context.shapes.borderRadius(20),
+                side: BorderSide(
+                  color: cs.outlineVariant.withValues(alpha: 0.4),
+                ),
               ),
             ),
             child: Row(
@@ -93,8 +98,10 @@ class AppearancePage extends ConsumerWidget {
                 Container(
                   width: 44,
                   height: 44,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(12),
+                  decoration: ShapeDecoration(
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: context.shapes.borderRadius(12),
+                    ),
                     gradient: LinearGradient(
                       colors: [cs.primary, cs.tertiary],
                       begin: Alignment.topLeft,
@@ -102,7 +109,7 @@ class AppearancePage extends ConsumerWidget {
                     ),
                   ),
                   child: Icon(
-                    Icons.auto_awesome_rounded,
+                    Symbols.auto_awesome_rounded,
                     color: cs.onPrimary,
                     size: 22,
                   ),
@@ -145,9 +152,11 @@ class AppearancePage extends ConsumerWidget {
                   ),
                   leading: Container(
                     padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
+                    decoration: ShapeDecoration(
                       color: item.color.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(10),
+                      shape: RoundedSuperellipseBorder(
+                        borderRadius: context.shapes.borderRadius(10),
+                      ),
                     ),
                     child: Icon(item.icon, color: item.color, size: 20),
                   ),
@@ -167,12 +176,12 @@ class AppearancePage extends ConsumerWidget {
                     ),
                   ),
                   trailing: Icon(
-                    Icons.chevron_right_rounded,
+                    Symbols.chevron_right_rounded,
                     color: cs.outline.withValues(alpha: 0.45),
                   ),
                   onTap: () => Navigator.push<void>(
                     context,
-                    MaterialPageRoute(
+                    InteractionPageRoute(
                       builder: (_) =>
                           AppearanceSectionPage(section: item.section),
                     ),

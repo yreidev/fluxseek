@@ -1,3 +1,5 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +9,7 @@ import '../models/shortcut_binding.dart';
 import '../providers/shortcut_provider.dart';
 import '../providers/theme_provider.dart';
 import '../settings/search/settings_search_index.dart';
+import '../theme/app_colors.dart';
 import '../theme/theme_preview_cache.dart';
 import '../theme/theme_registry.dart';
 import '../utils/platform_utils.dart';
@@ -128,7 +131,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     required Widget Function() builder,
   }) {
     if (!wideScreen) {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => builder()));
+      Navigator.push(context, InteractionPageRoute(builder: (_) => builder()));
       return;
     }
     setState(() {
@@ -136,111 +139,117 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       _detailBuilder = builder;
     });
     _detailNavigatorKey.currentState?.pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => builder()),
+      InteractionPageRoute(builder: (_) => builder()),
       (_) => false,
     );
   }
 
-  List<_SettingsEntry> _mainEntries(AppLocalizations l10n) => [
+  List<_SettingsEntry> _mainEntries(
+    BuildContext context,
+    AppLocalizations l10n,
+  ) => [
     _SettingsEntry(
       id: 'appearance',
-      icon: Icons.color_lens_rounded,
-      iconColor: Colors.teal,
+      icon: Symbols.color_lens_rounded,
+      iconColor: context.appColors.teal,
       title: l10n.settings_appearance,
       pageBuilder: () => const AppearancePage(),
     ),
     _SettingsEntry(
       id: 'reading',
-      icon: Icons.auto_stories_rounded,
-      iconColor: Colors.deepOrange,
+      icon: Symbols.auto_stories_rounded,
+      iconColor: context.appColors.deepOrange,
       title: l10n.settings_reading,
       pageBuilder: () => const ReadingSettingsPage(),
     ),
     _SettingsEntry(
       id: 'network',
-      icon: Icons.network_check_rounded,
-      iconColor: Colors.blueGrey,
+      icon: Symbols.network_check_rounded,
+      iconColor: context.appColors.blueGrey,
       title: l10n.settings_network,
       pageBuilder: () => const NetworkSettingsPage(),
     ),
     _SettingsEntry(
       id: 'preferences',
-      icon: Icons.tune_rounded,
-      iconColor: Colors.deepPurple,
+      icon: Symbols.tune_rounded,
+      iconColor: context.appColors.deepPurple,
       title: l10n.settings_preferences,
       pageBuilder: () => const PreferencesPage(),
     ),
     _SettingsEntry(
       id: 'bottom_nav',
-      icon: Icons.view_day_rounded,
-      iconColor: Colors.amber,
+      icon: Symbols.view_day_rounded,
+      iconColor: context.appColors.amber,
       title: l10n.settings_bottomNav,
       pageBuilder: () => const BottomNavSettingsPage(),
     ),
     _SettingsEntry(
       id: 'data_management',
-      icon: Icons.storage_rounded,
-      iconColor: Colors.brown,
+      icon: Symbols.storage_rounded,
+      iconColor: context.appColors.brown,
       title: l10n.settings_dataManagement,
       pageBuilder: () => const DataManagementPage(),
     ),
     _SettingsEntry(
       id: 'webdav',
-      icon: Icons.cloud_sync_rounded,
-      iconColor: Colors.blue,
+      icon: Symbols.cloud_sync_rounded,
+      iconColor: context.appColors.blue,
       title: l10n.webdav_title,
       pageBuilder: () => const WebDavBookmarkSettingsPage(),
     ),
     _SettingsEntry(
       id: 'notion',
-      icon: Icons.table_chart_rounded,
-      iconColor: Colors.blueGrey,
+      icon: Symbols.table_chart_rounded,
+      iconColor: context.appColors.blueGrey,
       title: l10n.notion_title,
       pageBuilder: () => const NotionSettingsPage(),
     ),
     if (PlatformUtils.isDesktop)
       _SettingsEntry(
         id: 'shortcuts',
-        icon: Icons.keyboard_rounded,
-        iconColor: Colors.cyan,
+        icon: Symbols.keyboard_rounded,
+        iconColor: context.appColors.cyan,
         title: l10n.settings_shortcuts,
         pageBuilder: () => const ShortcutSettingsPage(),
       ),
     _SettingsEntry(
       id: 'about',
-      icon: Icons.info_rounded,
-      iconColor: Colors.indigo,
+      icon: Symbols.info_rounded,
+      iconColor: context.appColors.indigo,
       title: l10n.settings_about,
       pageBuilder: () => const AboutPage(),
     ),
   ];
 
-  List<_SettingsEntry> _toolEntries(AppLocalizations l10n) => [
+  List<_SettingsEntry> _toolEntries(
+    BuildContext context,
+    AppLocalizations l10n,
+  ) => [
     _SettingsEntry(
       id: 'drafts',
-      icon: Icons.drafts_outlined,
-      iconColor: Colors.orange,
+      icon: Symbols.drafts_rounded,
+      iconColor: context.appColors.orange,
       title: l10n.settingsExportUx_drafts,
       pageBuilder: () => const DraftsPage(),
     ),
     _SettingsEntry(
       id: 'export_history',
-      icon: Icons.history_edu_rounded,
-      iconColor: Colors.deepPurple,
+      icon: Symbols.history_edu_rounded,
+      iconColor: context.appColors.deepPurple,
       title: l10n.settingsExportUx_exportHistory,
       pageBuilder: () => const ExportHistoryPage(),
     ),
     _SettingsEntry(
       id: 'downloads',
-      icon: Icons.download_rounded,
-      iconColor: Colors.teal,
+      icon: Symbols.download_rounded,
+      iconColor: context.appColors.teal,
       title: l10n.settingsExportUx_downloads,
       pageBuilder: () => const DownloadListPage(),
     ),
     _SettingsEntry(
       id: 'my_browser',
-      icon: Icons.language_rounded,
-      iconColor: Colors.blue,
+      icon: Symbols.language_rounded,
+      iconColor: context.appColors.blue,
       title: l10n.settingsExportUx_myBrowser,
       pageBuilder: () => const MyBrowserPage(),
     ),
@@ -268,9 +277,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         master: master,
         detail: Navigator(
           key: _detailNavigatorKey,
-          onGenerateRoute: (_) => MaterialPageRoute(
-            builder: (_) =>
-                _detailBuilder?.call() ?? const AppearancePage(),
+          onGenerateRoute: (_) => InteractionPageRoute(
+            builder: (_) => _detailBuilder?.call() ?? const AppearancePage(),
           ),
         ),
         emptyDetail: Center(
@@ -298,38 +306,37 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: TextField(
-              controller: _searchController,
-              focusNode: _focusNode,
-              onChanged: (value) => setState(() => _query = value.trim()),
-              decoration: InputDecoration(
-                hintText: l10n.settings_searchHint,
-                prefixIcon: const Icon(Icons.search, size: 20),
-                suffixIcon: _query.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear, size: 18),
-                        onPressed: () {
-                          _searchController.clear();
-                          setState(() => _query = '');
-                          _focusNode.unfocus();
-                        },
-                      )
-                    : null,
-                filled: true,
-                fillColor: theme.colorScheme.surfaceContainerHighest.withValues(
-                  alpha: 0.4,
-                ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
-                ),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
-                ),
-                isDense: true,
+            child: InputFieldShell(
+              radius: 24,
+              color: theme.colorScheme.surfaceContainerHighest.withValues(
+                alpha: 0.4,
               ),
-              style: theme.textTheme.bodyMedium,
+              child: TextField(
+                controller: _searchController,
+                focusNode: _focusNode,
+                onChanged: (value) => setState(() => _query = value.trim()),
+                textAlignVertical: TextAlignVertical.center,
+                decoration: InputDecoration(
+                  hintText: l10n.settings_searchHint,
+                  prefixIcon: const Icon(Symbols.search_rounded, size: 20),
+                  suffixIcon: _query.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Symbols.clear_rounded, size: 18),
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() => _query = '');
+                            _focusNode.unfocus();
+                          },
+                        )
+                      : null,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                  isDense: true,
+                ),
+                style: theme.textTheme.bodyMedium,
+              ),
             ),
           ),
           Expanded(
@@ -353,7 +360,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              Icons.search_off_rounded,
+              Symbols.search_off_rounded,
               size: 48,
               color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
             ),
@@ -381,9 +388,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           child: ListTile(
             leading: Container(
               padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
+              decoration: ShapeDecoration(
                 color: result.categoryColor.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(8),
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: context.shapes.borderRadius(8),
+                ),
               ),
               child: Icon(
                 result.categoryIcon,
@@ -405,7 +414,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ),
             ),
             trailing: Icon(
-              Icons.chevron_right_rounded,
+              Symbols.chevron_right_rounded,
               color: theme.colorScheme.outline.withValues(alpha: 0.4),
               size: 18,
             ),
@@ -426,8 +435,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     AppLocalizations l10n, {
     required bool wideScreen,
   }) {
-    final main = _mainEntries(l10n);
-    final tools = _toolEntries(l10n);
+    final main = _mainEntries(context, l10n);
+    final tools = _toolEntries(context, l10n);
 
     return ListView(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -485,9 +494,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             children: [
               Container(
                 padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
+                decoration: ShapeDecoration(
                   color: entry.iconColor.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(10),
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: context.shapes.borderRadius(10),
+                  ),
                 ),
                 child: Icon(entry.icon, color: entry.iconColor, size: 20),
               ),
@@ -502,7 +513,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ),
               ),
               Icon(
-                Icons.chevron_right_rounded,
+                Symbols.chevron_right_rounded,
                 color: theme.colorScheme.outline.withValues(alpha: 0.4),
                 size: 20,
               ),

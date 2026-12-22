@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
@@ -12,7 +13,7 @@ List<SettingsGroup> buildDataManagementGroups(BuildContext context) {
     // Section 1 — 缓存管理
     SettingsGroup(
       title: l10n.dataManagement_cacheManagement,
-      icon: Icons.cleaning_services_rounded,
+      icon: Symbols.cleaning_services_rounded,
       items: [
         CustomModel(
           id: 'cacheManagement',
@@ -25,13 +26,13 @@ List<SettingsGroup> buildDataManagementGroups(BuildContext context) {
     // Section 2 — 自动管理
     SettingsGroup(
       title: l10n.dataManagement_autoManagement,
-      icon: Icons.auto_delete_rounded,
+      icon: Symbols.auto_delete_rounded,
       items: [
         SwitchModel(
           id: 'clearOnExit',
           title: l10n.dataManagement_clearOnExit,
           subtitle: l10n.dataManagement_clearOnExitDesc,
-          icon: Icons.auto_delete_rounded,
+          icon: Symbols.auto_delete_rounded,
           getValue: (ref) => ref.watch(preferencesProvider).clearCacheOnExit,
           onChanged: (ref, value) =>
               ref.read(preferencesProvider.notifier).setClearCacheOnExit(value),
@@ -42,7 +43,7 @@ List<SettingsGroup> buildDataManagementGroups(BuildContext context) {
     // Section 3 — 数据备份
     SettingsGroup(
       title: l10n.dataManagement_dataBackup,
-      icon: Icons.backup_rounded,
+      icon: Symbols.backup_rounded,
       items: [
         CustomModel(
           id: 'dataBackup',

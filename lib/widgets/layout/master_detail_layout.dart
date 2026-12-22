@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
@@ -313,7 +314,7 @@ class _MasterDetailLayoutState extends State<MasterDetailLayout> {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Icon(
-            Icons.article_outlined,
+            Symbols.article_rounded,
             size: 64,
             color: theme.colorScheme.outlineVariant,
           ),

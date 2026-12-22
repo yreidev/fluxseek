@@ -1,5 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../l10n/s.dart';
 import '../models/user.dart';
@@ -21,14 +22,16 @@ import 'nav_entry.dart';
 class NavEntryRegistry {
   NavEntryRegistry._();
 
-  /// 构建完整候选列表
+  /// 构建完整候选列表（纯 NodeSeek 入口）
   static List<NavEntry> buildAll() {
     return [
       NavEntry(
         id: NavEntryIds.home,
         kind: NavEntryKind.page,
-        iconData: Icons.home_outlined,
-        selectedIconData: Icons.home,
+        iconData: Symbols.home_rounded,
+        selectedIconData: Symbols.home_rounded,
+        customSelectedIconBuilder: (_, _) =>
+            const Icon(Symbols.home_rounded, fill: 1),
         label: (ctx) => ctx.l10n.nav_home,
         pageBuilder: (ctx, isActive) => TopicsScreen(isActive: isActive),
         locked: true,
@@ -37,8 +40,8 @@ class NavEntryRegistry {
       NavEntry(
         id: NavEntryIds.profile,
         kind: NavEntryKind.page,
-        iconData: Icons.person_outline,
-        selectedIconData: Icons.person,
+        iconData: Symbols.person_rounded,
+        selectedIconData: Symbols.person_rounded,
         label: (ctx) => ctx.l10n.nav_mine,
         pageBuilder: (ctx, isActive) => ProfilePage(isActive: isActive),
         locked: true,
@@ -52,8 +55,10 @@ class NavEntryRegistry {
       NavEntry(
         id: NavEntryIds.bookmarks,
         kind: NavEntryKind.page,
-        iconData: Icons.bookmark_outline_rounded,
-        selectedIconData: Icons.bookmark_rounded,
+        iconData: Symbols.bookmark_rounded,
+        selectedIconData: Symbols.bookmark_rounded,
+        customSelectedIconBuilder: (_, _) =>
+            const Icon(Symbols.bookmark_rounded, fill: 1),
         label: (ctx) => ctx.l10n.nav_bookmarks,
         pageBuilder: (ctx, isActive) => BookmarksPage(isActive: isActive),
         requiresLogin: true,
@@ -61,16 +66,20 @@ class NavEntryRegistry {
       NavEntry(
         id: NavEntryIds.history,
         kind: NavEntryKind.page,
-        iconData: Icons.history_rounded,
-        selectedIconData: Icons.history_rounded,
+        iconData: Symbols.history_rounded,
+        selectedIconData: Symbols.history_rounded,
+        customSelectedIconBuilder: (_, _) =>
+            const Icon(Symbols.history_rounded, fill: 1),
         label: (ctx) => ctx.l10n.nav_history,
         pageBuilder: (ctx, isActive) => WebHistoryPage(isActive: isActive),
       ),
       NavEntry(
         id: NavEntryIds.drafts,
         kind: NavEntryKind.page,
-        iconData: Icons.drafts_outlined,
-        selectedIconData: Icons.drafts_rounded,
+        iconData: Symbols.drafts_rounded,
+        selectedIconData: Symbols.drafts_rounded,
+        customSelectedIconBuilder: (_, _) =>
+            const Icon(Symbols.drafts_rounded, fill: 1),
         label: (ctx) => ctx.l10n.nav_drafts,
         pageBuilder: (ctx, isActive) => DraftsPage(isActive: isActive),
         requiresLogin: true,
@@ -78,8 +87,10 @@ class NavEntryRegistry {
       NavEntry(
         id: NavEntryIds.notifications,
         kind: NavEntryKind.panel,
-        iconData: Icons.notifications_outlined,
-        selectedIconData: Icons.notifications_rounded,
+        iconData: Symbols.notifications_rounded,
+        selectedIconData: Symbols.notifications_rounded,
+        customSelectedIconBuilder: (_, _) =>
+            const Icon(Symbols.notifications_rounded, fill: 1),
         label: (ctx) => ctx.l10n.nav_notifications,
         onPanelTap: (ctx, ref) => NotificationQuickPanel.show(ctx),
         requiresLogin: true,
@@ -130,5 +141,5 @@ Widget _profileIcon(
       fallbackText: user?.username,
     );
   }
-  return Icon(selected ? Icons.person : Icons.person_outline);
+  return Icon(Symbols.person_rounded, fill: selected ? 1 : 0);
 }

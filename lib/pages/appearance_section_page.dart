@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -47,6 +49,7 @@ class AppearanceSectionPage extends ConsumerStatefulWidget {
 class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
   final Map<String, GlobalKey> _itemKeys = {};
   String? _highlightedId;
+  Timer? _highlightTimer;
 
   // 背景滑块拖动期间保持内存态实时预览，松手后防抖提交一次持久化与离线烘焙
   Timer? _blurReleaseDebounce;
@@ -71,6 +74,7 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
 
   @override
   void dispose() {
+    _highlightTimer?.cancel();
     _blurReleaseDebounce?.cancel();
     _blurTapCommitDebounce?.cancel();
     _scrimLightTapDebounce?.cancel();
@@ -83,6 +87,7 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
   }
 
   void _scrollToHighlight() {
+    if (!mounted) return;
     final key = _itemKeys[_highlightedId];
     if (key?.currentContext != null) {
       Scrollable.ensureVisible(
@@ -92,7 +97,8 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
         alignment: 0.3,
       );
     }
-    Future.delayed(const Duration(seconds: 2), () {
+    _highlightTimer?.cancel();
+    _highlightTimer = Timer(const Duration(seconds: 2), () {
       if (mounted) setState(() => _highlightedId = null);
     });
   }
@@ -121,12 +127,12 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
   Widget _buildHeader(ThemeData theme, String title, IconData icon) {
     return Row(
       children: [
-        Icon(icon, size: 18, color: theme.colorScheme.primary),
+        Icon(icon, size: 18, color: context.emphasis.accent),
         const SizedBox(width: 8),
         Text(
           title,
           style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w600,
+            fontWeight: FontWeight.w500,
           ),
         ),
       ],
@@ -143,6 +149,9 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
       appBar: AppBar(title: Text(_sectionTitle(l10n))),
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        scrollCacheExtent: widget.highlightId != null
+            ? const ScrollCacheExtent.pixels(double.maxFinite)
+            : null,
         children: [
           ...switch (widget.section) {
             AppearanceSection.themeGallery => _buildThemeGalleryExtras(
@@ -231,22 +240,28 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
             leading: Container(
               width: 40,
               height: 40,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(10),
+              decoration: ShapeDecoration(
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: context.shapes.borderRadius(10),
+                ),
                 gradient: LinearGradient(
                   colors: [cs.primary, cs.tertiary],
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                 ),
               ),
-              child: Icon(Icons.palette_outlined, color: cs.onPrimary, size: 20),
+              child: Icon(
+                Symbols.palette_rounded,
+                color: cs.onPrimary,
+                size: 20,
+              ),
             ),
             title: Text(l10n.themeGallery_entryTitle),
             subtitle: Text('$activeName · ${l10n.themeGallery_entrySubtitle}'),
-            trailing: const Icon(Icons.chevron_right_rounded),
+            trailing: const Icon(Symbols.chevron_right_rounded),
             onTap: () => Navigator.push<void>(
               context,
-              MaterialPageRoute(builder: (_) => const ThemeGalleryPage()),
+              InteractionPageRoute(builder: (_) => const ThemeGalleryPage()),
             ),
           ),
         ],
@@ -264,14 +279,20 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
 
     return [
       // 实时配色预览卡
-      _buildHeader(theme, l10n.settingsExportUx_livePreview, Icons.preview_rounded),
+      _buildHeader(
+        theme,
+        l10n.settingsExportUx_livePreview,
+        Symbols.preview_rounded,
+      ),
       const SizedBox(height: 10),
       Container(
         padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
+        decoration: ShapeDecoration(
           color: cs.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.4)),
+          shape: RoundedSuperellipseBorder(
+            borderRadius: context.shapes.borderRadius(20),
+            side: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.4)),
+          ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -281,7 +302,11 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
                 CircleAvatar(
                   radius: 16,
                   backgroundColor: cs.primaryContainer,
-                  child: Icon(Icons.palette_rounded, size: 18, color: cs.onPrimaryContainer),
+                  child: Icon(
+                    Symbols.palette_rounded,
+                    size: 18,
+                    color: cs.onPrimaryContainer,
+                  ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -319,7 +344,7 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
             theme,
             'pureBlack',
             M3eSwitchListTile(
-              secondary: const Icon(Icons.contrast_rounded),
+              secondary: const Icon(Symbols.contrast_rounded),
               title: Text(l10n.themeGallery_pureBlack),
               subtitle: Text(
                 activeSpec.supportsPureBlack
@@ -339,7 +364,7 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
             theme,
             'neutralSurface',
             M3eSwitchListTile(
-              secondary: const Icon(Icons.grain_rounded),
+              secondary: const Icon(Symbols.grain_rounded),
               title: Text(l10n.themeGallery_neutralSurface),
               subtitle: Text(l10n.themeGallery_neutralSurfaceDesc),
               value: themeState.neutralSurface,
@@ -423,10 +448,14 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
 
     return [
       // 背景实时预览卡
-      _buildHeader(theme, l10n.settingsExportUx_livePreview, Icons.preview_rounded),
+      _buildHeader(
+        theme,
+        l10n.settingsExportUx_livePreview,
+        Symbols.preview_rounded,
+      ),
       const SizedBox(height: 10),
-      ClipRRect(
-        borderRadius: BorderRadius.circular(20),
+      ClipRSuperellipse(
+        borderRadius: context.shapes.borderRadius(20),
         child: SizedBox(
           height: 124,
           child: Stack(
@@ -462,7 +491,7 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
             theme,
             'backgroundImage',
             ListTile(
-              leading: const Icon(Icons.wallpaper_rounded),
+              leading: const Icon(Symbols.wallpaper_rounded),
               title: Text(l10n.settingsExportUx_bgImage),
               subtitle: Text(
                 bg.hasImage
@@ -492,7 +521,7 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
                   ),
                   if (bg.hasImage)
                     IconButton(
-                      icon: const Icon(Icons.close_rounded, size: 18),
+                      icon: const Icon(Symbols.close_rounded, size: 18),
                       tooltip: l10n.settingsExportUx_bgClearImage,
                       onPressed: () {
                         AppBackgroundLayer.clearCache();
@@ -662,7 +691,7 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
             theme,
             'paperTexture',
             M3eSwitchListTile(
-              secondary: const Icon(Icons.texture_rounded),
+              secondary: const Icon(Symbols.texture_rounded),
               title: Text(l10n.settingsExportUx_paperTexture),
               subtitle: Text(l10n.settingsExportUx_paperTextureDesc),
               value: paperEnabled,
@@ -676,7 +705,7 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
             theme,
             'm3eEnabled',
             M3eSwitchListTile(
-              secondary: const Icon(Icons.animation_rounded),
+              secondary: const Icon(Symbols.animation_rounded),
               title: Text(l10n.themeGallery_m3eEnabled),
               subtitle: Text(l10n.themeGallery_m3eEnabledDesc),
               value: m3eEnabled,
@@ -692,6 +721,26 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
     ];
   }
 
+  String _avatarLayoutDesc(
+    BuildContext context,
+    TopicCardAvatarLayout layout,
+  ) {
+    final key = layout == TopicCardAvatarLayout.inline
+        ? 'shell_motion_ux.shell_motion_ux_avatar_inline_desc'
+        : 'shell_motion_ux.shell_motion_ux_avatar_column_desc';
+    final dynamic resolved = context.l10n[key];
+    if (resolved is String && resolved.isNotEmpty) return resolved;
+    final isEn = Localizations.localeOf(context).languageCode == 'en';
+    if (layout == TopicCardAvatarLayout.inline) {
+      return isEn
+          ? 'Inline avatar (32px, default) aligned with author and metadata'
+          : '行内头像（32px，默认），与作者和元信息同行排列';
+    }
+    return isEn
+        ? 'Dedicated left column (40px) with title and metadata on the right'
+        : '左侧独立列（40px），标题与元信息位于右侧';
+  }
+
   List<Widget> _buildInterfaceExtras(BuildContext context, ThemeData theme) {
     final l10n = context.l10n;
     final themeState = ref.watch(themeProvider);
@@ -702,7 +751,7 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
       _buildHeader(
         theme,
         l10n.themeGallery_topicCardSection,
-        Icons.view_agenda_outlined,
+        Symbols.view_agenda_rounded,
       ),
       const SizedBox(height: 10),
       TopicCardPreview(config: config),
@@ -755,45 +804,53 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
           _wrapHighlight(
             theme,
             'topicCard',
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                  child: Text(
                     l10n.themeGallery_avatarLayout,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       fontWeight: FontWeight.w500,
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
+                ),
+                RadioGroup<TopicCardAvatarLayout>(
+                  groupValue: config.avatarLayout,
+                  onChanged: (next) {
+                    if (next == null) return;
+                    HapticFeedback.selectionClick();
+                    notifier.setTopicCardConfig(
+                      config.copyWith(avatarLayout: next),
+                    );
+                  },
+                  child: Column(
                     children: [
-                      ChoiceChip(
-                        label: Text(l10n.themeGallery_avatarColumn),
-                        selected:
-                            config.avatarLayout == TopicCardAvatarLayout.column,
-                        onSelected: (_) => notifier.setTopicCardConfig(
-                          config.copyWith(
-                            avatarLayout: TopicCardAvatarLayout.column,
+                      RadioListTile<TopicCardAvatarLayout>(
+                        value: TopicCardAvatarLayout.inline,
+                        title: Text(l10n.themeGallery_avatarInline),
+                        subtitle: Text(
+                          _avatarLayoutDesc(
+                            context,
+                            TopicCardAvatarLayout.inline,
                           ),
                         ),
                       ),
-                      ChoiceChip(
-                        label: Text(l10n.themeGallery_avatarInline),
-                        selected:
-                            config.avatarLayout == TopicCardAvatarLayout.inline,
-                        onSelected: (_) => notifier.setTopicCardConfig(
-                          config.copyWith(
-                            avatarLayout: TopicCardAvatarLayout.inline,
+                      RadioListTile<TopicCardAvatarLayout>(
+                        value: TopicCardAvatarLayout.column,
+                        title: Text(l10n.themeGallery_avatarColumn),
+                        subtitle: Text(
+                          _avatarLayoutDesc(
+                            context,
+                            TopicCardAvatarLayout.column,
                           ),
                         ),
                       ),
                     ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
           Padding(
@@ -898,7 +955,7 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
           ),
           ListTile(
             key: const ValueKey('appearance_reset'),
-            leading: const Icon(Icons.restart_alt_rounded),
+            leading: const Icon(Symbols.restart_alt_rounded),
             title: Text(l10n.themeGallery_resetAppearance),
             subtitle: Text(l10n.themeGallery_resetAppearanceDesc),
             onTap: () => _confirmReset(context),
@@ -1198,7 +1255,7 @@ class _AppearanceFontsSectionState extends State<_AppearanceFontsSection> {
           children: [
             ListTile(
               key: const ValueKey('font_mirror_source'),
-              leading: const Icon(Icons.dns_outlined),
+              leading: const Icon(Symbols.dns_rounded),
               title: Text(l10n.settingsExportUx_fontMirrorSource),
               subtitle: Text(
                 _service.sourceMode == FontSourceMode.auto
@@ -1208,7 +1265,7 @@ class _AppearanceFontsSectionState extends State<_AppearanceFontsSection> {
                           : FontSources.mirrorFor(_service.sourceMode)?.label ??
                                 _service.sourceMode.name),
               ),
-              trailing: const Icon(Icons.chevron_right_rounded),
+              trailing: const Icon(Symbols.chevron_right_rounded),
               onTap: _showMirrorDialog,
             ),
           ],
@@ -1263,8 +1320,8 @@ class _AppearanceFontsSectionState extends State<_AppearanceFontsSection> {
               key: ValueKey('font_${slot.name}_system'),
               leading: Icon(
                 selectedId == null
-                    ? Icons.radio_button_checked_rounded
-                    : Icons.radio_button_off_rounded,
+                    ? Symbols.radio_button_checked_rounded
+                    : Symbols.radio_button_unchecked_rounded,
                 color: selectedId == null ? theme.colorScheme.primary : null,
               ),
               title: Text(l10n.settingsExportUx_fontFollowTheme),
@@ -1304,10 +1361,10 @@ class _AppearanceFontsSectionState extends State<_AppearanceFontsSection> {
       key: ValueKey('font_entry_${entry.id}'),
       leading: Icon(
         selected
-            ? Icons.radio_button_checked_rounded
+            ? Symbols.radio_button_checked_rounded
             : (installed
-                  ? Icons.radio_button_off_rounded
-                  : Icons.cloud_download_outlined),
+                  ? Symbols.radio_button_unchecked_rounded
+                  : Symbols.cloud_download_rounded),
         color: selected ? theme.colorScheme.primary : null,
       ),
       title: Text(entry.displayNameFor(locale)),
@@ -1331,13 +1388,13 @@ class _AppearanceFontsSectionState extends State<_AppearanceFontsSection> {
       ),
       trailing: progress != null
           ? IconButton(
-              icon: const Icon(Icons.close_rounded),
+              icon: const Icon(Symbols.close_rounded),
               onPressed: () => _service.cancelDownload(entry.id),
             )
           : (installed
                 ? IconButton(
                     icon: Icon(
-                      Icons.delete_outline_rounded,
+                      Symbols.delete_rounded,
                       color: theme.colorScheme.error,
                     ),
                     onPressed: () => _confirmDelete(entry),

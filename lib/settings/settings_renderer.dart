@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:m3e_ui/m3e_ui.dart';
@@ -74,7 +75,7 @@ class SettingsRenderer extends ConsumerWidget {
       secondary: Icon(
         m.icon,
         color: value
-            ? theme.colorScheme.primary
+            ? context.emphasis.selected
             : theme.colorScheme.onSurfaceVariant,
       ),
       value: value,
@@ -99,7 +100,7 @@ class SettingsRenderer extends ConsumerWidget {
         children: [
           Row(
             children: [
-              Icon(m.icon, color: theme.colorScheme.primary),
+              Icon(m.icon, color: context.emphasis.accent),
               const SizedBox(width: 16),
               Expanded(
                 child: Column(
@@ -180,7 +181,7 @@ class SettingsRenderer extends ConsumerWidget {
             child: Text(
               '$value$suffix',
               style: theme.textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.w600,
+                fontWeight: FontWeight.w500,
                 color: theme.colorScheme.primary,
               ),
               textAlign: TextAlign.end,
@@ -215,7 +216,7 @@ class SettingsRenderer extends ConsumerWidget {
             )
           : null,
       trailing: Icon(
-        Icons.chevron_right,
+        Symbols.chevron_right_rounded,
         color: theme.colorScheme.onSurfaceVariant,
       ),
       onTap: () => m.onTap(context, ref),

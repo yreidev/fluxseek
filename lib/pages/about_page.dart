@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:m3e_ui/m3e_ui.dart';
@@ -14,6 +16,7 @@ import '../services/apk_download_service.dart';
 import '../services/cf_challenge_logger.dart';
 import '../services/toast_service.dart';
 import '../services/update_service.dart';
+import '../theme/app_colors.dart';
 import '../utils/dialog_utils.dart';
 import '../widgets/download_progress_dialog.dart';
 import '../widgets/update_dialog.dart';
@@ -216,20 +219,20 @@ class _AboutPageState extends ConsumerState<AboutPage> {
       final updateInfo = await _updateService.checkForUpdate();
 
       if (!mounted) return;
-      Navigator.of(context).pop();
+      Navigator.of(context, rootNavigator: true).pop();
 
       if (updateInfo.hasUpdate) {
         showAppDialog(
           context: context,
-          builder: (context) => UpdateDialog(
+          builder: (dialogContext) => UpdateDialog(
             updateInfo: updateInfo,
             onUpdate: () {
-              Navigator.of(context).pop();
+              Navigator.of(dialogContext).pop();
               _handleUpdate(updateInfo);
             },
-            onCancel: () => Navigator.of(context).pop(),
+            onCancel: () => Navigator.of(dialogContext).pop(),
             onOpenReleasePage: () {
-              Navigator.of(context).pop();
+              Navigator.of(dialogContext).pop();
               _openInBrowser(updateInfo.releaseUrl);
             },
           ),
@@ -239,7 +242,7 @@ class _AboutPageState extends ConsumerState<AboutPage> {
       }
     } catch (e) {
       if (!mounted) return;
-      Navigator.of(context).pop();
+      Navigator.of(context, rootNavigator: true).pop();
       _showErrorDialog(e.toString());
     }
   }
@@ -280,10 +283,10 @@ class _AboutPageState extends ConsumerState<AboutPage> {
     showAppDialog(
       context: context,
       builder: (context) => AlertDialog(
-        icon: const Icon(
-          Icons.check_circle_outline,
+        icon: Icon(
+          Symbols.check_circle_rounded,
           size: 48,
-          color: Colors.green,
+          color: context.appColors.green,
         ),
         title: Text(context.l10n.about_latestVersion),
         content: Text(context.l10n.about_noUpdateContent(currentVersion)),
@@ -301,7 +304,11 @@ class _AboutPageState extends ConsumerState<AboutPage> {
     showAppDialog(
       context: context,
       builder: (context) => AlertDialog(
-        icon: const Icon(Icons.error_outline, size: 48, color: Colors.red),
+        icon: Icon(
+          Symbols.error_rounded,
+          size: 48,
+          color: context.appColors.red,
+        ),
         title: Text(context.l10n.about_checkUpdateFailed),
         content: Text(context.l10n.about_checkUpdateError(error)),
         actions: [
@@ -367,14 +374,14 @@ class _AboutPageState extends ConsumerState<AboutPage> {
             children: [
               ListTile(
                 key: const ValueKey('about_check_update'),
-                leading: const Icon(Icons.update_rounded),
+                leading: const Icon(Symbols.update_rounded),
                 title: Text(l10n.about_checkUpdate),
-                trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
                 onTap: _checkForUpdate,
               ),
               M3eSwitchListTile(
                 key: const ValueKey('about_beta_updates'),
-                secondary: const Icon(Icons.science_outlined),
+                secondary: const Icon(Symbols.science_rounded),
                 title: Text(l10n.settingsExportUx_betaUpdates),
                 subtitle: Text(l10n.settingsExportUx_betaUpdatesDesc),
                 value: _checkBetaUpdates,
@@ -382,21 +389,21 @@ class _AboutPageState extends ConsumerState<AboutPage> {
               ),
               ListTile(
                 key: const ValueKey('about_github_proxy'),
-                leading: const Icon(Icons.alt_route_rounded),
+                leading: const Icon(Symbols.swap_horiz_rounded),
                 title: Text(l10n.settingsExportUx_githubProxy),
                 subtitle: Text(
                   _githubProxy ?? l10n.settingsExportUx_githubProxyUnset,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
                 onTap: _showGithubProxyDialog,
               ),
               ListTile(
                 key: const ValueKey('about_licenses'),
-                leading: const Icon(Icons.description_outlined),
+                leading: const Icon(Symbols.description_rounded),
                 title: Text(l10n.about_openSourceLicense),
-                trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
                 onTap: () => showLicensePage(
                   context: context,
                   applicationName: AppConstants.appName,
@@ -415,7 +422,7 @@ class _AboutPageState extends ConsumerState<AboutPage> {
               if (_developerMode)
                 M3eSwitchListTile(
                   key: const ValueKey('about_dev_mode'),
-                  secondary: const Icon(Icons.developer_mode_rounded),
+                  secondary: const Icon(Symbols.developer_mode_rounded),
                   title: Text(l10n.about_developerMode),
                   subtitle: Text(l10n.about_tapToDisableDeveloperMode),
                   value: true,
@@ -428,10 +435,10 @@ class _AboutPageState extends ConsumerState<AboutPage> {
                 ),
               ListTile(
                 key: const ValueKey('about_source'),
-                leading: const Icon(Icons.code_rounded),
+                leading: const Icon(Symbols.code_rounded),
                 title: Text(l10n.about_sourceCode),
                 subtitle: const Text('GitHub'),
-                trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
                 onTap: () => launchUrl(
                   Uri.parse('https://github.com/yreidev/fluxseek'),
                   mode: LaunchMode.externalApplication,
@@ -439,19 +446,19 @@ class _AboutPageState extends ConsumerState<AboutPage> {
               ),
               ListTile(
                 key: const ValueKey('about_logs'),
-                leading: const Icon(Icons.article_outlined),
+                leading: const Icon(Symbols.article_rounded),
                 title: Text(l10n.about_appLogs),
-                trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
                 onTap: () => Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (_) => const AppLogsPage()),
+                  InteractionPageRoute(builder: (_) => const AppLogsPage()),
                 ),
               ),
               ListTile(
                 key: const ValueKey('about_feedback'),
-                leading: const Icon(Icons.bug_report_outlined),
+                leading: const Icon(Symbols.bug_report_rounded),
                 title: Text(l10n.about_feedback),
-                trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
                 onTap: () => launchUrl(
                   Uri.parse('https://github.com/yreidev/fluxseek/issues'),
                   mode: LaunchMode.externalApplication,

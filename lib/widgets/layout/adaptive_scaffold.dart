@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,7 +11,6 @@ import '../../pages/topics_page.dart';
 import '../../providers/category_provider.dart';
 import '../../providers/preferences_provider.dart';
 import '../../providers/topic_list/tab_state_provider.dart';
-import '../../settings/definitions/bottom_nav_defs.dart';
 import '../../utils/responsive.dart';
 import '../notification/notification_quick_panel.dart';
 import '../topic/category_tab_manager_sheet.dart';
@@ -135,25 +136,33 @@ class AdaptiveScaffold extends ConsumerWidget {
     final hideNavOnScroll = selectedIndex == 0 && hideBarOnScroll;
     final visibilityListenable = ref.watch(barVisibilityListenableProvider);
 
-    final labelless = ref.watch(bottomNavLabellessProvider);
-    final floating = ref.watch(bottomNavFloatingProvider);
+    final labelless = ref.watch(
+      preferencesProvider.select((p) => p.bottomNavLabelless),
+    );
+    final floating = ref.watch(
+      preferencesProvider.select((p) => p.bottomNavFloating),
+    );
 
     final hasAcrylic = Platform.isMacOS || Platform.isWindows;
     final useAcrylicRail = showRail && hasAcrylic;
     final railWidth = showRail ? (extendedRail ? 180.0 : 72.0) : 0.0;
     final dividerWidth = (showRail && !useAcrylicRail) ? 1.0 : 0.0;
-    final overlayLeftInset = railWidth + dividerWidth;
+    final overlayLeftInset = showRail
+        ? MediaQuery.paddingOf(context).left + railWidth + dividerWidth
+        : 0.0;
 
     final bottomPadding = MediaQuery.paddingOf(context).bottom;
     final barHeight = showRail
         ? 0.0
+        : floating
+        ? (labelless
+              ? AdaptiveBottomNavigation.floatingLabellessHeight
+              : AdaptiveBottomNavigation.floatingLabeledHeight)
         : (labelless
               ? AdaptiveBottomNavigation.labellessHeight
               : AdaptiveBottomNavigation.standardHeight);
     final floatingInset = (!showRail && floating)
-        ? (bottomPadding > 0
-              ? bottomPadding
-              : AdaptiveBottomNavigation.floatingBottomMargin)
+        ? bottomPadding + AdaptiveBottomNavigation.floatingBottomMargin
         : 0.0;
 
     final metrics = NavChromeMetrics(
@@ -207,7 +216,7 @@ class AdaptiveScaffold extends ConsumerWidget {
                               onDestinationSelected(0);
                             }
                             await Navigator.of(context).push(
-                              MaterialPageRoute(
+                              InteractionPageRoute(
                                 builder: (_) => const PinnedCategoryEditPage(),
                               ),
                             );
@@ -269,13 +278,16 @@ class _SidebarCategoryAddButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final shape = RoundedSuperellipseBorder(
+      borderRadius: context.shapes.borderRadius(16),
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       child: Material(
         color: Colors.transparent,
-        borderRadius: BorderRadius.circular(16),
+        shape: shape,
         child: InkWell(
-          borderRadius: BorderRadius.circular(16),
+          customBorder: shape,
           onTap: onOpenCategoryManager,
           child: SizedBox(
             height: 56,
@@ -284,8 +296,8 @@ class _SidebarCategoryAddButton extends StatelessWidget {
                     children: [
                       const SizedBox(width: 16),
                       Icon(
-                        Icons.add_rounded,
-                        color: Theme.of(context).colorScheme.primary,
+                        Symbols.add_rounded,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                         size: 22,
                       ),
                       const SizedBox(width: 12),
@@ -295,8 +307,10 @@ class _SidebarCategoryAddButton extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: Theme.of(context).colorScheme.primary,
-                            fontWeight: FontWeight.w600,
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w500,
                           ),
                         ),
                       ),
@@ -305,8 +319,8 @@ class _SidebarCategoryAddButton extends StatelessWidget {
                   )
                 : Center(
                     child: Icon(
-                      Icons.add_rounded,
-                      color: Theme.of(context).colorScheme.primary,
+                      Symbols.add_rounded,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                       size: 22,
                     ),
                   ),
@@ -321,7 +335,6 @@ class _SidebarCategoryAddButton extends StatelessWidget {
 ///
 /// 由 [visibilityListenable] 直接驱动局部 [FractionalTranslation]，
 /// 滚动期间不重建外层 `AdaptiveScaffold` 也不重建内部 `AdaptiveBottomNavigation`；
-/// 移除包裹 `BackdropFilter` 的外层 `Opacity`，避免悬浮底栏双层 `saveLayer`，
 /// 完全滑出视口后通过 `Visibility` 跳过光栅化采样。
 class _AnimatedBottomNav extends StatelessWidget {
   const _AnimatedBottomNav({

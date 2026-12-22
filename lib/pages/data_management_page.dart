@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:ai_model_manager/ai_model_manager.dart';
+import 'package:app_icons/app_icons.dart';
 import 'package:cross_file/cross_file.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
@@ -25,12 +26,12 @@ import '../utils/share_utils.dart';
 
 /// 6 类缓存分类枚举（Telegram 风格分段彩条 + 勾选清理）。
 enum _CacheCategory {
-  images(Color(0xFF4285F4), Icons.image_rounded),
-  emoji(Color(0xFF34A853), Icons.emoji_emotions_rounded),
-  avatar(Color(0xFFAB47BC), Icons.account_circle_rounded),
-  sticker(Color(0xFFFB8C00), Icons.sticky_note_2_rounded),
-  external(Color(0xFF26A69A), Icons.public_rounded),
-  other(Color(0xFF78909C), Icons.folder_delete_rounded);
+  images(Color(0xFF4285F4), Symbols.image_rounded),
+  emoji(Color(0xFF34A853), Symbols.emoji_emotions_rounded),
+  avatar(Color(0xFFAB47BC), Symbols.account_circle_rounded),
+  sticker(Color(0xFFFB8C00), Symbols.sticky_note_2_rounded),
+  external(Color(0xFF26A69A), Symbols.public_rounded),
+  other(Color(0xFF78909C), Symbols.folder_delete_rounded);
 
   const _CacheCategory(this.color, this.icon);
 
@@ -101,7 +102,7 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
           _buildSectionHeader(
             theme,
             l10n.dataManagement_cacheManagement,
-            Icons.cleaning_services_rounded,
+            Symbols.cleaning_services_rounded,
           ),
           const SizedBox(height: 12),
           _highlightWrap(
@@ -114,7 +115,7 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
           _buildSectionHeader(
             theme,
             l10n.dataManagement_autoManagement,
-            Icons.auto_delete_rounded,
+            Symbols.auto_delete_rounded,
           ),
           const SizedBox(height: 12),
           SegmentedCardGroup(
@@ -124,9 +125,9 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
                 'clearOnExit',
                 M3eSwitchListTile(
                   secondary: Icon(
-                    Icons.auto_delete_rounded,
+                    Symbols.auto_delete_rounded,
                     color: clearOnExit
-                        ? theme.colorScheme.primary
+                        ? context.emphasis.selected
                         : theme.colorScheme.onSurfaceVariant,
                   ),
                   title: Text(l10n.dataManagement_clearOnExit),
@@ -147,7 +148,7 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
           _buildSectionHeader(
             theme,
             l10n.dataManagement_dataBackup,
-            Icons.backup_rounded,
+            Symbols.backup_rounded,
           ),
           const SizedBox(height: 12),
           _highlightWrap(theme, 'dataBackup', const DataBackupSection()),
@@ -160,12 +161,12 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
   Widget _buildSectionHeader(ThemeData theme, String title, IconData icon) {
     return Row(
       children: [
-        Icon(icon, size: 18, color: theme.colorScheme.primary),
+        Icon(icon, size: 18, color: context.emphasis.accent),
         const SizedBox(width: 8),
         Text(
           title,
           style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w600,
+            fontWeight: FontWeight.w500,
           ),
         ),
       ],
@@ -503,8 +504,8 @@ class _CacheManagementSectionState
                     ],
                   ),
                   const SizedBox(height: 12),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
+                  ClipRSuperellipse(
+                    borderRadius: context.shapes.borderRadius(8),
                     child: Container(
                       height: 12,
                       color: theme.colorScheme.surfaceContainerHighest,
@@ -537,9 +538,11 @@ class _CacheManagementSectionState
                 value: _selected.contains(cat),
                 secondary: Container(
                   padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
+                  decoration: ShapeDecoration(
                     color: cat.color.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(8),
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: context.shapes.borderRadius(8),
+                    ),
                   ),
                   child: Icon(cat.icon, color: cat.color, size: 18),
                 ),
@@ -571,7 +574,7 @@ class _CacheManagementSectionState
                         height: 16,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Icon(Icons.cleaning_services_rounded),
+                    : const Icon(Symbols.cleaning_services_rounded),
                 label: Text(
                   '${l10n.settingsExportUx_clearSelected(_selected.length)} · ${_formatSize(_selectedBytes)}',
                 ),
@@ -587,15 +590,15 @@ class _CacheManagementSectionState
           child: Row(
             children: [
               Icon(
-                Icons.shield_outlined,
+                Symbols.shield_rounded,
                 size: 18,
-                color: theme.colorScheme.primary,
+                color: context.emphasis.accent,
               ),
               const SizedBox(width: 8),
               Text(
                 l10n.settingsExportUx_localDataSection,
                 style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
             ],
@@ -605,7 +608,7 @@ class _CacheManagementSectionState
           children: [
             ListTile(
               key: const ValueKey('local_ai_chat'),
-              leading: const Icon(Icons.smart_toy_rounded),
+              leading: const Icon(Symbols.smart_toy_rounded),
               title: Text(l10n.dataManagement_aiChatData),
               subtitle: Text(_formatSize(_aiChatDataSize)),
               trailing: TextButton(
@@ -617,7 +620,7 @@ class _CacheManagementSectionState
             ),
             ListTile(
               key: const ValueKey('local_cookies'),
-              leading: const Icon(Icons.cookie_rounded),
+              leading: const Icon(Symbols.cookie_rounded),
               title: Text(l10n.dataManagement_cookieCache),
               subtitle: Text(_formatSize(_cookieCacheSize)),
               trailing: TextButton(
@@ -629,7 +632,7 @@ class _CacheManagementSectionState
             ),
             ListTile(
               key: const ValueKey('local_fonts'),
-              leading: const Icon(Icons.font_download_rounded),
+              leading: const Icon(Symbols.font_download_rounded),
               title: Text(l10n.settingsExportUx_downloadedFonts),
               subtitle: Text(
                 '${_formatSize(_downloadedFontsSize)} · ${l10n.settingsExportUx_downloadedFontsDesc}',
@@ -661,7 +664,7 @@ class DataBackupSection extends ConsumerWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         icon: Icon(
-          Icons.warning_amber_rounded,
+          Symbols.warning_rounded,
           size: 40,
           color: Theme.of(ctx).colorScheme.error,
         ),
@@ -674,7 +677,7 @@ class DataBackupSection extends ConsumerWidget {
           ),
           FilledButton.icon(
             onPressed: () => Navigator.pop(ctx, true),
-            icon: const Icon(Icons.save_alt_rounded, size: 18),
+            icon: const Icon(Symbols.save_alt_rounded, size: 18),
             label: Text(ctx.l10n.settingsExportUx_backupSaveLocal),
           ),
         ],
@@ -766,11 +769,11 @@ class DataBackupSection extends ConsumerWidget {
       children: [
         ListTile(
           key: const ValueKey('backup_export'),
-          leading: const Icon(Icons.save_alt_rounded),
+          leading: const Icon(Symbols.save_alt_rounded),
           title: Text(context.l10n.dataManagement_exportData),
           subtitle: Text(context.l10n.dataManagement_exportDesc),
           trailing: Icon(
-            Icons.chevron_right_rounded,
+            Symbols.chevron_right_rounded,
             color: theme.colorScheme.outline.withValues(alpha: 0.4),
             size: 20,
           ),
@@ -778,11 +781,11 @@ class DataBackupSection extends ConsumerWidget {
         ),
         ListTile(
           key: const ValueKey('backup_import'),
-          leading: const Icon(Icons.download_rounded),
+          leading: const Icon(Symbols.download_rounded),
           title: Text(context.l10n.dataManagement_importData),
           subtitle: Text(context.l10n.dataManagement_importDesc),
           trailing: Icon(
-            Icons.chevron_right_rounded,
+            Symbols.chevron_right_rounded,
             color: theme.colorScheme.outline.withValues(alpha: 0.4),
             size: 20,
           ),

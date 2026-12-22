@@ -1,12 +1,15 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:m3e_ui/m3e_ui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../l10n/s.dart';
 import '../models/profile_stats_config.dart';
 import '../models/user.dart';
 import '../providers/core_providers.dart';
 import '../providers/profile_stats_provider.dart';
 import '../widgets/profile_stats_card.dart';
-import '../widgets/common/loading_spinner.dart';
-import '../l10n/s.dart';
 
 /// 统计卡片编辑页
 class ProfileStatsEditPage extends ConsumerStatefulWidget {
@@ -99,7 +102,7 @@ class _SectionHeader extends StatelessWidget {
           Text(
             title,
             style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.bold,
+              fontWeight: FontWeight.w600,
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
@@ -148,7 +151,7 @@ class _PreviewSection extends ConsumerWidget {
             child: Tooltip(
               message: S.current.profileStats_loadError,
               child: Icon(
-                Icons.error_outline_rounded,
+                Symbols.error_rounded,
                 size: 16,
                 color: Theme.of(
                   context,
@@ -212,8 +215,7 @@ class _StatChipGrid extends ConsumerWidget {
     final selected = config.enabledStats;
     final unselected = ProfileStatType.values
         .where(
-          (s) =>
-              !selected.contains(s) && isStatCompatible(s, config.dataSource),
+          (s) => !selected.contains(s) && isStatCompatible(s, config.dataSource),
         )
         .toList();
 
@@ -255,33 +257,34 @@ class _LayoutSettings extends ConsumerWidget {
     final notifier = ref.read(profileStatsConfigProvider.notifier);
 
     return Card(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      color: PageBackgroundScope.contentColor(
+        context,
+        theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow,
+      ),
+      shape: RoundedSuperellipseBorder(
+        borderRadius: context.shapes.borderRadius(12),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           children: [
             _SettingRow(
               label: S.current.profileStats_layoutMode,
-              child: SegmentedButton<StatsLayoutMode>(
-                segments: [
-                  ButtonSegment(
+              child: M3eButtonGroup<StatsLayoutMode>(
+                items: [
+                  M3eButtonGroupItem(
                     value: StatsLayoutMode.grid,
-                    icon: const Icon(Icons.grid_view_rounded, size: 18),
+                    icon: const Icon(Symbols.grid_view_rounded),
                     label: Text(S.current.profileStats_layoutGrid),
                   ),
-                  ButtonSegment(
+                  M3eButtonGroupItem(
                     value: StatsLayoutMode.scroll,
-                    icon: const Icon(Icons.view_column_rounded, size: 18),
+                    icon: const Icon(Symbols.view_column_rounded),
                     label: Text(S.current.profileStats_layoutScroll),
                   ),
                 ],
-                selected: {config.layoutMode},
-                onSelectionChanged: (set) => notifier.setLayoutMode(set.first),
-                showSelectedIcon: false,
-                style: SegmentedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  textStyle: theme.textTheme.labelMedium,
-                ),
+                selected: config.layoutMode,
+                onSelected: (mode) => notifier.setLayoutMode(mode),
               ),
             ),
             if (config.layoutMode == StatsLayoutMode.grid) ...[
@@ -292,20 +295,14 @@ class _LayoutSettings extends ConsumerWidget {
               ),
               _SettingRow(
                 label: S.current.profileStats_columnsPerRow,
-                child: SegmentedButton<int>(
-                  segments: const [
-                    ButtonSegment(value: 2, label: Text('2')),
-                    ButtonSegment(value: 3, label: Text('3')),
-                    ButtonSegment(value: 4, label: Text('4')),
+                child: M3eButtonGroup<int>(
+                  items: const [
+                    M3eButtonGroupItem(value: 2, label: Text('2')),
+                    M3eButtonGroupItem(value: 3, label: Text('3')),
+                    M3eButtonGroupItem(value: 4, label: Text('4')),
                   ],
-                  selected: {config.columnsPerRow},
-                  onSelectionChanged: (set) =>
-                      notifier.setColumnsPerRow(set.first),
-                  showSelectedIcon: false,
-                  style: SegmentedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    textStyle: theme.textTheme.labelMedium,
-                  ),
+                  selected: config.columnsPerRow,
+                  onSelected: (n) => notifier.setColumnsPerRow(n),
                 ),
               ),
             ],
@@ -325,15 +322,14 @@ class _SettingRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Expanded(
-          child: Text(
-            label,
-            style: Theme.of(
-              context,
-            ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
-          ),
+        Text(
+          label,
+          style: Theme.of(
+            context,
+          ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
         ),
-        child,
+        const SizedBox(width: 16),
+        Expanded(child: child),
       ],
     );
   }

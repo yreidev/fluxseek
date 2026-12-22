@@ -1,46 +1,65 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ignore: depend_on_referenced_packages
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../l10n/s.dart';
 import '../../navigation/nav_action_bus.dart';
+import '../../pages/appearance_page.dart';
 import '../../providers/preferences_provider.dart';
-import '../../providers/theme_provider.dart';
 import '../../utils/dialog_utils.dart';
 import '../settings_model.dart';
 
-const String _bottomNavLabellessPrefKey = 'pref_bottom_nav_labelless';
-const String _bottomNavFloatingPrefKey = 'pref_bottom_nav_floating';
-
-/// 持久化布尔偏好 notifier（用于无需改动 `preferences_provider.dart` 的底栏开关）。
+/// 兼容旧 provider 接口，直接同步读写 [preferencesProvider]。
 class BottomNavBoolPrefNotifier extends StateNotifier<bool> {
-  BottomNavBoolPrefNotifier(this._prefs, this._key, {bool defaultValue = false})
-    : super(_prefs.getBool(_key) ?? defaultValue);
+  BottomNavBoolPrefNotifier(super.initial, this._setter);
 
-  final SharedPreferences _prefs;
-  final String _key;
+  final Future<void> Function(bool enabled) _setter;
 
   Future<void> setEnabled(bool enabled) async {
     state = enabled;
-    await _prefs.setBool(_key, enabled);
+    await _setter(enabled);
   }
 }
 
-/// 无文字底栏开关（开启后隐藏标签并收窄至 56dp 高度）。
+/// 无文字底栏开关（开启后隐藏标签并收窄至 56dp 高度，与 [preferencesProvider] 统一）。
 final bottomNavLabellessProvider =
     StateNotifierProvider<BottomNavBoolPrefNotifier, bool>((ref) {
-      final prefs = ref.watch(sharedPreferencesProvider);
-      return BottomNavBoolPrefNotifier(prefs, _bottomNavLabellessPrefKey);
+      final value = ref.watch(
+        preferencesProvider.select((p) => p.bottomNavLabelless),
+      );
+      return BottomNavBoolPrefNotifier(
+        value,
+        ref.read(preferencesProvider.notifier).setBottomNavLabelless,
+      );
     });
 
-/// 悬浮胶囊底栏开关（关闭模糊/玻璃时自动降级为实色胶囊）。
+/// 悬浮胶囊底栏开关（关闭柔光玻璃时自动降级为实色胶囊，与 [preferencesProvider] 统一）。
 final bottomNavFloatingProvider =
     StateNotifierProvider<BottomNavBoolPrefNotifier, bool>((ref) {
-      final prefs = ref.watch(sharedPreferencesProvider);
-      return BottomNavBoolPrefNotifier(prefs, _bottomNavFloatingPrefKey);
+      final value = ref.watch(
+        preferencesProvider.select((p) => p.bottomNavFloating),
+      );
+      return BottomNavBoolPrefNotifier(
+        value,
+        ref.read(preferencesProvider.notifier).setBottomNavFloating,
+      );
     });
+
+String _shellMotionLookup(
+  BuildContext context,
+  String snakeKey,
+  String zhFallback,
+  String enFallback,
+) {
+  final dynamic value = context.l10n['shell_motion_ux.$snakeKey'];
+  if (value is String && value.isNotEmpty) return value;
+  return Localizations.localeOf(context).languageCode == 'en'
+      ? enFallback
+      : zhFallback;
+}
 
 /// 底栏设置数据声明
 ///
@@ -51,37 +70,63 @@ List<SettingsGroup> buildBottomNavGroups(BuildContext context) {
   return [
     SettingsGroup(
       title: l10n.shellMotionUx_bottomNavAppearanceGroup,
-      icon: Icons.palette_outlined,
+      icon: Symbols.palette_rounded,
       items: [
         SwitchModel(
           id: 'bottomNavLabelless',
           title: l10n.shellMotionUx_bottomNavLabelless,
           subtitle: l10n.shellMotionUx_bottomNavLabellessDesc,
-          icon: Icons.short_text_rounded,
-          getValue: (ref) => ref.watch(bottomNavLabellessProvider),
-          onChanged: (ref, value) =>
-              ref.read(bottomNavLabellessProvider.notifier).setEnabled(value),
+          icon: Symbols.label_off_rounded,
+          getValue: (ref) =>
+              ref.watch(preferencesProvider.select((p) => p.bottomNavLabelless)),
+          onChanged: (ref, value) => ref
+              .read(preferencesProvider.notifier)
+              .setBottomNavLabelless(value),
         ),
         SwitchModel(
           id: 'bottomNavFloating',
           title: l10n.shellMotionUx_bottomNavFloating,
           subtitle: l10n.shellMotionUx_bottomNavFloatingDesc,
-          icon: Icons.view_day_outlined,
-          getValue: (ref) => ref.watch(bottomNavFloatingProvider),
-          onChanged: (ref, value) =>
-              ref.read(bottomNavFloatingProvider.notifier).setEnabled(value),
+          icon: Symbols.dock_to_bottom_rounded,
+          getValue: (ref) =>
+              ref.watch(preferencesProvider.select((p) => p.bottomNavFloating)),
+          onChanged: (ref, value) => ref
+              .read(preferencesProvider.notifier)
+              .setBottomNavFloating(value),
+        ),
+        ActionModel(
+          id: 'glassSettings',
+          title: _shellMotionLookup(
+            context,
+            'shell_motion_ux_glass',
+            '柔光玻璃',
+            'Glass effects',
+          ),
+          subtitle: _shellMotionLookup(
+            context,
+            'shell_motion_ux_glass_settings_entry',
+            '前往外观设置，统一调整底栏与浮层的柔光玻璃效果。',
+            'Open Appearance to adjust glass effects for the bottom navigation bar and floating surfaces together.',
+          ),
+          icon: Symbols.blur_on_rounded,
+          onTap: (ctx, ref) => Navigator.push(
+            ctx,
+            InteractionPageRoute(
+              builder: (_) => const AppearancePage(highlightId: 'glassEnabled'),
+            ),
+          ),
         ),
       ],
     ),
     SettingsGroup(
       title: l10n.bottomNav_gesturesGroup,
-      icon: Icons.touch_app_rounded,
+      icon: Symbols.touch_app_rounded,
       items: [
         ActionModel(
           id: 'bottomSingleTapAction',
           title: l10n.bottomNav_singleTapAction,
           subtitle: l10n.bottomNav_singleTapActionDesc,
-          icon: Icons.radio_button_checked_rounded,
+          icon: Symbols.radio_button_checked_rounded,
           getDynamicSubtitle: (ref) =>
               ref.watch(preferencesProvider).bottomSingleTapAction.label,
           onTap: (ctx, ref) => _pickAction(
@@ -95,7 +140,7 @@ List<SettingsGroup> buildBottomNavGroups(BuildContext context) {
           id: 'bottomDoubleTapAction',
           title: l10n.bottomNav_doubleTapAction,
           subtitle: l10n.bottomNav_doubleTapActionDesc,
-          icon: Icons.double_arrow_rounded,
+          icon: Symbols.double_arrow_rounded,
           getDynamicSubtitle: (ref) =>
               ref.watch(preferencesProvider).bottomDoubleTapAction.label,
           onTap: (ctx, ref) => _pickAction(
@@ -159,16 +204,16 @@ class _ActionOptionTile extends StatelessWidget {
           ? Icon(
               icon,
               color: selected
-                  ? theme.colorScheme.primary
+                  ? context.emphasis.selected
                   : theme.colorScheme.onSurfaceVariant,
             )
           : Icon(
-              Icons.block_rounded,
+              Symbols.block_rounded,
               color: theme.colorScheme.onSurfaceVariant,
             ),
       title: Text(action.label),
       trailing: selected
-          ? Icon(Icons.check_rounded, color: theme.colorScheme.primary)
+          ? Icon(Symbols.check_rounded, color: context.emphasis.selected)
           : null,
       onTap: onTap,
     );

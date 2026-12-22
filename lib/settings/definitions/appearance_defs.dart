@@ -1,12 +1,14 @@
 import 'dart:io';
 
+import 'package:ai_model_manager/ai_model_manager.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ignore: depend_on_referenced_packages
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:ai_model_manager/ai_model_manager.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -37,6 +39,11 @@ AppearanceSection sectionForAppearanceHighlightId(String? highlightId) {
     'themeMode' || 'appIcon' || 'themeGallery' => AppearanceSection.themeGallery,
     'themeColor' || 'pureBlack' || 'neutralSurface' => AppearanceSection.colors,
     'font' || 'fontMono' || 'fontSource' => AppearanceSection.fonts,
+    'glassEnabled' ||
+    'glassEffectLevel' ||
+    'pageTransition' ||
+    'predictiveBackMode' ||
+    'fullscreenSwipeBack' ||
     'dialogBlur' ||
     'backgroundImage' ||
     'paperTexture' ||
@@ -44,6 +51,19 @@ AppearanceSection sectionForAppearanceHighlightId(String? highlightId) {
     'language' || 'shapePreset' || 'topicCard' => AppearanceSection.interface,
     _ => AppearanceSection.themeGallery,
   };
+}
+
+String _shellMotionText(
+  BuildContext context,
+  String snakeKey,
+  String zhFallback,
+  String enFallback,
+) {
+  final dynamic value = context.l10n['shell_motion_ux.$snakeKey'];
+  if (value is String && value.isNotEmpty) return value;
+  return Localizations.localeOf(context).languageCode == 'en'
+      ? enFallback
+      : zhFallback;
 }
 
 /// 背景图与纸张纹理持久化管理（不修改 `theme_provider.dart`）。
@@ -173,7 +193,7 @@ List<SettingsGroup> buildAppearanceGroupsForSection(
       // ── 主题模式 ─────────────────────────────────────────────────
       SettingsGroup(
         title: l10n.appearance_themeMode,
-        icon: Icons.brightness_6_outlined,
+        icon: Symbols.brightness_6_rounded,
         wrapInCard: false,
         items: [
           CustomModel(
@@ -186,7 +206,7 @@ List<SettingsGroup> buildAppearanceGroupsForSection(
       // ── 应用图标（仅 iOS/Android）────────────────────────────────
       SettingsGroup(
         title: l10n.appearance_appIcon,
-        icon: Icons.app_shortcut_outlined,
+        icon: Symbols.app_shortcut_rounded,
         wrapInCard: false,
         items: [
           PlatformConditionalModel(
@@ -203,7 +223,7 @@ List<SettingsGroup> buildAppearanceGroupsForSection(
     AppearanceSection.colors => [
       SettingsGroup(
         title: l10n.appearance_themeColor,
-        icon: Icons.color_lens_outlined,
+        icon: Symbols.color_lens_rounded,
         wrapInCard: false,
         items: [
           CustomModel(
@@ -217,7 +237,7 @@ List<SettingsGroup> buildAppearanceGroupsForSection(
     AppearanceSection.fonts => [
       SettingsGroup(
         title: l10n.appearance_font,
-        icon: Icons.font_download_outlined,
+        icon: Symbols.font_download_rounded,
         items: [
           CustomModel(
             id: 'font',
@@ -255,15 +275,150 @@ List<SettingsGroup> buildAppearanceGroupsForSection(
       ),
     ],
     AppearanceSection.backgroundMotion => [
+      // ── 柔光玻璃 ─────────────────────────────────────────────────
+      SettingsGroup(
+        title: _shellMotionText(
+          context,
+          'shell_motion_ux_glass',
+          '柔光玻璃',
+          'Glass effects',
+        ),
+        icon: Symbols.blur_on_rounded,
+        items: [
+          SwitchModel(
+            id: 'glassEnabled',
+            title: _shellMotionText(
+              context,
+              'shell_motion_ux_glass_enabled',
+              '启用柔光玻璃',
+              'Enable glass effects',
+            ),
+            subtitle: _shellMotionText(
+              context,
+              'shell_motion_ux_glass_scope',
+              '统一控制底栏与浮层的柔光玻璃效果，不影响顶栏、弹窗模糊或壁纸模糊。关闭后使用实色表面。',
+              'Applies to the bottom navigation bar and floating surfaces only. Does not affect the top bar, dialog blur, or wallpaper blur. Uses solid surfaces when off.',
+            ),
+            icon: Symbols.blur_on_rounded,
+            getValue: (ref) =>
+                ref.watch(preferencesProvider.select((p) => p.glassEnabled)),
+            onChanged: (ref, value) =>
+                ref.read(preferencesProvider.notifier).setGlassEnabled(value),
+          ),
+          CustomModel(
+            id: 'glassEffectLevel',
+            title: _shellMotionText(
+              context,
+              'shell_motion_ux_glass_effect_level',
+              '玻璃效果档位',
+              'Effect level',
+            ),
+            subtitle: _shellMotionText(
+              context,
+              'shell_motion_ux_glass_auto_desc',
+              '默认选项：根据当前渲染后端和主题选择完整玻璃或基础磨砂，不评估设备性能。',
+              'Default: selects full glass or basic frost based on the current rendering backend and theme, without assessing device performance.',
+            ),
+            builder: _buildGlassEffectLevelBuilder,
+          ),
+        ],
+      ),
+      // ── 转场与手势 ───────────────────────────────────────────────
+      SettingsGroup(
+        title: _shellMotionText(
+          context,
+          'shell_motion_ux_motion',
+          '转场与手势',
+          'Transitions & gestures',
+        ),
+        icon: Symbols.swipe_right_rounded,
+        items: [
+          ActionModel(
+            id: 'pageTransition',
+            title: _shellMotionText(
+              context,
+              'shell_motion_ux_page_transition',
+              '页面转场风格',
+              'Page transition',
+            ),
+            subtitle: _shellMotionText(
+              context,
+              'shell_motion_ux_page_transition_desc',
+              '切换页面进出动效，所有风格均支持侧滑跟手',
+              'Choose page transition style; all styles track swipe gestures',
+            ),
+            icon: Symbols.animation_rounded,
+            getDynamicSubtitle: (ref) => _pageTransitionLabel(
+              context,
+              ref.watch(
+                preferencesProvider.select((p) => p.pageTransitionStyle),
+              ),
+            ),
+            onTap: (ctx, ref) => _showPageTransitionDialog(ctx, ref),
+          ),
+          PlatformConditionalModel(
+            condition: () => !kIsWeb && (Platform.isIOS || Platform.isAndroid),
+            inner: SwitchModel(
+              id: 'fullscreenSwipeBack',
+              title: _shellMotionText(
+                context,
+                'shell_motion_ux_fullscreen_swipe_back',
+                '全屏侧滑返回',
+                'Full-screen swipe back',
+              ),
+              subtitle: _shellMotionText(
+                context,
+                'shell_motion_ux_fullscreen_swipe_back_desc',
+                '在页面任意位置右滑即可返回上一页；关闭时仅屏幕左缘可侧滑',
+                'Swipe right anywhere on a page to go back; when off, only the left edge responds',
+              ),
+              icon: Symbols.swipe_right_rounded,
+              getValue: (ref) => ref.watch(
+                preferencesProvider.select((p) => p.fullscreenSwipeBack),
+              ),
+              onChanged: (ref, v) => ref
+                  .read(preferencesProvider.notifier)
+                  .setFullscreenSwipeBack(v),
+            ),
+          ),
+          PlatformConditionalModel(
+            condition: () => !kIsWeb && Platform.isAndroid,
+            inner: ActionModel(
+              id: 'predictiveBackMode',
+              title: _shellMotionText(
+                context,
+                'shell_motion_ux_predictive_back',
+                '预测式返回模式',
+                'Predictive back',
+              ),
+              subtitle: _shellMotionText(
+                context,
+                'shell_motion_ux_predictive_back_desc',
+                '控制 Android 系统边缘侧滑返回时的实时预演方式',
+                'Choose how Android system edge back gestures preview the previous screen',
+              ),
+              icon: Symbols.arrow_back_ios_new_rounded,
+              getDynamicSubtitle: (ref) => _predictiveBackModeLabel(
+                context,
+                ref.watch(
+                  preferencesProvider.select((p) => p.predictiveBackMode),
+                ),
+              ),
+              onTap: (ctx, ref) => _showPredictiveBackModeDialog(ctx, ref),
+            ),
+          ),
+        ],
+      ),
+      // ── 对话框模糊 ───────────────────────────────────────────────
       SettingsGroup(
         title: l10n.appearance_dialogBlur,
-        icon: Icons.blur_on_outlined,
+        icon: Symbols.blur_on_rounded,
         items: [
           SwitchModel(
             id: 'dialogBlur',
             title: l10n.appearance_dialogBlur,
             subtitle: l10n.appearance_dialogBlurDesc,
-            icon: Icons.blur_on_rounded,
+            icon: Symbols.blur_on_rounded,
             getValue: (ref) => ref.watch(preferencesProvider).dialogBlur,
             onChanged: (ref, v) =>
                 ref.read(preferencesProvider.notifier).setDialogBlur(v),
@@ -274,7 +429,7 @@ List<SettingsGroup> buildAppearanceGroupsForSection(
     AppearanceSection.interface => [
       SettingsGroup(
         title: l10n.appearance_language,
-        icon: Icons.language_outlined,
+        icon: Symbols.language_rounded,
         items: [
           CustomModel(
             id: 'language',
@@ -284,11 +439,11 @@ List<SettingsGroup> buildAppearanceGroupsForSection(
               final label = _localeLabel(context.l10n, locale);
               return ListTile(
                 leading: Icon(
-                  Icons.translate,
+                  Symbols.translate_rounded,
                   color: Theme.of(context).colorScheme.primary,
                 ),
                 title: Text(label),
-                trailing: const Icon(Icons.chevron_right),
+                trailing: const Icon(Symbols.chevron_right_rounded),
                 onTap: () => _showLanguagePicker(context, ref, locale),
               );
             },
@@ -305,6 +460,293 @@ List<SettingsGroup> buildAppearanceGroups(BuildContext context) {
     for (final section in AppearanceSection.values)
       ...buildAppearanceGroupsForSection(context, section),
   ];
+}
+
+Widget _buildGlassEffectLevelBuilder(BuildContext context, WidgetRef ref) {
+  final preferences = ref.watch(preferencesProvider);
+  final theme = Theme.of(context);
+  final options = [
+    (
+      GlassEffectLevel.auto,
+      _shellMotionText(context, 'shell_motion_ux_glass_auto', '自动', 'Auto'),
+      _shellMotionText(
+        context,
+        'shell_motion_ux_glass_auto_desc',
+        '默认选项：根据当前渲染后端和主题选择完整玻璃或基础磨砂，不评估设备性能。',
+        'Default: selects full glass or basic frost based on the current rendering backend and theme, without assessing device performance.',
+      ),
+    ),
+    (
+      GlassEffectLevel.basic,
+      _shellMotionText(
+        context,
+        'shell_motion_ux_glass_basic',
+        '基础磨砂',
+        'Basic frost',
+      ),
+      _shellMotionText(
+        context,
+        'shell_motion_ux_glass_basic_desc',
+        '保留背景模糊与色罩，不使用光学折射。',
+        'Keeps background blur and tint without optical refraction.',
+      ),
+    ),
+    (
+      GlassEffectLevel.full,
+      _shellMotionText(
+        context,
+        'shell_motion_ux_glass_full',
+        '完整玻璃',
+        'Full glass',
+      ),
+      _shellMotionText(
+        context,
+        'shell_motion_ux_glass_full_desc',
+        '启用光学折射；后端不支持或着色器不可用时回退到基础磨砂。',
+        'Enables optical refraction; falls back to basic frost when the backend is unsupported or the shader is unavailable.',
+      ),
+    ),
+  ];
+
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+        child: Text(
+          _shellMotionText(
+            context,
+            'shell_motion_ux_glass_effect_level',
+            '玻璃效果档位',
+            'Effect level',
+          ),
+          style: theme.textTheme.titleSmall,
+        ),
+      ),
+      RadioGroup<GlassEffectLevel>(
+        groupValue: preferences.glassEffectLevel,
+        onChanged: (value) {
+          if (value == null || !preferences.glassEnabled) return;
+          HapticFeedback.selectionClick();
+          ref.read(preferencesProvider.notifier).setGlassEffectLevel(value);
+        },
+        child: Column(
+          children: [
+            for (final (level, title, description) in options)
+              RadioListTile<GlassEffectLevel>(
+                value: level,
+                title: Text(title),
+                subtitle: Text(description),
+                enabled: preferences.glassEnabled,
+              ),
+          ],
+        ),
+      ),
+      if (!GlassSurface.opticalEdgeAvailable)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          child: Text(
+            _shellMotionText(
+              context,
+              'shell_motion_ux_glass_unsupported',
+              '当前渲染后端不支持着色器滤镜，自动和完整玻璃均使用基础磨砂。',
+              'The current rendering backend does not support shader filters. Auto and Full glass both use basic frost.',
+            ),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+    ],
+  );
+}
+
+String _pageTransitionLabel(BuildContext context, PageTransitionStyle style) =>
+    switch (style) {
+      PageTransitionStyle.slideParallax => _shellMotionText(
+        context,
+        'shell_motion_ux_page_transition_slide_parallax',
+        '横向视差',
+        'Slide parallax',
+      ),
+      PageTransitionStyle.depthCard => _shellMotionText(
+        context,
+        'shell_motion_ux_page_transition_depth_card',
+        '景深卡片',
+        'Depth card',
+      ),
+      PageTransitionStyle.coverSlide => _shellMotionText(
+        context,
+        'shell_motion_ux_page_transition_cover_slide',
+        '静止覆盖',
+        'Cover slide',
+      ),
+      PageTransitionStyle.zoomFade => _shellMotionText(
+        context,
+        'shell_motion_ux_page_transition_zoom_fade',
+        '缩放淡入',
+        'Zoom & fade',
+      ),
+      PageTransitionStyle.none => _shellMotionText(
+        context,
+        'shell_motion_ux_page_transition_none',
+        '无动画',
+        'None',
+      ),
+    };
+
+String _pageTransitionDesc(BuildContext context, PageTransitionStyle style) =>
+    switch (style) {
+      PageTransitionStyle.slideParallax => _shellMotionText(
+        context,
+        'shell_motion_ux_page_transition_slide_parallax_desc',
+        '右侧滑入，下层页面线性左移联动',
+        'Slide in from right with parallax shift on the page below',
+      ),
+      PageTransitionStyle.depthCard => _shellMotionText(
+        context,
+        'shell_motion_ux_page_transition_depth_card_desc',
+        '右侧滑入覆盖，下层微缩压暗呈现层次',
+        'Slide in over a subtly scaled and dimmed page below',
+      ),
+      PageTransitionStyle.coverSlide => _shellMotionText(
+        context,
+        'shell_motion_ux_page_transition_cover_slide_desc',
+        '右侧滑入覆盖，下层保持静止不裁切内容',
+        'Slide in over a stationary page without shifting its content',
+      ),
+      PageTransitionStyle.zoomFade => _shellMotionText(
+        context,
+        'shell_motion_ux_page_transition_zoom_fade_desc',
+        '原地缩放并渐显，拖动时线性缩放淡出',
+        'Scale and fade in place with linear gesture tracking',
+      ),
+      PageTransitionStyle.none => _shellMotionText(
+        context,
+        'shell_motion_ux_page_transition_none_desc',
+        '点击瞬间切换，全屏侧滑时仍保留跟手平移',
+        'Instant switch on tap while keeping swipe tracking',
+      ),
+    };
+
+String _predictiveBackModeLabel(
+  BuildContext context,
+  PredictiveBackMode mode,
+) => switch (mode) {
+  PredictiveBackMode.nativeCard => _shellMotionText(
+    context,
+    'shell_motion_ux_predictive_back_native_card',
+    '原生卡片',
+    'Native card',
+  ),
+  PredictiveBackMode.followTransition => _shellMotionText(
+    context,
+    'shell_motion_ux_predictive_back_follow_transition',
+    '跟随转场',
+    'Follow transition',
+  ),
+  PredictiveBackMode.off => _shellMotionText(
+    context,
+    'shell_motion_ux_predictive_back_off',
+    '关闭',
+    'Off',
+  ),
+};
+
+String _predictiveBackModeDesc(
+  BuildContext context,
+  PredictiveBackMode mode,
+) => switch (mode) {
+  PredictiveBackMode.nativeCard => _shellMotionText(
+    context,
+    'shell_motion_ux_predictive_back_native_card_desc',
+    '整页微缩圆角卡片并透出下层页面与暗幕',
+    'Shrink into a rounded card revealing the dimmed page underneath',
+  ),
+  PredictiveBackMode.followTransition => _shellMotionText(
+    context,
+    'shell_motion_ux_predictive_back_follow_transition_desc',
+    '边缘侧滑 1:1 线性跟手驱动当前所选的页面转场',
+    'Drive the selected page transition linearly with the edge gesture',
+  ),
+  PredictiveBackMode.off => _shellMotionText(
+    context,
+    'shell_motion_ux_predictive_back_off_desc',
+    '关闭应用内与退回桌面的预测预演，松手后直接返回',
+    'Disable in-app and back-to-home previews; pop directly on release',
+  ),
+};
+
+Future<void> _showPageTransitionDialog(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  final current = ref.read(preferencesProvider).pageTransitionStyle;
+  final selected = await showAppDialog<PageTransitionStyle>(
+    context: context,
+    builder: (ctx) => SimpleDialog(
+      title: Text(
+        _shellMotionText(
+          ctx,
+          'shell_motion_ux_page_transition',
+          '页面转场风格',
+          'Page transition',
+        ),
+      ),
+      children: [
+        for (final option in PageTransitionStyle.values)
+          ListTile(
+            title: Text(_pageTransitionLabel(ctx, option)),
+            subtitle: Text(_pageTransitionDesc(ctx, option)),
+            trailing: option == current
+                ? Icon(Symbols.check_rounded, color: ctx.emphasis.accent)
+                : null,
+            onTap: () => Navigator.pop(ctx, option),
+          ),
+      ],
+    ),
+  );
+  if (selected != null && context.mounted) {
+    await ref
+        .read(preferencesProvider.notifier)
+        .setPageTransitionStyle(selected);
+  }
+}
+
+Future<void> _showPredictiveBackModeDialog(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  final current = ref.read(preferencesProvider).predictiveBackMode;
+  final selected = await showAppDialog<PredictiveBackMode>(
+    context: context,
+    builder: (ctx) => SimpleDialog(
+      title: Text(
+        _shellMotionText(
+          ctx,
+          'shell_motion_ux_predictive_back',
+          '预测式返回模式',
+          'Predictive back',
+        ),
+      ),
+      children: [
+        for (final option in PredictiveBackMode.values)
+          ListTile(
+            title: Text(_predictiveBackModeLabel(ctx, option)),
+            subtitle: Text(_predictiveBackModeDesc(ctx, option)),
+            trailing: option == current
+                ? Icon(Symbols.check_rounded, color: ctx.emphasis.accent)
+                : null,
+            onTap: () => Navigator.pop(ctx, option),
+          ),
+      ],
+    ),
+  );
+  if (selected != null && context.mounted) {
+    await ref
+        .read(preferencesProvider.notifier)
+        .setPredictiveBackMode(selected);
+  }
 }
 
 Widget _buildThemeModeBuilder(BuildContext context, WidgetRef ref) {
@@ -329,9 +771,19 @@ Widget _buildThemeModeBuilder(BuildContext context, WidgetRef ref) {
   );
 
   final modes = [
-    (ThemeMode.system, Icons.auto_mode, l10n.appearance_modeAuto, null),
-    (ThemeMode.light, Icons.light_mode, l10n.appearance_modeLight, lightScheme),
-    (ThemeMode.dark, Icons.dark_mode, l10n.appearance_modeDark, darkScheme),
+    (ThemeMode.system, Symbols.auto_mode_rounded, l10n.appearance_modeAuto, null),
+    (
+      ThemeMode.light,
+      Symbols.light_mode_rounded,
+      l10n.appearance_modeLight,
+      lightScheme,
+    ),
+    (
+      ThemeMode.dark,
+      Symbols.dark_mode_rounded,
+      l10n.appearance_modeDark,
+      darkScheme,
+    ),
   ];
 
   return Align(
@@ -432,7 +884,7 @@ void _showLanguagePicker(
                 title: Text(label),
                 trailing: _localeKey(locale) == _localeKey(currentLocale)
                     ? Icon(
-                        Icons.check,
+                        Symbols.check_rounded,
                         color: Theme.of(sheetContext).colorScheme.primary,
                       )
                     : null,
@@ -1060,7 +1512,10 @@ class _ThemeColorSectionState extends ConsumerState<_ThemeColorSection> {
                                 setState(() => _removableColor = null);
                               },
                               iconSize: 28,
-                              icon: Icon(Icons.delete, color: cs.primary),
+                              icon: Icon(
+                                Symbols.delete_rounded,
+                                color: cs.primary,
+                              ),
                             ),
                           ),
                       ],
@@ -1076,7 +1531,7 @@ class _ThemeColorSectionState extends ConsumerState<_ThemeColorSection> {
                       child: IconButton.filledTonal(
                         onPressed: () => _showColorPicker(context),
                         iconSize: 28,
-                        icon: Icon(Icons.add, color: cs.primary),
+                        icon: Icon(Symbols.add_rounded, color: cs.primary),
                       ),
                     ),
                   ),
@@ -1516,7 +1971,7 @@ class _ColorSwatchCard extends StatelessWidget {
                       color: Colors.black.withValues(alpha: 0.12),
                       alignment: Alignment.center,
                       child: Icon(
-                        Icons.check_circle_rounded,
+                        Symbols.check_circle_rounded,
                         color: tileScheme.onPrimary,
                         size: 26,
                       ),
@@ -1527,7 +1982,7 @@ class _ColorSwatchCard extends StatelessWidget {
                       top: 5,
                       right: 5,
                       child: Icon(
-                        Icons.auto_awesome,
+                        Symbols.auto_awesome_rounded,
                         size: 14,
                         color: tileScheme.onPrimary.withValues(alpha: 0.85),
                       ),

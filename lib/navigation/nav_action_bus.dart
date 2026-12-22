@@ -1,7 +1,8 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ignore: depend_on_referenced_packages
 import 'package:flutter_riverpod/legacy.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../l10n/s.dart';
 
@@ -19,7 +20,6 @@ enum NavAction { scrollToTop, refresh }
 /// 用户可为单击 / 双击配置的动作（含"无"选项）
 ///
 /// 比 [NavAction] 多出 [none]——用户主动把某个手势关掉时使用。
-/// 未来扩展通知 / 搜索 / 发帖等面板型动作时加到这里。
 enum NavTapAction { none, scrollToTop, refresh }
 
 extension NavTapActionX on NavTapAction {
@@ -42,9 +42,9 @@ extension NavTapActionX on NavTapAction {
       case NavTapAction.none:
         return null;
       case NavTapAction.scrollToTop:
-        return Icons.keyboard_double_arrow_up_rounded;
+        return Symbols.keyboard_double_arrow_up_rounded;
       case NavTapAction.refresh:
-        return Icons.refresh_rounded;
+        return Symbols.refresh_rounded;
     }
   }
 

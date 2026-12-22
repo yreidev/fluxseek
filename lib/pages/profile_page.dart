@@ -1,43 +1,49 @@
 import 'dart:async';
-import 'package:material_ui/material_ui.dart';
+
+import 'package:ai_model_manager/ai_model_manager.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:m3e_ui/m3e_ui.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../models/user.dart';
+
+import '../constants.dart';
+import '../l10n/s.dart';
+import '../models/download_item.dart';
+import '../navigation/nav_action_bus.dart';
+import '../providers/app_state_refresher.dart';
+import '../providers/download_provider.dart';
 import '../providers/nodeseek_providers.dart';
-import '../providers/shortcut_provider.dart';
-import '../widgets/desktop_refresh_indicator.dart';
-import '../services/app_cache_manager.dart';
-import 'webview_page.dart';
-import 'login_page.dart';
-import 'bookmarks_page.dart';
-import 'drafts_page.dart';
-import 'export_history_page.dart';
-import 'download_list_page.dart';
-import 'my_browser_page.dart';
-import 'web_history_page.dart';
-import 'my_topics_page.dart';
-import 'user_profile_page.dart';
-import 'settings_page.dart';
 import '../providers/pinned_categories_provider.dart';
-import '../widgets/common/loading_spinner.dart';
+import '../providers/shortcut_provider.dart';
+import '../services/browser_tabs.dart';
+import '../services/log/log_writer.dart';
+import '../theme/app_colors.dart';
+import '../utils/dialog_utils.dart';
+import '../utils/number_utils.dart';
+import '../utils/responsive.dart';
 import '../widgets/common/loading_dialog.dart';
 import '../widgets/common/notification_icon_button.dart';
 import '../widgets/common/smart_avatar.dart';
-import '../providers/app_state_refresher.dart';
-import 'package:ai_model_manager/ai_model_manager.dart';
-import 'topic_detail_page/topic_detail_page.dart';
-import 'invite_links_page.dart';
-import '../widgets/profile_stats_card.dart';
 import '../widgets/common/spotlight_overlay.dart';
-import 'profile_stats_edit_page.dart';
-import '../l10n/s.dart';
-import '../navigation/nav_action_bus.dart';
-import '../utils/dialog_utils.dart';
-import '../utils/responsive.dart';
-import '../services/emoji_handler.dart';
-import '../services/log/log_writer.dart';
+import '../widgets/desktop_refresh_indicator.dart';
 import '../widgets/layout/master_detail_layout.dart';
-import '../constants.dart';
+import '../widgets/profile_stats_card.dart';
+import 'bookmarks_page.dart';
+import 'download_list_page.dart';
+import 'drafts_page.dart';
+import 'export_history_page.dart';
+import 'invite_links_page.dart';
+import 'login_page.dart';
+import 'my_browser_page.dart';
+import 'my_topics_page.dart';
+import 'profile_stats_edit_page.dart';
+import 'settings_page.dart';
+import 'topic_detail_page/topic_detail_page.dart';
+import 'user_profile_page.dart';
+import 'web_history_page.dart';
+import 'webview_page.dart';
 
 /// 个人页面
 class ProfilePage extends ConsumerStatefulWidget {
@@ -70,7 +76,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   @override
   void didUpdateWidget(ProfilePage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // tab 切换时 isActive 变化
     if (widget.isActive && !oldWidget.isActive && !_guideShown) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _tryShowStatsGuide();
@@ -78,18 +83,22 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     }
   }
 
-  /// 下拉刷新
-  /// 下拉刷新
-  Future<void> _refreshData() async {
+  /// 刷新页面数据。
+  ///
+  /// [showAppBarIndicator] 为 false 时不点亮 AppBar 的刷新指示，
+  /// 避免下拉刷新时同屏出现双 loading。
+  Future<void> _refreshData({bool showAppBarIndicator = true}) async {
     if (!mounted) return;
-    setState(() => _isRefreshing = true);
+    if (showAppBarIndicator) setState(() => _isRefreshing = true);
     try {
       await Future.wait([
         ref.read(currentUserProvider.notifier).refreshSilently(force: true),
         ref.read(userSummaryProvider.notifier).refresh(),
       ]);
     } finally {
-      if (mounted) setState(() => _isRefreshing = false);
+      if (mounted && showAppBarIndicator) {
+        setState(() => _isRefreshing = false);
+      }
     }
   }
 
@@ -127,7 +136,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   void _onScroll() {
     if (!_scrollController.hasClients) return;
 
-    // 发布"距顶进度"给底栏图标（NavActionBus 的 progress provider）
     _publishProfileScrollProgress();
 
     // 双栏模式下头像始终可见，无需标题动画
@@ -136,13 +144,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       return;
     }
 
-    // 当滚动超过一定距离（例如头像区域的高度）时显示标题
-    // 头像(72) + padding(大概20)
     final show = _scrollController.offset > 80;
     if (show != _showTitle) {
-      setState(() {
-        _showTitle = show;
-      });
+      setState(() => _showTitle = show);
     }
   }
 
@@ -160,27 +164,29 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   }
 
   Future<void> _goToLogin() async {
+    final container = ProviderScope.containerOf(context, listen: false);
     final result = await Navigator.of(
       context,
-    ).push<bool>(MaterialPageRoute(builder: (_) => const LoginPage()));
-    if (result == true && mounted) {
-      final container = ProviderScope.containerOf(context, listen: false);
-      final loading = LoadingDialog.show(
-        context,
-        message: context.l10n.profile_loadingData,
-      );
+    ).push<bool>(InteractionPageRoute(builder: (_) => const LoginPage()));
+    if (result != true) return;
 
-      try {
-        AppStateRefresher.refreshAll(ref);
-        await Future.wait([
-          container.read(currentUserProvider.future),
-          container.read(userSummaryProvider.future),
-        ]).timeout(const Duration(seconds: 10));
-      } catch (_) {
-        // 超时或错误时继续
-      } finally {
-        loading.hide();
-      }
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+
+    final loading = LoadingDialog.show(
+      context,
+      message: S.current.profile_loadingData,
+    );
+    try {
+      AppStateRefresher.refreshAll(ref);
+      await Future.wait([
+        container.read(currentUserProvider.future),
+        container.read(userSummaryProvider.future),
+      ]).timeout(const Duration(seconds: 10));
+    } catch (_) {
+      // 超时或错误时继续
+    } finally {
+      loading.hide();
     }
   }
 
@@ -205,8 +211,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
 
     if (confirmed != true || !mounted) return;
 
-    // 在 await 前预取 ProviderContainer 与持有 NavigatorState 的控制器，
-    // 防止 provider 树 invalidate 销毁当前页后弹窗永久卡在「正在退出…」。
     final container = ProviderScope.containerOf(context, listen: false);
     final loading = LoadingDialog.show(
       context,
@@ -280,6 +284,13 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     }
   }
 
+  void _openSettings() {
+    Navigator.push(
+      context,
+      InteractionPageRoute(builder: (_) => const SettingsPage()),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -344,7 +355,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                     Text(
                       displayName,
                       style: const TextStyle(
-                        fontWeight: FontWeight.bold,
+                        fontWeight: FontWeight.w600,
                         fontSize: 16,
                       ),
                     ),
@@ -353,55 +364,60 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
               )
             : null,
         centerTitle: false,
-        actions: isLoggedIn
-            ? [
-                // 状态指示（固定占位，避免后方图标闪烁）
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 200),
-                  child: _isRefreshing
-                      ? const SizedBox(
-                          key: ValueKey('refreshing'),
-                          width: 48,
-                          height: 48,
-                          child: Center(
-                            child: SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                          ),
-                        )
-                      : isOffline
-                      ? SizedBox(
-                          key: const ValueKey('offline'),
-                          width: 48,
-                          height: 48,
-                          child: Icon(
-                            Icons.cloud_off_rounded,
-                            color: theme.colorScheme.outline,
-                          ),
-                        )
-                      : const SizedBox(key: ValueKey('idle'), width: 0),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.manage_accounts_rounded),
-                  tooltip: context.l10n.profile_editProfile,
-                  onPressed: _openProfileEdit,
-                ),
-                // 侧栏模式下通知角标已在侧栏头像上显示
-                if (!Responsive.showNavigationRail(context))
-                  const Padding(
-                    padding: EdgeInsets.only(right: 8.0),
-                    child: NotificationIconButton(),
-                  ),
-              ]
-            : null,
+        actions: [
+          if (isLoggedIn) ...[
+            // 状态指示（固定占位，避免后方图标闪烁）
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 200),
+              child: _isRefreshing
+                  ? const SizedBox(
+                      key: ValueKey('refreshing'),
+                      width: 48,
+                      height: 48,
+                      child: Center(child: LoadingSpinner(size: 18)),
+                    )
+                  : isOffline
+                  ? SizedBox(
+                      key: const ValueKey('offline'),
+                      width: 48,
+                      height: 48,
+                      child: Icon(
+                        Symbols.cloud_off_rounded,
+                        color: theme.colorScheme.outline,
+                      ),
+                    )
+                  : const SizedBox(key: ValueKey('idle'), width: 0),
+            ),
+            IconButton(
+              icon: const Icon(Symbols.manage_accounts_rounded),
+              tooltip: context.l10n.profile_editProfile,
+              onPressed: _openProfileEdit,
+            ),
+            // 侧栏模式下通知角标已在侧栏头像上显示
+            if (!Responsive.showNavigationRail(context))
+              const NotificationIconButton(),
+          ],
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: IconButton(
+              icon: const Icon(Symbols.settings_rounded),
+              tooltip: context.l10n.profile_settings,
+              onPressed: _openSettings,
+            ),
+          ),
+        ],
       ),
-      body: showWideLayout ? _buildWideBody(theme) : _buildMobileBody(theme),
+      body: showWideLayout
+          ? MasterDetailLayout(
+              masterWidth: 360,
+              master: _buildLeftPanel(theme),
+              emptyDetail: _buildRightPanel(theme),
+            )
+          : _buildMobileBody(theme),
     );
   }
 
-  /// 手机端：保持原有单列布局
+  /// 手机端：单列布局
   Widget _buildMobileBody(ThemeData theme) {
     final userState = ref.watch(currentUserProvider);
     final isLoggedIn = userState.value != null;
@@ -412,10 +428,16 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     return DesktopRefreshIndicator(
       refreshNotifier: masterRefreshNotifier,
       shouldRefresh: () => widget.isActive,
-      onRefresh: _refreshData,
+      onRefresh: () => _refreshData(showAppBarIndicator: false),
       child: ListView(
         controller: _scrollController,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        // 底部让出 extendBody 注入的底栏高度
+        padding: EdgeInsets.only(
+          left: 16,
+          right: 16,
+          top: 12,
+          bottom: 12 + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [
           const _ProfileHeader(),
           const SizedBox(height: 24),
@@ -448,22 +470,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     );
   }
 
-  /// 平板/桌面端：左右双栏布局
-  Widget _buildWideBody(ThemeData theme) {
-    return Row(
-      children: [
-        SizedBox(width: 360, child: _buildLeftPanel(theme)),
-        VerticalDivider(
-          width: 1,
-          thickness: 0.5,
-          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
-        ),
-        Expanded(child: _buildRightPanel(theme)),
-      ],
-    );
-  }
-
-  /// 左面板：资料卡 + 统计 + 登录/退出按钮固定底部
+  /// 左面板：资料卡 + 统计 + 快捷入口 + 登录/退出按钮固定底部
   Widget _buildLeftPanel(ThemeData theme) {
     final userState = ref.watch(currentUserProvider);
     final isLoggedIn = userState.value != null;
@@ -517,7 +524,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     return DesktopRefreshIndicator(
       refreshNotifier: masterRefreshNotifier,
       shouldRefresh: () => widget.isActive,
-      onRefresh: _refreshData,
+      onRefresh: () => _refreshData(showAppBarIndicator: false),
       child: ListView(
         controller: _rightScrollController,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -536,12 +543,14 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   Widget _buildError(ThemeData theme, String error) {
     return Card(
       color: theme.colorScheme.errorContainer.withValues(alpha: 0.3),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      shape: RoundedSuperellipseBorder(
+        borderRadius: context.shapes.borderRadius(20),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Row(
           children: [
-            Icon(Icons.error_outline, color: theme.colorScheme.error),
+            Icon(Symbols.error_rounded, color: theme.colorScheme.error),
             const SizedBox(width: 12),
             Expanded(
               child: Text(
@@ -567,7 +576,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           statsCardKey: _statsCardKey,
           onEdit: () => Navigator.push(
             context,
-            MaterialPageRoute(builder: (_) => const ProfileStatsEditPage()),
+            InteractionPageRoute(builder: (_) => const ProfileStatsEditPage()),
           ),
         ),
         const SizedBox(height: 24),
@@ -575,57 +584,68 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     );
   }
 
+  /// 4 列快捷内容网格卡片（我的主题 / 我的收藏 / 草稿箱 / 网页历史）
   Widget _buildContentCard(ThemeData theme) {
     final actions = [
       (
-        icon: Icons.article_rounded,
-        iconColor: Colors.blue,
+        icon: Symbols.article_rounded,
+        iconColor: context.appColors.blue,
         title: context.l10n.profile_myTopics,
         onTap: () => Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => const MyTopicsPage()),
+          InteractionPageRoute(builder: (_) => const MyTopicsPage()),
         ),
       ),
       (
-        icon: Icons.bookmark_rounded,
-        iconColor: Colors.orange,
+        icon: Symbols.bookmark_rounded,
+        iconColor: context.appColors.orange,
         title: context.l10n.profile_myBookmarks,
         onTap: () => Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => const BookmarksPage()),
+          InteractionPageRoute(builder: (_) => const BookmarksPage()),
         ),
       ),
       (
-        icon: Icons.history_rounded,
-        iconColor: Colors.purple,
-        title: context.l10n.profile_browsingHistory,
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => const WebHistoryPage(isActive: false),
-          ),
-        ),
-      ),
-      (
-        icon: Icons.drafts_rounded,
-        iconColor: Colors.teal,
+        icon: Symbols.drafts_rounded,
+        iconColor: context.appColors.teal,
         title: context.l10n.profileQuick_drafts,
         onTap: () => Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => const DraftsPage()),
+          InteractionPageRoute(builder: (_) => const DraftsPage()),
+        ),
+      ),
+      (
+        icon: Symbols.history_rounded,
+        iconColor: context.appColors.purple,
+        title: context.l10n.myBrowser_history,
+        onTap: () => Navigator.push(
+          context,
+          InteractionPageRoute(
+            builder: (_) => const WebHistoryPage(isActive: false),
+          ),
         ),
       ),
     ];
 
     return Card(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      color: PageBackgroundScope.contentColor(
+        context,
+        theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow,
+      ),
+      shape: RoundedSuperellipseBorder(
+        borderRadius: context.shapes.borderRadius(20),
+      ),
       clipBehavior: Clip.antiAlias,
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: LayoutBuilder(
           builder: (context, constraints) {
             const spacing = 8.0;
-            const columns = 4;
+            final columns = constraints.maxWidth < 220
+                ? 1
+                : constraints.maxWidth < 300
+                ? 2
+                : 4;
             final itemWidth =
                 (constraints.maxWidth - spacing * (columns - 1)) / columns;
 
@@ -661,7 +681,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   ) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
+      customBorder: RoundedSuperellipseBorder(
+        borderRadius: context.shapes.borderRadius(12),
+      ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
         child: SizedBox(
@@ -671,9 +693,11 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             children: [
               Container(
                 padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
+                decoration: ShapeDecoration(
                   color: iconColor.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(12),
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: context.shapes.borderRadius(12),
+                  ),
                 ),
                 child: Icon(icon, color: iconColor, size: 22),
               ),
@@ -695,96 +719,102 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     );
   }
 
+  /// 社区 / 账号分段卡片组
   Widget _buildCommunityCard(ThemeData theme) {
-    return Card(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: [
-          _buildOptionTile(
-            icon: Icons.link_rounded,
-            iconColor: Colors.cyan,
-            title: context.l10n.profile_inviteLinks,
-            showDivider: false,
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const InviteLinksPage()),
-            ),
+    return SegmentedCardGroup(
+      children: [
+        _buildOptionTile(
+          icon: Symbols.link_rounded,
+          iconColor: context.appColors.cyan,
+          title: context.l10n.profile_inviteLinks,
+          onTap: () => Navigator.push(
+            context,
+            InteractionPageRoute(builder: (_) => const InviteLinksPage()),
           ),
-        ],
-      ),
+        ),
+        _buildOptionTile(
+          icon: Symbols.history_edu_rounded,
+          iconColor: context.appColors.pink,
+          title: context.l10n.profileQuick_exportHistory,
+          onTap: () => Navigator.push(
+            context,
+            InteractionPageRoute(builder: (_) => const ExportHistoryPage()),
+          ),
+        ),
+      ],
     );
   }
 
+  /// 工具与系统分段卡片组
   Widget _buildSystemAndToolsCard(ThemeData theme) {
-    return Card(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: [
-          _buildOptionTile(
-            icon: Icons.history_edu_rounded,
-            iconColor: Colors.deepPurple,
-            title: context.l10n.profileQuick_exportHistory,
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const ExportHistoryPage()),
-            ),
+    final activeDownloads = ref.watch(
+      downloadProvider.select(
+        (items) => items
+            .where((item) => item.status == DownloadItemStatus.downloading)
+            .length,
+      ),
+    );
+    return SegmentedCardGroup(
+      children: [
+        ListenableBuilder(
+          listenable: BrowserTabsController.instance,
+          builder: (context, _) {
+            final tabCount = BrowserTabsController.instance.tabCount;
+            return _buildOptionTile(
+              icon: Symbols.language_rounded,
+              iconColor: context.appColors.blue,
+              title: context.l10n.profileQuick_myBrowser,
+              status: tabCount > 0 ? '$tabCount' : null,
+              onTap: () => Navigator.push(
+                context,
+                InteractionPageRoute(builder: (_) => const MyBrowserPage()),
+              ),
+            );
+          },
+        ),
+        _buildOptionTile(
+          icon: Symbols.download_rounded,
+          iconColor: context.appColors.teal,
+          title: context.l10n.profileQuick_downloads,
+          status: activeDownloads > 0
+              ? '${context.l10n.myBrowser_downloading} ($activeDownloads)'
+              : null,
+          onTap: () => Navigator.push(
+            context,
+            InteractionPageRoute(builder: (_) => const DownloadListPage()),
           ),
-          _buildOptionTile(
-            icon: Icons.download_rounded,
-            iconColor: Colors.indigo,
-            title: context.l10n.profileQuick_downloads,
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const DownloadListPage()),
-            ),
-          ),
-          _buildOptionTile(
-            icon: Icons.public_rounded,
-            iconColor: Colors.teal,
-            title: context.l10n.profileQuick_myBrowser,
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const MyBrowserPage()),
-            ),
-          ),
-          _buildOptionTile(
-            icon: Icons.smart_toy_rounded,
-            iconColor: Colors.cyan,
-            title: context.l10n.profile_aiModelService,
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => AiProvidersPage(
-                  onOpenSession: (ctx, topicId, sessionId) {
-                    Navigator.push(
-                      ctx,
-                      MaterialPageRoute(
-                        builder: (_) => TopicDetailPage(
-                          topicId: topicId,
-                          autoOpenAiChat: true,
-                          initialSessionId: sessionId,
-                        ),
+        ),
+        _buildOptionTile(
+          icon: Symbols.smart_toy_rounded,
+          iconColor: context.appColors.cyan,
+          title: context.l10n.profile_aiModelService,
+          onTap: () => Navigator.push(
+            context,
+            InteractionPageRoute(
+              builder: (_) => AiProvidersPage(
+                onOpenSession: (ctx, topicId, sessionId) {
+                  Navigator.push(
+                    ctx,
+                    InteractionPageRoute(
+                      builder: (_) => TopicDetailPage(
+                        topicId: topicId,
+                        autoOpenAiChat: true,
+                        initialSessionId: sessionId,
                       ),
-                    );
-                  },
-                ),
+                    ),
+                  );
+                },
               ),
             ),
           ),
-          _buildOptionTile(
-            icon: Icons.settings_rounded,
-            iconColor: Colors.blueGrey,
-            title: context.l10n.profile_settings,
-            showDivider: false,
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const SettingsPage()),
-            ),
-          ),
-        ],
-      ),
+        ),
+        _buildOptionTile(
+          icon: Symbols.settings_rounded,
+          iconColor: context.appColors.blueGrey,
+          title: context.l10n.profile_settings,
+          onTap: _openSettings,
+        ),
+      ],
     );
   }
 
@@ -792,60 +822,68 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     required IconData icon,
     Color? iconColor,
     required String title,
+    String? subtitle,
+    String? status,
     required VoidCallback onTap,
-    bool showDivider = true,
   }) {
     final theme = Theme.of(context);
     final finalIconColor = iconColor ?? theme.colorScheme.primary;
 
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        child: Column(
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+        child: Row(
           children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-              child: Row(
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: ShapeDecoration(
+                color: finalIconColor.withValues(alpha: 0.1),
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: context.shapes.borderRadius(10),
+                ),
+              ),
+              child: Icon(icon, color: finalIconColor, size: 20),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // iOS 风格的图标容器保留，因为这不违和且好看
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: finalIconColor.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(10),
+                  Text(
+                    title,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w500,
                     ),
-                    child: Icon(icon, color: finalIconColor, size: 20),
                   ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Text(
-                      title,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w500,
+                  if (subtitle != null)
+                    Text(
+                      subtitle,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
-                  ),
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    color: theme.colorScheme.outline.withValues(alpha: 0.4),
-                    size: 20,
-                  ),
                 ],
               ),
             ),
-            if (showDivider)
+            if (status != null)
               Padding(
-                padding: const EdgeInsets.only(left: 60), // 对齐文字
-                child: Divider(
-                  height: 1,
-                  thickness: 0.5,
-                  color: theme.colorScheme.outlineVariant.withValues(
-                    alpha: 0.2,
+                padding: const EdgeInsetsDirectional.only(end: 8),
+                child: Text(
+                  status,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: context.emphasis.accent,
                   ),
                 ),
               ),
+            Icon(
+              Symbols.chevron_right_rounded,
+              color: theme.colorScheme.outline.withValues(alpha: 0.4),
+              size: 20,
+            ),
           ],
         ),
       ),
@@ -858,7 +896,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         child: TextButton.icon(
           onPressed: _logout,
           icon: Icon(
-            Icons.logout_rounded,
+            Symbols.logout_rounded,
             size: 18,
             color: theme.colorScheme.error.withValues(alpha: 0.8),
           ),
@@ -866,7 +904,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             context.l10n.profile_logoutCurrentAccount,
             style: TextStyle(
               color: theme.colorScheme.error.withValues(alpha: 0.8),
-              fontWeight: FontWeight.w600,
+              fontWeight: FontWeight.w500,
             ),
           ),
           style: TextButton.styleFrom(
@@ -874,8 +912,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             backgroundColor: theme.colorScheme.errorContainer.withValues(
               alpha: 0.1,
             ),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
+            shape: RoundedSuperellipseBorder(
+              borderRadius: context.shapes.borderRadius(20),
             ),
           ),
         ),
@@ -885,16 +923,16 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: FilledButton.icon(
           onPressed: _goToLogin,
-          icon: const Icon(Icons.login_rounded, size: 20),
+          icon: const Icon(Symbols.login_rounded, size: 20),
           label: Text(
             context.l10n.profile_loginNodeSeek,
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
           ),
           style: FilledButton.styleFrom(
             minimumSize: const Size(double.infinity, 52),
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
+            shape: RoundedSuperellipseBorder(
+              borderRadius: context.shapes.borderRadius(16),
             ),
           ),
         ),
@@ -922,37 +960,29 @@ class _ProfileHeader extends ConsumerWidget {
 
     return GestureDetector(
       onTap: canNavigate
-          ? () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) =>
-                      UserProfilePage(username: username, uid: userId),
-                ),
-              );
-            }
-          : null,
-      child: Container(
-        color: Colors.transparent,
-        child: Row(
-          children: [
-            _ProfileAvatarSection(userId: userId, isLoggedIn: isLoggedIn),
-            const SizedBox(width: 20),
-            const Expanded(child: _ProfileInfoSection()),
-            if (isLoggedIn)
-              CircleAvatar(
-                radius: 16,
-                backgroundColor: Theme.of(
-                  context,
-                ).colorScheme.surfaceContainerHighest,
-                child: Icon(
-                  Icons.arrow_forward_ios_rounded,
-                  size: 14,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
+          ? () => Navigator.push(
+              context,
+              InteractionPageRoute(
+                builder: (_) =>
+                    UserProfilePage(username: username, uid: userId),
               ),
+            )
+          : null,
+      behavior: HitTestBehavior.opaque,
+      child: Row(
+        children: [
+          _ProfileAvatarSection(userId: userId, isLoggedIn: isLoggedIn),
+          const SizedBox(width: 16),
+          const Expanded(child: _ProfileInfoSection()),
+          if (isLoggedIn) ...[
+            const SizedBox(width: 4),
+            Icon(
+              Symbols.chevron_right_rounded,
+              size: 18,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
@@ -981,6 +1011,14 @@ class _ProfileAvatarSection extends ConsumerWidget {
 class _ProfileInfoSection extends ConsumerWidget {
   const _ProfileInfoSection();
 
+  static String _plainBio(String? raw) {
+    if (raw == null || raw.isEmpty) return '';
+    return raw
+        .replaceAll(RegExp(r'<[^>]*>'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
@@ -990,8 +1028,18 @@ class _ProfileInfoSection extends ConsumerWidget {
     final username = ref.watch(
       currentUserProvider.select((value) => value.value?.username),
     );
-    final status = ref.watch(
-      currentUserProvider.select((value) => value.value?.status),
+    final rank = ref.watch(
+      currentUserProvider.select((value) => value.value?.trustLevel ?? 0),
+    );
+    final coin = ref.watch(
+      currentUserProvider.select((value) => value.value?.gamificationScore),
+    );
+    final bioText = _plainBio(
+      ref.watch(
+        currentUserProvider.select(
+          (value) => value.value?.bioRaw ?? value.value?.bio,
+        ),
+      ),
     );
     final isLoggedIn = ref.watch(
       currentUserProvider.select((value) => value.value != null),
@@ -1000,34 +1048,98 @@ class _ProfileInfoSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          name ??
-              username ??
-              (isLoggedIn
-                  ? context.l10n.common_loading
-                  : context.l10n.profile_notLoggedIn),
-          style: theme.textTheme.headlineSmall?.copyWith(
-            fontWeight: FontWeight.bold,
-            fontSize: 22,
-          ),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                name?.trim().isNotEmpty == true
+                    ? name!
+                    : username ??
+                          (isLoggedIn
+                              ? context.l10n.common_loading
+                              : context.l10n.profile_notLoggedIn),
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 22,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            if (isLoggedIn && rank > 0) ...[
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: ShapeDecoration(
+                  color: theme.colorScheme.secondaryContainer,
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: context.shapes.borderRadius(4),
+                  ),
+                ),
+                child: Text(
+                  'Lv.$rank',
+                  key: const ValueKey('my-profile-level'),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSecondaryContainer,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+            if (isLoggedIn && coin != null) ...[
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: ShapeDecoration(
+                  color: context.appColors.orange.withValues(alpha: 0.12),
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: context.shapes.borderRadius(4),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Symbols.toll_rounded,
+                      size: 12,
+                      color: context.appColors.orange,
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      NumberUtils.formatCount(coin),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: context.appColors.orange,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
         ),
         if (isLoggedIn) ...[
           const SizedBox(height: 4),
           Text(
             '@${username ?? ''}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodyMedium?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [if (status != null) _buildStatusChip(status, theme)],
-          ),
+          if (bioText.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              bioText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
         ] else ...[
           const SizedBox(height: 4),
           Text(
@@ -1078,7 +1190,7 @@ class _ProfileAvatarState extends State<_ProfileAvatar>
 
   @override
   Widget build(BuildContext context) {
-    super.build(context); // 必须调用以支持 AutomaticKeepAliveClientMixin
+    super.build(context);
 
     final signature = _buildCacheSignature();
     if (_cachedAvatar != null && signature == _cachedSignature) {
@@ -1101,70 +1213,4 @@ class _ProfileAvatarState extends State<_ProfileAvatar>
 
     return _cachedAvatar!;
   }
-}
-
-Widget _buildStatusEmoji(UserStatus status) {
-  final emoji = status.emoji;
-  if (emoji == null || emoji.isEmpty) return const SizedBox.shrink();
-
-  final isEmojiName =
-      emoji.contains(RegExp(r'[a-zA-Z0-9_]')) &&
-      !emoji.contains(RegExp(r'[^\x00-\x7F]'));
-
-  if (isEmojiName) {
-    final cleanName = emoji.replaceAll(':', '');
-    final emojiUrl = EmojiHandler().getEmojiUrl(cleanName);
-
-    return Image(
-      image: emojiImageProvider(emojiUrl),
-      width: 14,
-      height: 14,
-      fit: BoxFit.contain,
-      errorBuilder: (_, _, _) => const SizedBox.shrink(),
-    );
-  }
-
-  return Text(emoji, style: const TextStyle(fontSize: 12, height: 1.2));
-}
-
-Widget _buildStatusChip(UserStatus status, ThemeData theme) {
-  final emoji = status.emoji;
-  final description = status.description;
-
-  if ((emoji == null || emoji.isEmpty) &&
-      (description == null || description.isEmpty)) {
-    return const SizedBox.shrink();
-  }
-
-  return Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-    decoration: BoxDecoration(
-      color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-      borderRadius: BorderRadius.circular(6),
-      border: Border.all(
-        color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
-      ),
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (emoji != null && emoji.isNotEmpty) ...[
-          _buildStatusEmoji(status),
-          if (description != null && description.isNotEmpty)
-            const SizedBox(width: 4),
-        ],
-        if (description != null && description.isNotEmpty)
-          Flexible(
-            child: Text(
-              description,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-      ],
-    ),
-  );
 }
