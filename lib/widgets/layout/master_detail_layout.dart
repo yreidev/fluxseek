@@ -1,13 +1,23 @@
 import 'package:material_ui/material_ui.dart';
-import '../../l10n/s.dart';
-import '../../utils/responsive.dart';
-import '../../utils/layout_lock.dart';
-import 'draggable_divider.dart';
 
-/// Master-Detail 双栏布局
-/// 平板/桌面上显示双栏，手机上只显示 master 或 detail
+import '../../l10n/s.dart';
+import '../../utils/layout_lock.dart';
+import '../../utils/responsive.dart';
+import 'draggable_divider.dart';
+import 'pane_filmstrip.dart';
+import 'pane_projection_back_scope.dart';
+
+export 'pane_filmstrip.dart'
+    show EmbeddedStackScope, PaneEntry, PaneStackController;
+export 'pane_projection_back_scope.dart' show PaneProjectionBackScope;
+
+/// Master-Detail 双栏布局。
 ///
-/// 使用统一 Row > SizedBox 结构，确保布局切换时 master 不会被卸载重建。
+/// 升级特性：
+/// - 保留旧版 `master` + `detail` 构造签名，零破坏升级；
+/// - 新增 [paneController] 支持多层胶片带压栈（[PaneFilmstrip]）与窄屏同树投影，
+///   在宽窄切换时复用同一个详情 subtree，绝不丢失滚动位置或视频播放状态；
+/// - 自动接通 [PaneProjectionBackScope] 两段式返回/ESC。
 class MasterDetailLayout extends StatefulWidget {
   static const double defaultMasterWidth = 380;
   static const double defaultMinDetailWidth = 400;
@@ -23,12 +33,14 @@ class MasterDetailLayout extends StatefulWidget {
     this.masterWidth = defaultMasterWidth,
     this.minDetailWidth = defaultMinDetailWidth,
     this.showDivider = true,
+    this.paneController,
+    this.projectStackOnNarrow = true,
   });
 
   /// 主列表（左侧）
   final Widget master;
 
-  /// 详情内容（右侧），为 null 时显示 emptyDetail
+  /// 单层详情内容（旧版 API；若提供 [paneController]，优先渲染胶片带栈）
   final Widget? detail;
 
   /// 无详情时的占位组件
@@ -45,6 +57,12 @@ class MasterDetailLayout extends StatefulWidget {
 
   /// 是否显示分隔线
   final bool showDivider;
+
+  /// 可选的多层面板栈控制器（启用胶片带与窄屏同树投影）。
+  final PaneStackController? paneController;
+
+  /// 窄屏模式下是否将活跃 [paneController] 同树投影到主列表上方。
+  final bool projectStackOnNarrow;
 
   /// 是否显示双栏布局
   static bool canShowBothPanesFor(
@@ -75,6 +93,12 @@ class MasterDetailLayout extends StatefulWidget {
 class _MasterDetailLayoutState extends State<MasterDetailLayout> {
   late double _currentMasterWidth;
   double? _dragStartWidth;
+  final GlobalKey _masterHostKey = GlobalKey(
+    debugLabel: 'master-detail-master-host',
+  );
+  final GlobalKey _projectedPaneHostKey = GlobalKey(
+    debugLabel: 'master-detail-pane-host',
+  );
 
   @override
   void initState() {
@@ -84,14 +108,128 @@ class _MasterDetailLayoutState extends State<MasterDetailLayout> {
 
   @override
   Widget build(BuildContext context) {
-    final bottomPadding = MediaQuery.of(context).padding.bottom;
+    final bottomPadding = MediaQuery.paddingOf(context).bottom;
+    final controller = widget.paneController;
 
+    if (controller == null) {
+      return _buildLegacyLayout(context, bottomPadding);
+    }
+
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final totalWidth = constraints.maxWidth;
+            final showBothPanes = widget.canShowBothPanes(context);
+            final hasPaneStack = controller.isNotEmpty;
+            final narrowProjected =
+                !showBothPanes && widget.projectStackOnNarrow && hasPaneStack;
+
+            final maxAllowed =
+                totalWidth - MasterDetailLayout.defaultMinDetailWidth;
+            final clampedWidth = _currentMasterWidth.clamp(
+              MasterDetailLayout.minMasterWidth,
+              maxAllowed.clamp(
+                MasterDetailLayout.minMasterWidth,
+                MasterDetailLayout.maxMasterWidth,
+              ),
+            );
+            final mWidth = showBothPanes ? clampedWidth : totalWidth;
+
+            final paneHost = KeyedSubtree(
+              key: _projectedPaneHostKey,
+              child: hasPaneStack
+                  ? PaneFilmstrip(
+                      entries: controller.entries,
+                      onPop: controller.pop,
+                      onPush: controller.push,
+                    )
+                  : (widget.emptyDetail ?? _buildEmptyState(context)),
+            );
+
+            final masterBox = SizedBox(
+              key: _masterHostKey,
+              width: mWidth,
+              child: Stack(
+                children: [
+                  widget.master,
+                  if (widget.masterFloatingActionButton != null)
+                    Positioned(
+                      right: 16,
+                      bottom: 16 + bottomPadding,
+                      child: widget.masterFloatingActionButton!,
+                    ),
+                ],
+              ),
+            );
+
+            final content = showBothPanes
+                ? Stack(
+                    children: [
+                      Row(
+                        children: [
+                          masterBox,
+                          if (widget.showDivider)
+                            const VerticalDivider(width: 1, thickness: 1),
+                          Expanded(child: paneHost),
+                        ],
+                      ),
+                      if (widget.showDivider)
+                        Positioned(
+                          left: mWidth - 8,
+                          top: 0,
+                          bottom: 0,
+                          width: 16,
+                          child: DraggableDivider(
+                            onResizeStart: () =>
+                                _dragStartWidth = _currentMasterWidth,
+                            onResizeUpdate: (globalX, startX) {
+                              setState(() {
+                                final desired =
+                                    _dragStartWidth! + (globalX - startX);
+                                final maxW =
+                                    (totalWidth -
+                                            MasterDetailLayout
+                                                .defaultMinDetailWidth)
+                                        .clamp(
+                                          MasterDetailLayout.minMasterWidth,
+                                          MasterDetailLayout.maxMasterWidth,
+                                        );
+                                _currentMasterWidth = desired.clamp(
+                                  MasterDetailLayout.minMasterWidth,
+                                  maxW,
+                                );
+                              });
+                            },
+                          ),
+                        ),
+                    ],
+                  )
+                : Stack(
+                    children: [
+                      Offstage(offstage: narrowProjected, child: masterBox),
+                      if (narrowProjected) Positioned.fill(child: paneHost),
+                    ],
+                  );
+
+            return PaneProjectionBackScope(
+              controller: controller,
+              isNarrowProjectionActive: narrowProjected,
+              child: content,
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildLegacyLayout(BuildContext context, double bottomPadding) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final totalWidth = constraints.maxWidth;
         final showBothPanes = widget.canShowBothPanes(context);
 
-        // 根据可用宽度动态限制 master 宽度
         final maxAllowed =
             totalWidth - MasterDetailLayout.defaultMinDetailWidth;
         final clampedWidth = _currentMasterWidth.clamp(
@@ -121,7 +259,8 @@ class _MasterDetailLayoutState extends State<MasterDetailLayout> {
               ),
             ),
             if (showBothPanes) ...[
-              const VerticalDivider(width: 1, thickness: 1),
+              if (widget.showDivider)
+                const VerticalDivider(width: 1, thickness: 1),
               Expanded(
                 child:
                     widget.detail ??
@@ -132,7 +271,7 @@ class _MasterDetailLayoutState extends State<MasterDetailLayout> {
           ],
         );
 
-        if (!showBothPanes) return row;
+        if (!showBothPanes || !widget.showDivider) return row;
 
         return Stack(
           children: [
@@ -191,7 +330,7 @@ class _MasterDetailLayoutState extends State<MasterDetailLayout> {
   }
 }
 
-/// 用于在 Master-Detail 模式下管理选中状态
+/// 用于在 Master-Detail 模式下管理选中状态（兼容旧 API）。
 class MasterDetailController extends ChangeNotifier {
   int? _selectedId;
 

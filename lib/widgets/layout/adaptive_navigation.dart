@@ -1,11 +1,14 @@
 import 'dart:async';
+import 'dart:ui';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../services/window_state_service.dart';
+import 'package:m3e_ui/m3e_ui.dart' show M3eNavigationBar, UiShapesContext;
+import 'package:material_ui/material_ui.dart';
 
 import '../../navigation/nav_action_bus.dart';
 import '../../providers/preferences_provider.dart';
+import '../../services/window_state_service.dart';
+import '../../settings/definitions/bottom_nav_defs.dart';
 import '../../utils/platform_utils.dart';
 
 /// 导航目标项配置
@@ -70,7 +73,6 @@ class AdaptiveNavigationRail extends StatelessWidget {
           children: [
             if (leading != null) ...[leading!, const SizedBox(height: 8)],
             const SizedBox(height: 16),
-            // 顶部导航项
             ...topDestinations.asMap().entries.map((entry) {
               final index = entry.key;
               final dest = entry.value;
@@ -103,7 +105,6 @@ class AdaptiveNavigationRail extends StatelessWidget {
               bottomLeading!,
               const SizedBox(height: 8),
             ],
-            // 底部导航项
             ...bottomDestinations.asMap().entries.map((entry) {
               final index = entry.key + splitIndex;
               final dest = entry.value;
@@ -129,7 +130,6 @@ class AdaptiveNavigationRail extends StatelessWidget {
       ),
     );
 
-    // 桌面平台：透明背景让窗口 acrylic 效果透出 + 拖动窗口
     if (isDesktop) {
       return GestureDetector(
         behavior: HitTestBehavior.translucent,
@@ -216,23 +216,38 @@ class _NavigationRailItem extends StatelessWidget {
 
 /// 底部导航栏组件 (手机)
 ///
-/// 手势分流：
-/// - 未选中 tab：点击立即切换
-/// - 已选中 tab：按用户偏好派发 [NavTapAction] 到 [navActionBusProvider]
-///   - 单击动作非 none：第一次点击立即触发
-///   - 双击动作非 none：300ms 内第二次点击触发（覆盖单击的后效）
-///   - 两者都 none：无动作
+/// 升级特性：
+/// - 接入 `m3e_ui` 的 [M3eNavigationBar]（弹簧滑动 pill）；
+/// - 支持无文字紧凑模式（56dp 高度，与 [M3eNavigationBar] 顶部 12dp + pill 32dp 对称居中）；
+/// - 支持悬浮胶囊模式：启用模糊时走 `BackdropFilter` 半透表面，关闭模糊时自动走实色降级。
 class AdaptiveBottomNavigation extends ConsumerStatefulWidget {
   const AdaptiveBottomNavigation({
     super.key,
     required this.selectedIndex,
     required this.onDestinationSelected,
     required this.destinations,
+    this.labelless,
+    this.floating,
+    this.blurEnabled,
   });
+
+  static const double standardHeight = 80.0;
+  static const double labellessHeight = 56.0;
+  static const double floatingHorizontalMargin = 16.0;
+  static const double floatingBottomMargin = 12.0;
 
   final int selectedIndex;
   final ValueChanged<int> onDestinationSelected;
   final List<AdaptiveDestination> destinations;
+
+  /// 可选显式覆盖；为 `null` 时读取 [bottomNavLabellessProvider]。
+  final bool? labelless;
+
+  /// 可选显式覆盖；为 `null` 时读取 [bottomNavFloatingProvider]。
+  final bool? floating;
+
+  /// 可选显式覆盖；为 `null` 时读取 `preferencesProvider.dialogBlur`。
+  final bool? blurEnabled;
 
   @override
   ConsumerState<AdaptiveBottomNavigation> createState() =>
@@ -259,7 +274,6 @@ class _AdaptiveBottomNavigationState
   }
 
   void _handleTap(int index) {
-    // 未选中 tab：直接切换，重置所有待执行状态
     if (index != widget.selectedIndex) {
       _cancelPendingSingleTap();
       widget.onDestinationSelected(index);
@@ -279,7 +293,6 @@ class _AdaptiveBottomNavigationState
     final now = DateTime.now();
     final id = widget.destinations[index].id;
 
-    // 判定是否为双击
     final isDouble =
         hasDouble &&
         _lastActiveTapIndex == index &&
@@ -287,7 +300,6 @@ class _AdaptiveBottomNavigationState
         now.difference(_lastActiveTapTime!) < _doubleTapWindow;
 
     if (isDouble) {
-      // 取消 pending 的单击（互斥：双击不叠加触发单击）
       _cancelPendingSingleTap();
       final navAction = doubleAction.toNavAction();
       if (navAction != null) {
@@ -298,17 +310,14 @@ class _AdaptiveBottomNavigationState
       return;
     }
 
-    // 第一次点击
     _lastActiveTapIndex = index;
     _lastActiveTapTime = now;
 
-    if (!hasSingle) return; // 单击为 none：仅记录，等待第二次
+    if (!hasSingle) return;
 
     final navAction = single.toNavAction();
     if (navAction == null) return;
 
-    // 双击也配了动作：延迟 300ms 触发单击，等待可能的第二次点击
-    // 否则立即触发（零延迟模式）
     if (hasDouble) {
       _cancelPendingSingleTap();
       _pendingSingleTap = Timer(_doubleTapWindow, () {
@@ -327,19 +336,114 @@ class _AdaptiveBottomNavigationState
 
   @override
   Widget build(BuildContext context) {
-    return NavigationBar(
-      selectedIndex: widget.selectedIndex,
-      onDestinationSelected: _handleTap,
-      destinations: widget.destinations.map((d) {
-        return NavigationDestination(
-          icon: d.icon,
-          selectedIcon: _ActiveDestinationIcon(
-            dest: d,
-            defaultIcon: d.selectedIcon,
-          ),
-          label: d.label,
-        );
-      }).toList(),
+    final labelless =
+        widget.labelless ?? ref.watch<bool>(bottomNavLabellessProvider);
+    final floating =
+        widget.floating ?? ref.watch<bool>(bottomNavFloatingProvider);
+    final blurEnabled =
+        widget.blurEnabled ??
+        ref.watch<bool>(preferencesProvider.select((p) => p.dialogBlur));
+
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final baseBarTheme = NavigationBarTheme.of(context);
+    final barHeight = labelless
+        ? AdaptiveBottomNavigation.labellessHeight
+        : (baseBarTheme.height ?? AdaptiveBottomNavigation.standardHeight);
+
+    final destinations = widget.destinations.map((d) {
+      return NavigationDestination(
+        icon: d.icon,
+        selectedIcon: _ActiveDestinationIcon(
+          dest: d,
+          defaultIcon: d.selectedIcon,
+        ),
+        label: d.label,
+      );
+    }).toList();
+
+    final barThemeData = baseBarTheme.copyWith(
+      height: barHeight,
+      labelBehavior: labelless
+          ? NavigationDestinationLabelBehavior.alwaysHide
+          : baseBarTheme.labelBehavior,
+      backgroundColor: floating
+          ? Colors.transparent
+          : (baseBarTheme.backgroundColor ?? colorScheme.surfaceContainer),
+    );
+
+    Widget bar = NavigationBarTheme(
+      data: barThemeData,
+      child: M3eNavigationBar(
+        selectedIndex: widget.selectedIndex,
+        onDestinationSelected: _handleTap,
+        destinations: destinations,
+      ),
+    );
+
+    if (!floating) {
+      return bar;
+    }
+
+    final bottomPadding = MediaQuery.paddingOf(context).bottom;
+    final pillShape = RoundedSuperellipseBorder(
+      borderRadius: context.shapes.borderRadius(32),
+      side: BorderSide(
+        color: colorScheme.outlineVariant.withValues(
+          alpha: blurEnabled ? (isDark ? 0.35 : 0.45) : 0.5,
+        ),
+        width: 0.75,
+      ),
+    );
+
+    final pillColor = blurEnabled
+        ? colorScheme.surfaceContainerHigh.withValues(
+            alpha: isDark ? 0.74 : 0.80,
+          )
+        : colorScheme.surfaceContainerHigh;
+
+    Widget pillBody = ColoredBox(
+      color: pillColor,
+      child: MediaQuery.removePadding(
+        context: context,
+        removeBottom: true,
+        child: bar,
+      ),
+    );
+
+    if (blurEnabled) {
+      pillBody = BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: pillBody,
+      );
+    }
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        AdaptiveBottomNavigation.floatingHorizontalMargin,
+        0,
+        AdaptiveBottomNavigation.floatingHorizontalMargin,
+        bottomPadding > 0
+            ? bottomPadding
+            : AdaptiveBottomNavigation.floatingBottomMargin,
+      ),
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          shape: pillShape,
+          shadows: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.12),
+              blurRadius: 24,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: ClipPath(
+          clipper: ShapeBorderClipper(shape: pillShape),
+          child: pillBody,
+        ),
+      ),
     );
   }
 }
@@ -349,9 +453,6 @@ class _AdaptiveBottomNavigationState
 /// 根据 [navScrollProgressProvider] 和用户配置的 [NavTapAction] 决定显示：
 /// - 距顶 < 阈值 或 单击动作为 none 或 动作无对应图标 → 显示默认 selectedIcon
 /// - 距顶 ≥ [navScrollIconThreshold] → 显示单击动作对应的反馈图标
-///
-/// 这样用户滚到深处后就能"预览"单击会发生什么，符合 Twitter/Telegram 的交互惯例。
-/// 只应放在 NavigationBar 的 selectedIcon 位置（或侧栏 selected 状态下）。
 class _ActiveDestinationIcon extends ConsumerWidget {
   const _ActiveDestinationIcon({required this.dest, required this.defaultIcon});
 

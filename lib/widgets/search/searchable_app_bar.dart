@@ -1,44 +1,43 @@
 import 'package:material_ui/material_ui.dart';
+
 import '../../l10n/s.dart';
 
 /// 可搜索的 AppBar
-/// 支持正常模式（显示标题）和搜索模式（显示输入框）之间的切换
+///
+/// 支持正常模式（显示标题）和搜索模式（显示输入框）之间的平滑切换，
+/// 并提供 [bottom]（如 TabBar）、[trailingActions]（扩展操作钮）
+/// 与 [showSubmitSearchButton]（显式提交搜索按钮）。
 class SearchableAppBar extends StatefulWidget implements PreferredSizeWidget {
-  /// 正常模式下显示的标题
   final String title;
-
-  /// 是否处于搜索模式
   final bool isSearchMode;
-
-  /// 点击搜索按钮时的回调
   final VoidCallback onSearchPressed;
-
-  /// 点击关闭搜索按钮时的回调
   final VoidCallback onCloseSearch;
-
-  /// 提交搜索时的回调
   final ValueChanged<String> onSearch;
-
-  /// 搜索框文字变化时的回调
   final ValueChanged<String>? onSearchChanged;
-
-  /// 点击过滤器按钮时的回调
   final VoidCallback? onFilterPressed;
-
-  /// 是否显示过滤器按钮
   final bool showFilterButton;
-
-  /// 过滤器是否激活（显示指示点）
   final bool filterActive;
-
-  /// 搜索框的初始值
   final String? initialSearchText;
-
-  /// 搜索框提示文字
   final String searchHint;
-
-  /// 返回按钮回调（为 null 则使用默认返回逻辑）
   final VoidCallback? onBackPressed;
+
+  /// AppBar 底部区域（如 TabBar / 筛选条），会自动纳入 [preferredSize]。
+  final PreferredSizeWidget? bottom;
+
+  /// 附加在默认搜索/筛选按钮之后的右侧操作按钮列表。
+  final List<Widget> trailingActions;
+
+  /// 搜索模式下是否在右侧显示显式“提交搜索”按钮。
+  final bool showSubmitSearchButton;
+
+  /// 搜索模式下可选的自定义提交 tooltip；为空时使用本地化默认文案。
+  final String? submitSearchTooltip;
+
+  /// 可选的外部搜索控制器。
+  final TextEditingController? controller;
+
+  /// 可选的外部焦点节点。
+  final FocusNode? focusNode;
 
   const SearchableAppBar({
     super.key,
@@ -54,27 +53,39 @@ class SearchableAppBar extends StatefulWidget implements PreferredSizeWidget {
     this.initialSearchText,
     this.searchHint = '',
     this.onBackPressed,
+    this.bottom,
+    this.trailingActions = const <Widget>[],
+    this.showSubmitSearchButton = true,
+    this.submitSearchTooltip,
+    this.controller,
+    this.focusNode,
   });
 
   @override
   State<SearchableAppBar> createState() => _SearchableAppBarState();
 
   @override
-  Size get preferredSize => const Size.fromHeight(kToolbarHeight);
+  Size get preferredSize =>
+      Size.fromHeight(kToolbarHeight + (bottom?.preferredSize.height ?? 0.0));
 }
 
 class _SearchableAppBarState extends State<SearchableAppBar>
     with SingleTickerProviderStateMixin {
   late TextEditingController _searchController;
+  late bool _ownsController;
   late FocusNode _focusNode;
+  late bool _ownsFocusNode;
   late AnimationController _animationController;
   late Animation<double> _animation;
 
   @override
   void initState() {
     super.initState();
-    _searchController = TextEditingController(text: widget.initialSearchText);
-    _focusNode = FocusNode();
+    _ownsController = widget.controller == null;
+    _searchController =
+        widget.controller ?? TextEditingController(text: widget.initialSearchText);
+    _ownsFocusNode = widget.focusNode == null;
+    _focusNode = widget.focusNode ?? FocusNode();
     _animationController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 200),
@@ -87,7 +98,7 @@ class _SearchableAppBarState extends State<SearchableAppBar>
     if (widget.isSearchMode) {
       _animationController.value = 1.0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _focusNode.requestFocus();
+        if (mounted) _focusNode.requestFocus();
       });
     }
   }
@@ -99,7 +110,7 @@ class _SearchableAppBarState extends State<SearchableAppBar>
       if (widget.isSearchMode) {
         _animationController.forward();
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          _focusNode.requestFocus();
+          if (mounted) _focusNode.requestFocus();
         });
       } else {
         _animationController.reverse();
@@ -111,8 +122,12 @@ class _SearchableAppBarState extends State<SearchableAppBar>
 
   @override
   void dispose() {
-    _searchController.dispose();
-    _focusNode.dispose();
+    if (_ownsController) {
+      _searchController.dispose();
+    }
+    if (_ownsFocusNode) {
+      _focusNode.dispose();
+    }
     _animationController.dispose();
     super.dispose();
   }
@@ -155,43 +170,52 @@ class _SearchableAppBarState extends State<SearchableAppBar>
           }
           return Opacity(
             opacity: _animation.value,
-            child: TextField(
-              controller: _searchController,
-              focusNode: _focusNode,
-              onSubmitted: _handleSubmit,
-              onChanged: widget.onSearchChanged,
-              textInputAction: TextInputAction.search,
-              textAlignVertical: TextAlignVertical.center,
-              style: theme.textTheme.bodyLarge,
-              decoration: InputDecoration(
-                hintText: widget.searchHint.isEmpty
-                    ? context.l10n.common_searchHint
-                    : widget.searchHint,
-                border: InputBorder.none,
-                isDense: true,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 12,
-                ),
-                suffixIcon: _searchController.text.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.close, size: 20),
-                        onPressed: _handleClear,
-                      )
-                    : null,
-              ),
+            child: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _searchController,
+              builder: (context, value, _) {
+                return TextField(
+                  controller: _searchController,
+                  focusNode: _focusNode,
+                  onSubmitted: _handleSubmit,
+                  onChanged: widget.onSearchChanged,
+                  textInputAction: TextInputAction.search,
+                  textAlignVertical: TextAlignVertical.center,
+                  style: theme.textTheme.bodyLarge,
+                  decoration: InputDecoration(
+                    hintText: widget.searchHint.isEmpty
+                        ? context.l10n.common_searchHint
+                        : widget.searchHint,
+                    border: InputBorder.none,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 12,
+                    ),
+                    suffixIcon: value.text.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.close, size: 20),
+                            onPressed: _handleClear,
+                          )
+                        : null,
+                  ),
+                );
+              },
             ),
           );
         },
       ),
       actions: widget.isSearchMode
           ? [
-              IconButton(
-                icon: const Icon(Icons.search),
-                onPressed: () => _handleSubmit(_searchController.text),
-                tooltip: context.l10n.common_search,
-              ),
+              if (widget.showSubmitSearchButton)
+                IconButton(
+                  icon: const Icon(Icons.search),
+                  onPressed: () => _handleSubmit(_searchController.text),
+                  tooltip:
+                      widget.submitSearchTooltip ??
+                      context.l10n.shellMotionUx_searchSubmitTooltip,
+                ),
               if (widget.showFilterButton) _buildFilterButton(theme),
+              ...widget.trailingActions,
             ]
           : [
               IconButton(
@@ -200,7 +224,9 @@ class _SearchableAppBarState extends State<SearchableAppBar>
                 tooltip: context.l10n.common_search,
               ),
               if (widget.showFilterButton) _buildFilterButton(theme),
+              ...widget.trailingActions,
             ],
+      bottom: widget.bottom,
     );
   }
 

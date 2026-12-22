@@ -1,3 +1,4 @@
+import 'package:m3e_ui/m3e_ui.dart' show UiShapesContext;
 import 'package:material_ui/material_ui.dart';
 
 /// 骨架屏容器
@@ -16,7 +17,22 @@ import 'package:material_ui/material_ui.dart';
 class Skeleton extends StatefulWidget {
   final Widget child;
 
-  const Skeleton({required this.child, super.key});
+  /// 是否循环播放 shimmer；设为 false 时仅播放一次（若 [animate] 为 true）。
+  final bool repeat;
+
+  /// 是否启用 shimmer 动画；设为 false 时完全静态渲染，零 ticker 开销。
+  final bool animate;
+
+  /// 单次 shimmer 扫过周期。
+  final Duration period;
+
+  const Skeleton({
+    required this.child,
+    this.repeat = true,
+    this.animate = true,
+    this.period = const Duration(milliseconds: 1200),
+    super.key,
+  });
 
   @override
   State<Skeleton> createState() => _SkeletonState();
@@ -26,7 +42,6 @@ class _SkeletonState extends State<Skeleton> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    // 使用更明显的渐变效果
     // 注意：不能使用 Colors.transparent（它是透明黑色 0x00000000），
     // 否则在浅色模式下与 surface 背景色混合时会产生黑色扫描效果
     final transparentSurface = theme.colorScheme.surface.withAlpha(0);
@@ -43,9 +58,17 @@ class _SkeletonState extends State<Skeleton> {
       tileMode: TileMode.clamp,
     );
 
-    return _Shimmer(
-      linearGradient: shimmerGradient,
-      child: _ShimmerLoading(isLoading: true, child: widget.child),
+    if (!widget.animate) {
+      return RepaintBoundary(child: widget.child);
+    }
+
+    return RepaintBoundary(
+      child: _Shimmer(
+        linearGradient: shimmerGradient,
+        repeat: widget.repeat,
+        period: widget.period,
+        child: _ShimmerLoading(isLoading: true, child: widget.child),
+      ),
     );
   }
 }
@@ -56,9 +79,16 @@ class _Shimmer extends StatefulWidget {
     return context.findAncestorStateOfType<_ShimmerState>();
   }
 
-  const _Shimmer({required this.linearGradient, this.child});
+  const _Shimmer({
+    required this.linearGradient,
+    required this.repeat,
+    required this.period,
+    this.child,
+  });
 
   final LinearGradient linearGradient;
+  final bool repeat;
+  final Duration period;
   final Widget? child;
 
   @override
@@ -72,8 +102,28 @@ class _ShimmerState extends State<_Shimmer>
   @override
   void initState() {
     super.initState();
-    _shimmerController = AnimationController.unbounded(vsync: this)
-      ..repeat(min: -0.5, max: 1.5, period: const Duration(milliseconds: 1200));
+    _shimmerController = AnimationController.unbounded(vsync: this);
+    _startAnimation();
+  }
+
+  @override
+  void didUpdateWidget(covariant _Shimmer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.repeat != widget.repeat ||
+        oldWidget.period != widget.period) {
+      _shimmerController.stop();
+      _startAnimation();
+    }
+  }
+
+  void _startAnimation() {
+    if (widget.repeat) {
+      _shimmerController.repeat(min: -0.5, max: 1.5, period: widget.period);
+    } else {
+      _shimmerController
+        ..value = -0.5
+        ..animateTo(1.5, duration: widget.period, curve: Curves.linear);
+    }
   }
 
   @override
@@ -125,7 +175,7 @@ class _SlidingGradientTransform extends GradientTransform {
   }
 }
 
-/// ShimmerLoading 包装器
+/// ShimmerLoading 包装器（通过 RepaintBoundary 隔离重绘范围）
 class _ShimmerLoading extends StatefulWidget {
   const _ShimmerLoading({required this.isLoading, required this.child});
 
@@ -142,13 +192,9 @@ class _ShimmerLoadingState extends State<_ShimmerLoading> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_shimmerChanges != null) {
-      _shimmerChanges!.removeListener(_onShimmerChange);
-    }
+    _shimmerChanges?.removeListener(_onShimmerChange);
     _shimmerChanges = _Shimmer.of(context)?.shimmerChanges;
-    if (_shimmerChanges != null) {
-      _shimmerChanges!.addListener(_onShimmerChange);
-    }
+    _shimmerChanges?.addListener(_onShimmerChange);
   }
 
   @override
@@ -158,7 +204,7 @@ class _ShimmerLoadingState extends State<_ShimmerLoading> {
   }
 
   void _onShimmerChange() {
-    if (widget.isLoading) {
+    if (widget.isLoading && mounted) {
       setState(() {});
     }
   }
@@ -188,47 +234,55 @@ class _ShimmerLoadingState extends State<_ShimmerLoading> {
       descendant: renderBox,
     );
 
-    return ShaderMask(
-      blendMode: BlendMode.srcATop,
-      shaderCallback: (bounds) {
-        return gradient.createShader(
-          Rect.fromLTWH(
-            -offsetWithinShimmer.dx,
-            -offsetWithinShimmer.dy,
-            shimmerSize.width,
-            shimmerSize.height,
-          ),
-        );
-      },
-      child: widget.child,
+    return RepaintBoundary(
+      child: ShaderMask(
+        blendMode: BlendMode.srcATop,
+        shaderCallback: (bounds) {
+          return gradient.createShader(
+            Rect.fromLTWH(
+              -offsetWithinShimmer.dx,
+              -offsetWithinShimmer.dy,
+              shimmerSize.width,
+              shimmerSize.height,
+            ),
+          );
+        },
+        child: widget.child,
+      ),
     );
   }
 }
 
-/// 骨架屏占位框
+/// 骨架屏占位框（随主题 [UiShapes] 自动使用超椭圆圆角）
 ///
-/// 这是一个简单的占位框，需要配合 [Skeleton] 使用
+/// 需要配合 [Skeleton] 使用。
 class SkeletonBox extends StatelessWidget {
   final double? width;
   final double height;
   final double borderRadius;
+
+  /// 可选的自定义圆角（传入后优先于 [borderRadius]）
+  final BorderRadius? customBorderRadius;
 
   const SkeletonBox({
     super.key,
     this.width,
     required this.height,
     this.borderRadius = 4,
+    this.customBorderRadius,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final resolvedRadius =
+        customBorderRadius ?? context.shapes.borderRadius(borderRadius);
     return Container(
       width: width,
       height: height,
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: theme.colorScheme.surfaceContainerHighest.withAlpha(100),
-        borderRadius: BorderRadius.circular(borderRadius),
+        shape: RoundedSuperellipseBorder(borderRadius: resolvedRadius),
       ),
     );
   }

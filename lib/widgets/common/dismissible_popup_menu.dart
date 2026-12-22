@@ -1,22 +1,18 @@
-import 'dart:ui';
-
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
+import 'package:m3e_ui/m3e_ui.dart' show UiShapesContext;
+import 'package:material_ui/material_ui.dart';
 
-// ============================================================
-// 以下常量和私有类复制自 Flutter popup_menu.dart，
-// 因为内部类 (_PopupMenuRoute 等) 不可访问，必须复制才能自定义 barrier 行为。
-// ============================================================
+import 'popup_menu_morph.dart';
 
-const Duration _kMenuDuration = Duration(milliseconds: 300);
+export 'popup_menu_morph.dart' show MenuQuickAction, PopupMenuSubpanel;
+
+const Duration _kMenuDuration = Duration(milliseconds: 280);
 const double _kMenuCloseIntervalEnd = 2.0 / 3.0;
 const double _kMenuMaxWidth = 5.0 * _kMenuWidthStep;
 const double _kMenuMinWidth = 2.0 * _kMenuWidthStep;
 const double _kMenuWidthStep = 56.0;
 const double _kMenuScreenPadding = 8.0;
-
-// ------ _MenuItem / _RenderMenuItem ------
 
 class _MenuItem extends SingleChildRenderObjectWidget {
   const _MenuItem({required this.onLayout, required super.child});
@@ -59,8 +55,6 @@ class _RenderMenuItem extends RenderShiftedBox {
   }
 }
 
-// ------ _PopupMenu widget ------
-
 class _PopupMenu<T> extends StatefulWidget {
   const _PopupMenu({
     super.key,
@@ -69,6 +63,9 @@ class _PopupMenu<T> extends StatefulWidget {
     required this.semanticLabel,
     this.constraints,
     required this.clipBehavior,
+    this.quickActions = const <MenuQuickAction>[],
+    this.header,
+    this.springMorph = true,
   });
 
   final List<GlobalKey> itemKeys;
@@ -76,6 +73,9 @@ class _PopupMenu<T> extends StatefulWidget {
   final String? semanticLabel;
   final BoxConstraints? constraints;
   final Clip clipBehavior;
+  final List<MenuQuickAction> quickActions;
+  final Widget? header;
+  final bool springMorph;
 
   @override
   State<_PopupMenu<T>> createState() => _PopupMenuState<T>();
@@ -83,6 +83,7 @@ class _PopupMenu<T> extends StatefulWidget {
 
 class _PopupMenuState<T> extends State<_PopupMenu<T>> {
   List<CurvedAnimation> _opacities = const <CurvedAnimation>[];
+  PopupMenuSubpanel? _activeSubpanel;
 
   @override
   void initState() {
@@ -106,11 +107,11 @@ class _PopupMenuState<T> extends State<_PopupMenu<T>> {
     final List<CurvedAnimation> newOpacities = <CurvedAnimation>[];
     final double unit = 1.0 / (widget.route.items.length + 1.5);
     for (int i = 0; i < widget.route.items.length; i += 1) {
-      final double start = (i + 1) * unit;
+      final double start = (i + 0.5) * unit * 0.6;
       final double end = clampDouble(start + 1.5 * unit, 0.0, 1.0);
       final CurvedAnimation opacity = CurvedAnimation(
         parent: widget.route.animation!,
-        curve: Interval(start, end),
+        curve: Interval(start, end, curve: Curves.easeOut),
       );
       newOpacities.add(opacity);
     }
@@ -127,7 +128,6 @@ class _PopupMenuState<T> extends State<_PopupMenu<T>> {
 
   @override
   Widget build(BuildContext context) {
-    final double unit = 1.0 / (widget.route.items.length + 1.5);
     final List<Widget> children = <Widget>[];
     final ThemeData theme = Theme.of(context);
     final PopupMenuThemeData popupMenuTheme = PopupMenuTheme.of(context);
@@ -153,12 +153,27 @@ class _PopupMenuState<T> extends State<_PopupMenu<T>> {
       );
     }
 
-    final CurveTween opacity = CurveTween(
-      curve: const Interval(0.0, 1.0 / 3.0),
-    );
-    final CurveTween width = CurveTween(curve: Interval(0.0, unit));
-    final CurveTween height = CurveTween(
-      curve: Interval(0.0, unit * widget.route.items.length),
+    final mainBody = SingleChildScrollView(
+      padding:
+          widget.route.menuPadding ??
+          popupMenuTheme.menuPadding ??
+          const EdgeInsetsDirectional.symmetric(vertical: 6.0),
+      child: ListBody(
+        children: [
+          if (widget.header != null) ...[
+            widget.header!,
+            const Divider(height: 1),
+          ],
+          if (widget.quickActions.isNotEmpty) ...[
+            MenuQuickActionRow(
+              actions: widget.quickActions,
+              onActionInvoked: () => Navigator.of(context).pop(),
+            ),
+            const Divider(height: 1),
+          ],
+          ...children,
+        ],
+      ),
     );
 
     final Widget child = ConstrainedBox(
@@ -175,48 +190,79 @@ class _PopupMenuState<T> extends State<_PopupMenu<T>> {
           namesRoute: true,
           explicitChildNodes: true,
           label: widget.semanticLabel,
-          child: SingleChildScrollView(
-            padding:
-                widget.route.menuPadding ??
-                popupMenuTheme.menuPadding ??
-                const EdgeInsetsDirectional.symmetric(vertical: 8.0),
-            child: ListBody(children: children),
+          child: PopupMenuSubpanelScope(
+            openSubpanel: (subpanel) =>
+                setState(() => _activeSubpanel = subpanel),
+            closeSubpanel: () => setState(() => _activeSubpanel = null),
+            child: PopupMenuSubpanelHost(
+              mainContent: mainBody,
+              activeSubpanel: _activeSubpanel,
+              onCloseSubpanel: () => setState(() => _activeSubpanel = null),
+            ),
           ),
         ),
       ),
     );
 
+    final ShapeBorder shape =
+        widget.route.shape ??
+        popupMenuTheme.shape ??
+        RoundedSuperellipseBorder(
+          borderRadius: context.shapes.borderRadius(16),
+        );
+
+    final surface = Material(
+      shape: shape,
+      color: widget.route.color ?? popupMenuTheme.color,
+      clipBehavior: widget.clipBehavior == Clip.none
+          ? Clip.antiAlias
+          : widget.clipBehavior,
+      type: MaterialType.card,
+      elevation: widget.route.elevation ?? popupMenuTheme.elevation ?? 8.0,
+      shadowColor: widget.route.shadowColor ?? popupMenuTheme.shadowColor,
+      surfaceTintColor:
+          widget.route.surfaceTintColor ?? popupMenuTheme.surfaceTintColor,
+      child: child,
+    );
+
+    if (widget.springMorph) {
+      final isRtl = Directionality.of(context) == TextDirection.rtl;
+      final anchorStart = widget.route.position.left < widget.route.position.right;
+      final alignment = anchorStart
+          ? (isRtl ? Alignment.topRight : Alignment.topLeft)
+          : (isRtl ? Alignment.topLeft : Alignment.topRight);
+      return PopupMenuMorphTransition(
+        animation: widget.route.animation!,
+        alignment: alignment,
+        child: surface,
+      );
+    }
+
+    final double unit = 1.0 / (widget.route.items.length + 1.5);
+    final CurveTween opacity = CurveTween(
+      curve: const Interval(0.0, 1.0 / 3.0),
+    );
+    final CurveTween width = CurveTween(curve: Interval(0.0, unit));
+    final CurveTween height = CurveTween(
+      curve: Interval(0.0, unit * widget.route.items.length),
+    );
+
     return AnimatedBuilder(
       animation: widget.route.animation!,
-      builder: (BuildContext context, Widget? child) {
+      builder: (BuildContext context, Widget? _) {
         return FadeTransition(
           opacity: opacity.animate(widget.route.animation!),
-          child: Material(
-            shape: widget.route.shape ?? popupMenuTheme.shape,
-            color: widget.route.color ?? popupMenuTheme.color,
-            clipBehavior: widget.clipBehavior,
-            type: MaterialType.card,
-            elevation:
-                widget.route.elevation ?? popupMenuTheme.elevation ?? 8.0,
-            shadowColor: widget.route.shadowColor ?? popupMenuTheme.shadowColor,
-            surfaceTintColor:
-                widget.route.surfaceTintColor ??
-                popupMenuTheme.surfaceTintColor,
-            child: Align(
-              alignment: AlignmentDirectional.topEnd,
-              widthFactor: width.evaluate(widget.route.animation!),
-              heightFactor: height.evaluate(widget.route.animation!),
-              child: child,
-            ),
+          child: Align(
+            alignment: AlignmentDirectional.topEnd,
+            widthFactor: width.evaluate(widget.route.animation!),
+            heightFactor: height.evaluate(widget.route.animation!),
+            child: surface,
           ),
         );
       },
-      child: child,
     );
   }
 }
-
-// ------ _PopupMenuRouteLayout ------
 
 class _PopupMenuRouteLayout extends SingleChildLayoutDelegate {
   _PopupMenuRouteLayout(
@@ -312,10 +358,6 @@ class _PopupMenuRouteLayout extends SingleChildLayoutDelegate {
   }
 }
 
-// ============================================================
-// 自定义 Route：barrier 支持滑动关闭
-// ============================================================
-
 class _SwipeDismissiblePopupRoute<T> extends PopupRoute<T> {
   _SwipeDismissiblePopupRoute({
     required this.position,
@@ -333,6 +375,9 @@ class _SwipeDismissiblePopupRoute<T> extends PopupRoute<T> {
     required this.capturedThemes,
     this.constraints,
     required this.clipBehavior,
+    this.quickActions = const <MenuQuickAction>[],
+    this.header,
+    this.springMorph = true,
     super.settings,
     this.popUpAnimationStyle,
   }) : itemSizes = List<Size?>.filled(items.length, null),
@@ -353,6 +398,9 @@ class _SwipeDismissiblePopupRoute<T> extends PopupRoute<T> {
   final CapturedThemes capturedThemes;
   final BoxConstraints? constraints;
   final Clip clipBehavior;
+  final List<MenuQuickAction> quickActions;
+  final Widget? header;
+  final bool springMorph;
   final AnimationStyle? popUpAnimationStyle;
 
   CurvedAnimation? _animation;
@@ -375,7 +423,6 @@ class _SwipeDismissiblePopupRoute<T> extends PopupRoute<T> {
   Duration get transitionDuration =>
       popUpAnimationStyle?.duration ?? _kMenuDuration;
 
-  // 关键：禁用框架自带的 barrier，改由 buildPage 中自行处理
   @override
   bool get barrierDismissible => false;
 
@@ -410,6 +457,9 @@ class _SwipeDismissiblePopupRoute<T> extends PopupRoute<T> {
       semanticLabel: semanticLabel,
       constraints: constraints,
       clipBehavior: clipBehavior,
+      quickActions: quickActions,
+      header: header,
+      springMorph: springMorph,
     );
 
     final MediaQueryData mediaQuery = MediaQuery.of(context);
@@ -424,9 +474,7 @@ class _SwipeDismissiblePopupRoute<T> extends PopupRoute<T> {
         builder: (context) {
           return Stack(
             children: [
-              // 底层：自定义 barrier（可响应 tap 和垂直滑动）
               _SwipeBarrier(onDismiss: () => Navigator.of(context).pop()),
-              // 上层：菜单内容（优先接收手势事件）
               LayoutBuilder(
                 builder: (BuildContext context, BoxConstraints constraints) {
                   return CustomSingleChildLayout(
@@ -456,10 +504,6 @@ class _SwipeDismissiblePopupRoute<T> extends PopupRoute<T> {
   }
 }
 
-/// 自定义 barrier：支持点击和垂直滑动关闭。
-///
-/// 在 [Stack] 中处于菜单内容的 **下层**，所以当手指在菜单上时，
-/// 菜单内容会优先接收事件，此 barrier 不会响应。
 class _SwipeBarrier extends StatefulWidget {
   const _SwipeBarrier({required this.onDismiss});
   final VoidCallback onDismiss;
@@ -499,14 +543,7 @@ class _SwipeBarrierState extends State<_SwipeBarrier> {
   }
 }
 
-// ============================================================
-// 公开 API
-// ============================================================
-
-/// 显示支持滑动空白区域关闭的弹出菜单。
-///
-/// 功能与 [showMenu] 一致，但弹出菜单外的空白区域（barrier）
-/// 除了支持点击关闭外，还支持垂直滑动关闭。
+/// 显示支持滑动空白区域关闭与弹簧形变的弹出菜单。
 Future<T?> showSwipeDismissibleMenu<T>({
   required BuildContext context,
   required RelativeRect position,
@@ -525,8 +562,11 @@ Future<T?> showSwipeDismissibleMenu<T>({
   RouteSettings? routeSettings,
   AnimationStyle? popUpAnimationStyle,
   bool? requestFocus,
+  List<MenuQuickAction> quickActions = const <MenuQuickAction>[],
+  Widget? header,
+  bool springMorph = true,
 }) {
-  assert(items.isNotEmpty);
+  assert(items.isNotEmpty || quickActions.isNotEmpty);
 
   switch (Theme.of(context).platform) {
     case TargetPlatform.iOS:
@@ -567,16 +607,16 @@ Future<T?> showSwipeDismissibleMenu<T>({
       ),
       constraints: constraints,
       clipBehavior: clipBehavior,
+      quickActions: quickActions,
+      header: header,
+      springMorph: springMorph,
       settings: routeSettings,
       popUpAnimationStyle: popUpAnimationStyle,
     ),
   );
 }
 
-/// 支持滑动空白区域关闭的 PopupMenuButton。
-///
-/// 在原生 [PopupMenuButton] 基础上，额外支持在 barrier（菜单外的空白区域）
-/// 上进行垂直滑动来关闭菜单，改善移动端体验。
+/// 支持滑动空白区域关闭与弹簧形变的 PopupMenuButton。
 class SwipeDismissiblePopupMenuButton<T> extends StatefulWidget {
   const SwipeDismissiblePopupMenuButton({
     super.key,
@@ -610,6 +650,9 @@ class SwipeDismissiblePopupMenuButton<T> extends StatefulWidget {
     this.routeSettings,
     this.style,
     this.requestFocus,
+    this.quickActions = const <MenuQuickAction>[],
+    this.header,
+    this.springMorph = true,
   }) : assert(
          !(child != null && icon != null),
          'You can only pass [child] or [icon], not both.',
@@ -645,6 +688,9 @@ class SwipeDismissiblePopupMenuButton<T> extends StatefulWidget {
   final RouteSettings? routeSettings;
   final ButtonStyle? style;
   final bool? requestFocus;
+  final List<MenuQuickAction> quickActions;
+  final Widget? header;
+  final bool springMorph;
 
   @override
   State<SwipeDismissiblePopupMenuButton<T>> createState() =>
@@ -689,7 +735,7 @@ class _SwipeDismissiblePopupMenuButtonState<T>
     );
 
     final List<PopupMenuEntry<T>> items = widget.itemBuilder(context);
-    if (items.isEmpty) return;
+    if (items.isEmpty && widget.quickActions.isEmpty) return;
 
     widget.onOpened?.call();
 
@@ -710,6 +756,9 @@ class _SwipeDismissiblePopupMenuButtonState<T>
       popUpAnimationStyle: widget.popUpAnimationStyle,
       routeSettings: widget.routeSettings,
       requestFocus: widget.requestFocus,
+      quickActions: widget.quickActions,
+      header: widget.header,
+      springMorph: widget.springMorph,
     ).then<void>((T? newValue) {
       if (!mounted) return;
       if (newValue == null) {

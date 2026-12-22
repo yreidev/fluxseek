@@ -1,0 +1,17 @@
+{
+  "@@locale": "en",
+  "shellMotionUx_bottomNavAppearanceGroup": "Appearance",
+  "shellMotionUx_bottomNavLabelless": "Icon-only bottom bar",
+  "shellMotionUx_bottomNavLabellessDesc": "Hide bottom bar labels and compact height to 56dp",
+  "shellMotionUx_bottomNavFloating": "Floating pill bar",
+  "shellMotionUx_bottomNavFloatingDesc": "Float the bar above content; falls back to solid surface when blur is off",
+  "shellMotionUx_errorNetworkSettings": "Network settings",
+  "shellMotionUx_errorVerifyCf": "Verify manually",
+  "shellMotionUx_errorVerifyingCf": "Opening verification…",
+  "shellMotionUx_searchSubmitTooltip": "Submit search",
+  "shellMotionUx_menuBack": "Back",
+  "shellMotionUx_sheetClose": "Close",
+  "shellMotionUx_downloadComplete": "Download complete",
+  "shellMotionUx_downloadFailed": "Download failed",
+  "shellMotionUx_paneBack": "Previous pane"
+}

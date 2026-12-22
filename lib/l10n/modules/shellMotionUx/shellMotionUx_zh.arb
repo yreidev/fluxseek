@@ -1,0 +1,17 @@
+{
+  "@@locale": "zh",
+  "shellMotionUx_bottomNavAppearanceGroup": "外观",
+  "shellMotionUx_bottomNavLabelless": "无文字底栏",
+  "shellMotionUx_bottomNavLabellessDesc": "隐藏底栏文字标签，收窄至 56dp 高度",
+  "shellMotionUx_bottomNavFloating": "悬浮胶囊底栏",
+  "shellMotionUx_bottomNavFloatingDesc": "底栏悬浮在内容上方，关闭模糊时自动使用实色降级",
+  "shellMotionUx_errorNetworkSettings": "网络设置",
+  "shellMotionUx_errorVerifyCf": "手动验证",
+  "shellMotionUx_errorVerifyingCf": "正在打开安全验证…",
+  "shellMotionUx_searchSubmitTooltip": "提交搜索",
+  "shellMotionUx_menuBack": "返回",
+  "shellMotionUx_sheetClose": "关闭",
+  "shellMotionUx_downloadComplete": "下载完成",
+  "shellMotionUx_downloadFailed": "下载失败",
+  "shellMotionUx_paneBack": "返回上一栏"
+}

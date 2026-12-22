@@ -1,0 +1,17 @@
+{
+  "@@locale": "zh_HK",
+  "shellMotionUx_bottomNavAppearanceGroup": "外觀",
+  "shellMotionUx_bottomNavLabelless": "無文字底欄",
+  "shellMotionUx_bottomNavLabellessDesc": "隱藏底欄文字標籤，收窄至 56dp 高度",
+  "shellMotionUx_bottomNavFloating": "懸浮膠囊底欄",
+  "shellMotionUx_bottomNavFloatingDesc": "底欄懸浮於內容上方，關閉模糊時自動使用實色降級",
+  "shellMotionUx_errorNetworkSettings": "網路設定",
+  "shellMotionUx_errorVerifyCf": "手動驗證",
+  "shellMotionUx_errorVerifyingCf": "正在開啟安全驗證…",
+  "shellMotionUx_searchSubmitTooltip": "提交搜尋",
+  "shellMotionUx_menuBack": "返回",
+  "shellMotionUx_sheetClose": "關閉",
+  "shellMotionUx_downloadComplete": "下載完成",
+  "shellMotionUx_downloadFailed": "下載失敗",
+  "shellMotionUx_paneBack": "返回上一欄"
+}
