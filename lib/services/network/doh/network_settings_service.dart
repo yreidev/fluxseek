@@ -90,27 +90,42 @@ class NetworkSettingsService {
   bool get wasRunningBeforeApply => false;
   bool get pendingStart => false;
 
+  @visibleForTesting
+  static const String legacyCleanupDoneKey = 'doh_legacy_prefs_cleaned_v1';
+
+  @visibleForTesting
+  static const List<String> legacyPrefKeys = [
+    'doh_enabled',
+    'doh_selected',
+    'doh_custom',
+    'doh_proxy_port',
+    'doh_prefer_ipv6',
+    'doh_server_ip',
+    'doh_ech_server',
+    'doh_gateway_enabled',
+    'doh_multi_ip',
+    'cert_use_per_device',
+    'per_device_cert_installed',
+    'vpn_auto_toggle_enabled',
+    'vpn_auto_toggle_suppressed_doh',
+    'vpn_auto_toggle_suppressed_proxy',
+  ];
+
   Future<void> initialize(SharedPreferences prefs) async {
-    // DoH 能力已移除，无需初始化
-    // 清理遗留的 SharedPreferences 键，避免堆积
-    for (final key in const [
-      'doh_enabled',
-      'doh_selected',
-      'doh_custom',
-      'doh_proxy_port',
-      'doh_prefer_ipv6',
-      'doh_server_ip',
-      'doh_ech_server',
-      'doh_gateway_enabled',
-      'doh_multi_ip',
-      'cert_use_per_device',
-      'per_device_cert_installed',
-      'vpn_auto_toggle_enabled',
-      'vpn_auto_toggle_suppressed_doh',
-      'vpn_auto_toggle_suppressed_proxy',
-    ]) {
-      await prefs.remove(key);
+    // DoH 能力已移除，通过一次性迁移标记仅清理遗留 SharedPreferences 键一次，
+    // 避免每次冷启动执行 14 次串行写盘。
+    if (prefs.getBool(legacyCleanupDoneKey) == true) {
+      return;
     }
+
+    final existingKeys = <String>[
+      for (final key in legacyPrefKeys)
+        if (prefs.containsKey(key)) key,
+    ];
+    if (existingKeys.isNotEmpty) {
+      await Future.wait(existingKeys.map(prefs.remove));
+    }
+    await prefs.setBool(legacyCleanupDoneKey, true);
   }
 
   /// 保留解析接口：当前始终返回空（系统 DNS）

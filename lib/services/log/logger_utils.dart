@@ -1,8 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../constants.dart';
 import '../network/adapters/cronet_fallback_service.dart';
@@ -271,35 +274,147 @@ class LoggerUtils {
     return file.readAsString();
   }
 
-  /// 清理 14 天前的过期条目
-  static Future<void> cleanExpiredLogs() async {
-    final file = await getLogFile();
-    if (!file.existsSync()) return;
+  /// 每日去重标记键：同一天内避免重复解析/重写日志文件
+  @visibleForTesting
+  static const String lastCleanedDateKey = 'app_log_last_cleaned_date';
 
-    final content = await file.readAsString();
-    if (content.trim().isEmpty) return;
+  /// 小于该阈值的日志文件跳过后台 Isolate 清理（默认 16 KiB）
+  static const int _minCleanSizeBytes = 16 * 1024;
 
-    final lines = content.trim().split('\n');
-    final now = DateTime.now();
-    final retained = <String>[];
-
-    for (final line in lines) {
-      if (line.trim().isEmpty) continue;
+  /// 清理 14 天前的过期条目。
+  ///
+  /// - 同一自然日已清理过时直接跳过（除非 [force] 为 `true`）
+  /// - 文件不存在或体积过小（`< minBytesThreshold`）时跳过 Isolate 派生
+  /// - 实际 JSONL 逐行解码与过期过滤全部卸载到 `Isolate.run`，避免阻塞主 Isolate
+  static Future<void> cleanExpiredLogs({
+    SharedPreferences? prefs,
+    File? logFile,
+    bool force = false,
+    int minBytesThreshold = _minCleanSizeBytes,
+  }) async {
+    SharedPreferences? resolvedPrefs = prefs;
+    if (resolvedPrefs == null) {
       try {
-        final json = jsonDecode(line) as Map<String, dynamic>;
-        final timestamp = json['timestamp'] as String?;
-        if (timestamp != null) {
-          final time = DateTime.tryParse(timestamp);
-          if (time != null && now.difference(time).inDays < _expireDays) {
-            retained.add(line);
+        resolvedPrefs = await SharedPreferences.getInstance();
+      } catch (_) {}
+    }
+
+    final now = DateTime.now();
+    final today = _formatDate(now);
+    if (!force && resolvedPrefs?.getString(lastCleanedDateKey) == today) {
+      return;
+    }
+
+    final file = logFile ?? await getLogFile();
+    if (!await file.exists()) {
+      await _recordCleanedDate(resolvedPrefs, today);
+      return;
+    }
+
+    final fileSize = await file.length();
+    if (fileSize == 0 || (!force && fileSize < minBytesThreshold)) {
+      await _recordCleanedDate(resolvedPrefs, today);
+      return;
+    }
+
+    final filePath = file.path;
+    final nowMillis = now.millisecondsSinceEpoch;
+    final result = await Isolate.run(
+      () => _filterExpiredLogFile(filePath, nowMillis, _expireDays),
+    );
+
+    if (result != null && result.changed) {
+      String tail = '';
+      try {
+        final currentLength = await file.length();
+        if (currentLength > result.originalByteLength) {
+          final raf = await file.open();
+          try {
+            await raf.setPosition(result.originalByteLength);
+            final tailBytes = await raf.read(
+              currentLength - result.originalByteLength,
+            );
+            tail = utf8.decode(tailBytes, allowMalformed: true);
+          } finally {
+            await raf.close();
+          }
+        }
+      } catch (_) {}
+
+      await file.writeAsString('${result.output}$tail');
+    }
+
+    await _recordCleanedDate(resolvedPrefs, today);
+  }
+
+  static String _formatDate(DateTime dt) {
+    final month = dt.month.toString().padLeft(2, '0');
+    final day = dt.day.toString().padLeft(2, '0');
+    return '${dt.year}-$month-$day';
+  }
+
+  static Future<void> _recordCleanedDate(
+    SharedPreferences? prefs,
+    String date,
+  ) async {
+    try {
+      await prefs?.setString(lastCleanedDateKey, date);
+    } catch (_) {}
+  }
+
+  static _CleanLogResult? _filterExpiredLogFile(
+    String path,
+    int nowMillis,
+    int expireDays,
+  ) {
+    final file = File(path);
+    if (!file.existsSync()) return null;
+    final bytes = file.readAsBytesSync();
+    if (bytes.isEmpty) return null;
+
+    final content = utf8.decode(bytes, allowMalformed: true);
+    if (content.trim().isEmpty) return null;
+
+    final lines = content.split('\n');
+    final now = DateTime.fromMillisecondsSinceEpoch(nowMillis);
+    final retained = <String>[];
+    var droppedAny = false;
+
+    for (final rawLine in lines) {
+      final line = rawLine.trim();
+      if (line.isEmpty) continue;
+      try {
+        final json = jsonDecode(line);
+        if (json is Map<String, dynamic>) {
+          final timestamp = json['timestamp'] as String?;
+          if (timestamp != null) {
+            final time = DateTime.tryParse(timestamp);
+            if (time != null && now.difference(time).inDays < expireDays) {
+              retained.add(line);
+              continue;
+            }
           }
         }
       } catch (_) {
         // 无法解析的行也丢弃
       }
+      droppedAny = true;
     }
 
-    await file.writeAsString('${retained.join('\n')}\n');
+    if (!droppedAny) {
+      return _CleanLogResult(
+        changed: false,
+        output: '',
+        originalByteLength: bytes.length,
+      );
+    }
+
+    final output = retained.isEmpty ? '' : '${retained.join('\n')}\n';
+    return _CleanLogResult(
+      changed: true,
+      output: output,
+      originalByteLength: bytes.length,
+    );
   }
 
   /// 清空日志
@@ -309,4 +424,16 @@ class LoggerUtils {
       await file.writeAsString('');
     }
   }
+}
+
+class _CleanLogResult {
+  const _CleanLogResult({
+    required this.changed,
+    required this.output,
+    required this.originalByteLength,
+  });
+
+  final bool changed;
+  final String output;
+  final int originalByteLength;
 }

@@ -36,8 +36,11 @@ class FontDownloadService extends ChangeNotifier {
   FontDownloadService({
     Dio? dio,
     Future<Directory> Function()? baseDirProvider,
+    Future<List<FontCatalogEntry>> Function()? catalogLoader,
+    this._fontLoader,
   }) : _dio = dio ?? Dio(),
-       _baseDirProvider = baseDirProvider ?? getApplicationSupportDirectory;
+       _baseDirProvider = baseDirProvider ?? getApplicationSupportDirectory,
+       _catalogLoader = catalogLoader ?? FontCatalog.load;
 
   static final FontDownloadService instance = FontDownloadService();
 
@@ -48,6 +51,8 @@ class FontDownloadService extends ChangeNotifier {
 
   final Dio _dio;
   final Future<Directory> Function() _baseDirProvider;
+  final Future<List<FontCatalogEntry>> Function() _catalogLoader;
+  final Future<void> Function(String family, Uint8List bytes)? _fontLoader;
 
   final Map<String, FontDownloadProgress> _activeDownloads = {};
   final Map<String, CancelToken> _cancelTokens = {};
@@ -55,14 +60,28 @@ class FontDownloadService extends ChangeNotifier {
   final Set<String> _installedIds = {};
 
   SharedPreferences? _prefs;
+  Directory? _cachedRootDir;
   String? _selectedBodyId;
   String? _selectedMonoId;
+  String? _activeBodyFontFamily;
+  String? _activeMonoFontFamily;
   FontSourceMode _sourceMode = FontSourceMode.auto;
   String _customTemplate = '';
   bool _initialized = false;
+  bool _activeFontsLoaded = false;
+  Future<void>? _activeFontsLoadFuture;
 
   String? get selectedBodyId => _selectedBodyId;
   String? get selectedMonoId => _selectedMonoId;
+
+  /// 当前已注册到引擎的正文字体族名（未选中或尚未加载完成时为 null，可直接接入 ThemeState）。
+  String? get activeBodyFontFamily => _activeBodyFontFamily;
+
+  /// 当前已注册到引擎的等宽字体族名（未选中或尚未加载完成时为 null，可直接接入 ThemeState）。
+  String? get activeMonoFontFamily => _activeMonoFontFamily;
+
+  bool get isInitialized => _initialized;
+  bool get activeFontsLoaded => _activeFontsLoaded;
   FontSourceMode get sourceMode => _sourceMode;
   String get customTemplate => _customTemplate;
   Set<String> get installedIds => Set.unmodifiable(_installedIds);
@@ -78,42 +97,146 @@ class FontDownloadService extends ChangeNotifier {
 
   FontDownloadProgress? progressFor(String fontId) => _activeDownloads[fontId];
 
+  /// 轻量元数据初始化（仅同步读取 SharedPreferences，零磁盘遍历、零 catalog 解析、零 TTF 读取）。
+  ///
+  /// 实际字体文件加载推迟到首帧后通过 [loadActiveFonts] 异步执行，避免阻塞 `runApp()`。
   Future<void> init({SharedPreferences? prefs}) async {
     if (_initialized && prefs == null) return;
     _prefs = prefs ?? _prefs ?? await SharedPreferences.getInstance();
+    final prevBodyId = _selectedBodyId;
+    final prevMonoId = _selectedMonoId;
     _selectedBodyId = _prefs!.getString(_bodyFontKey);
     _selectedMonoId = _prefs!.getString(_monoFontKey);
     _sourceMode = FontSourceMode.fromWire(_prefs!.getString(_sourceModeKey));
     _customTemplate = _prefs!.getString(_customSourceKey) ?? '';
-    await refreshInstalled();
+    if (_selectedBodyId == null || _selectedBodyId != prevBodyId) {
+      _activeBodyFontFamily = null;
+      _activeFontsLoaded = false;
+    }
+    if (_selectedMonoId == null || _selectedMonoId != prevMonoId) {
+      _activeMonoFontFamily = null;
+      _activeFontsLoaded = false;
+    }
     _initialized = true;
     notifyListeners();
   }
 
-  /// 获取字体根目录：`appSupportDir/fonts/`。
+  /// 首帧后异步按需加载当前选中的正文/等宽字体。
+  ///
+  /// - 未选中任何自定义字体时直接短路，不加载 `catalog.json` 也不访问磁盘。
+  /// - 仅读取并注册已选中的字体文件（25–60MB CJK TTF），不扫描未选中条目。
+  Future<void> loadActiveFonts() {
+    final inFlight = _activeFontsLoadFuture;
+    if (inFlight != null) return inFlight;
+    final future = _doLoadActiveFonts();
+    _activeFontsLoadFuture = future.whenComplete(() {
+      if (identical(_activeFontsLoadFuture, future)) {
+        _activeFontsLoadFuture = null;
+      }
+    });
+    return _activeFontsLoadFuture!;
+  }
+
+  Future<void> _doLoadActiveFonts() async {
+    if (!_initialized) {
+      await init();
+    }
+
+    final bodyId = _selectedBodyId;
+    final monoId = _selectedMonoId;
+    if (bodyId == null && monoId == null) {
+      final changed =
+          _activeBodyFontFamily != null || _activeMonoFontFamily != null;
+      _activeBodyFontFamily = null;
+      _activeMonoFontFamily = null;
+      _activeFontsLoaded = true;
+      if (changed) notifyListeners();
+      return;
+    }
+
+    final catalog = await _catalogLoader();
+    final root = await getFontsRootDir();
+    final targetIds = <String>{?bodyId, ?monoId};
+
+    String? resolvedBodyFamily;
+    String? resolvedMonoFamily;
+
+    for (final id in targetIds) {
+      final entry = FontCatalog.byId(catalog, id);
+      if (entry == null) continue;
+      final file = _fontFileInRoot(root, entry);
+      if (await file.exists() && await file.length() > 0) {
+        _installedIds.add(entry.id);
+        final loaded = await _loadFontIntoEngine(entry, file);
+        if (loaded) {
+          if (entry.id == _selectedBodyId) {
+            resolvedBodyFamily = entry.family;
+          }
+          if (entry.id == _selectedMonoId) {
+            resolvedMonoFamily = entry.family;
+          }
+        }
+      }
+    }
+
+    final changed =
+        _activeBodyFontFamily != resolvedBodyFamily ||
+        _activeMonoFontFamily != resolvedMonoFamily;
+    _activeBodyFontFamily = resolvedBodyFamily;
+    _activeMonoFontFamily = resolvedMonoFamily;
+    _activeFontsLoaded = true;
+    if (changed) {
+      notifyListeners();
+    }
+  }
+
+  /// 获取字体根目录：`appSupportDir/fonts/`（首次解析后缓存，避免重复走平台通道）。
   Future<Directory> getFontsRootDir() async {
+    final cached = _cachedRootDir;
+    if (cached != null) return cached;
     final base = await _baseDirProvider();
-    return Directory(p.join(base.path, 'fonts'));
+    final dir = Directory(p.join(base.path, 'fonts'));
+    _cachedRootDir = dir;
+    return dir;
+  }
+
+  File _fontFileInRoot(Directory root, FontCatalogEntry entry) {
+    return File(p.join(root.path, entry.id, entry.localFileName));
   }
 
   Future<File> _fontFileFor(FontCatalogEntry entry) async {
     final root = await getFontsRootDir();
-    return File(p.join(root.path, entry.id, entry.localFileName));
+    return _fontFileInRoot(root, entry);
   }
 
   /// 扫描磁盘更新已安装字体集合，并自动加载已选字体到 Flutter FontLoader。
   Future<void> refreshInstalled() async {
-    final catalog = await FontCatalog.load();
+    final catalog = await _catalogLoader();
+    final root = await getFontsRootDir();
     _installedIds.clear();
+    String? resolvedBodyFamily;
+    String? resolvedMonoFamily;
+
     for (final entry in catalog) {
-      final file = await _fontFileFor(entry);
+      final file = _fontFileInRoot(root, entry);
       if (await file.exists() && await file.length() > 0) {
         _installedIds.add(entry.id);
         if (entry.id == _selectedBodyId || entry.id == _selectedMonoId) {
-          await _loadFontIntoEngine(entry, file);
+          final loaded = await _loadFontIntoEngine(entry, file);
+          if (loaded) {
+            if (entry.id == _selectedBodyId) {
+              resolvedBodyFamily = entry.family;
+            }
+            if (entry.id == _selectedMonoId) {
+              resolvedMonoFamily = entry.family;
+            }
+          }
         }
       }
     }
+    _activeBodyFontFamily = resolvedBodyFamily;
+    _activeMonoFontFamily = resolvedMonoFamily;
+    _activeFontsLoaded = true;
     notifyListeners();
   }
 
@@ -230,8 +353,16 @@ class FontDownloadService extends ChangeNotifier {
             await tempFile.rename(targetFile.path);
           }
 
-          await _loadFontIntoEngine(entry, targetFile);
+          final loaded = await _loadFontIntoEngine(entry, targetFile);
           _installedIds.add(entry.id);
+          if (loaded) {
+            if (entry.id == _selectedBodyId) {
+              _activeBodyFontFamily = entry.family;
+            }
+            if (entry.id == _selectedMonoId) {
+              _activeMonoFontFamily = entry.family;
+            }
+          }
           return targetFile;
         } on DioException catch (e) {
           if (CancelToken.isCancel(e)) rethrow;
@@ -268,19 +399,25 @@ class FontDownloadService extends ChangeNotifier {
   Future<void> selectFont(FontSlot slot, String? fontId) async {
     final prefs = _prefs ?? await SharedPreferences.getInstance();
     _prefs = prefs;
+    String? resolvedFamily;
     if (fontId != null) {
-      final catalog = await FontCatalog.load();
+      final catalog = await _catalogLoader();
       final entry = FontCatalog.byId(catalog, fontId);
       if (entry != null) {
         final file = await _fontFileFor(entry);
-        if (await file.exists()) {
-          await _loadFontIntoEngine(entry, file);
+        if (await file.exists() && await file.length() > 0) {
+          _installedIds.add(entry.id);
+          final loaded = await _loadFontIntoEngine(entry, file);
+          if (loaded) {
+            resolvedFamily = entry.family;
+          }
         }
       }
     }
 
     if (slot == FontSlot.body) {
       _selectedBodyId = fontId;
+      _activeBodyFontFamily = resolvedFamily;
       if (fontId == null) {
         await prefs.remove(_bodyFontKey);
       } else {
@@ -288,6 +425,7 @@ class FontDownloadService extends ChangeNotifier {
       }
     } else {
       _selectedMonoId = fontId;
+      _activeMonoFontFamily = resolvedFamily;
       if (fontId == null) {
         await prefs.remove(_monoFontKey);
       } else {
@@ -342,21 +480,32 @@ class FontDownloadService extends ChangeNotifier {
 
   /// 解析当前已加载的正文 / 等宽 fontFamily 名称。
   String? activeFamilyFor(FontSlot slot, List<FontCatalogEntry> catalog) {
+    final active = slot == FontSlot.body
+        ? _activeBodyFontFamily
+        : _activeMonoFontFamily;
+    if (active != null) return active;
     final id = selectedIdFor(slot);
     if (id == null || !_installedIds.contains(id)) return null;
     return FontCatalog.byId(catalog, id)?.family;
   }
 
-  Future<void> _loadFontIntoEngine(FontCatalogEntry entry, File file) async {
-    if (_loadedFamilies.contains(entry.family)) return;
+  Future<bool> _loadFontIntoEngine(FontCatalogEntry entry, File file) async {
+    if (_loadedFamilies.contains(entry.family)) return true;
     try {
       final bytes = await file.readAsBytes();
-      final loader = FontLoader(entry.family);
-      loader.addFont(Future.value(ByteData.view(bytes.buffer)));
-      await loader.load();
+      final customLoader = _fontLoader;
+      if (customLoader != null) {
+        await customLoader(entry.family, bytes);
+      } else {
+        final loader = FontLoader(entry.family);
+        loader.addFont(Future.value(ByteData.view(bytes.buffer)));
+        await loader.load();
+      }
       _loadedFamilies.add(entry.family);
+      return true;
     } catch (e) {
       debugPrint('[FontDownloadService] FontLoader failed for ${entry.id}: $e');
+      return false;
     }
   }
 }

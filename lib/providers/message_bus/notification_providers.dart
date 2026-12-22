@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../constants.dart';
 import '../../l10n/s.dart';
 import '../../services/message_bus_service.dart';
 import '../../services/local_notification_service.dart';
@@ -8,6 +9,14 @@ import '../nodeseek_providers.dart';
 import 'models.dart';
 import 'message_bus_service_provider.dart';
 import 'topic_tracking_providers.dart';
+
+/// 判断给定站点 URL 是否为 NodeSeek 官方域名（无 Discourse MessageBus 接口）。
+@visibleForTesting
+bool isOfficialNodeSeekBaseUrl(String baseUrl) =>
+    Uri.tryParse(baseUrl)?.host == 'www.nodeseek.com';
+
+bool get _isOfficialNodeSeekHost =>
+    isOfficialNodeSeekBaseUrl(AppConstants.baseUrl);
 
 /// 通知计数 Notifier
 /// 优先使用 MessageBus 推送的计数，初始值从 currentUser 获取
@@ -67,6 +76,11 @@ class NotificationChannelNotifier extends Notifier<void> {
 
   @override
   void build() {
+    if (_isOfficialNodeSeekHost) {
+      debugPrint('[NotificationChannel] NodeSeek 非旧论坛接口，跳过 MessageBus 订阅');
+      return;
+    }
+
     // 确保 MessageBus 已 configure（域名配置），避免用主站域名轮询
     ref.watch(messageBusInitProvider);
     final messageBus = ref.watch(messageBusServiceProvider);
@@ -195,6 +209,11 @@ class NotificationAlertChannelNotifier extends Notifier<void> {
 
   @override
   void build() {
+    if (_isOfficialNodeSeekHost) {
+      debugPrint('[NotificationAlert] NodeSeek 非旧论坛接口，跳过 MessageBus 订阅');
+      return;
+    }
+
     // 确保 MessageBus 已 configure（域名配置），避免用主站域名轮询
     ref.watch(messageBusInitProvider);
     final messageBus = ref.watch(messageBusServiceProvider);

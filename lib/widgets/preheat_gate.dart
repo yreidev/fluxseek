@@ -59,24 +59,37 @@ class _PreheatGateState extends State<PreheatGate>
   String? _versionLabel;
 
   /// 480ms 退场编排：首页先垫在启动页下完成首帧构建，再执行 Logo 缩放冲出与底色淡出。
-  late final AnimationController _exitController;
+  /// 官方 NodeSeek 域名快路径跳过预热闪屏时为 null，避免分配无用 Ticker。
+  AnimationController? _exitController;
   bool _isReady = false;
   bool _showFailed = false;
   bool _exitDone = false;
+  bool _monitorsBound = false;
 
   _PreheatStatus _status = _PreheatStatus.idle;
   Timer? _connectingTimer;
   Timer? _slowTimer;
   StreamSubscription<bool>? _connectivitySub;
 
+  bool get _shouldBypassSplash =>
+      _isOfficialNodeSeekHost && !MigrationService.requiresRelogin;
+
   @override
   void initState() {
     super.initState();
+    // NodeSeek 官方域名且无需重新登录弹窗时直接短路，跳过 480ms 退场动画与冗余预热 I/O，
+    // 让首页在第 1 帧零延迟渲染。
+    if (_shouldBypassSplash) {
+      _isReady = true;
+      _exitDone = true;
+      return;
+    }
+
     _exitController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 480),
     );
-    _exitController.addStatusListener((status) {
+    _exitController!.addStatusListener((status) {
       if (status == AnimationStatus.completed && mounted) {
         setState(() => _exitDone = true);
       }
@@ -115,18 +128,31 @@ class _PreheatGateState extends State<PreheatGate>
       _connectingTimer?.cancel();
       _slowTimer?.cancel();
       if (ok) {
+        // NodeSeek 官方域名完成重登提示后同样直接进首页，跳过 480ms 退场遮罩动画。
+        if (_isOfficialNodeSeekHost) {
+          setState(() {
+            _isReady = true;
+            _exitDone = true;
+          });
+          return;
+        }
         setState(() => _isReady = true);
         // 下一帧再启动退场动画，确保首页首帧已挂载不会吞帧。
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
+          final controller = _exitController;
+          if (controller == null) {
+            setState(() => _exitDone = true);
+            return;
+          }
           final reduceMotion =
               MediaQuery.disableAnimationsOf(context) ||
               MediaQuery.reduceMotionOf(context);
           if (reduceMotion) {
-            _exitController.value = 1.0;
+            controller.value = 1.0;
             setState(() => _exitDone = true);
           } else {
-            _exitController.forward();
+            controller.forward();
           }
         });
       } else {
@@ -139,6 +165,7 @@ class _PreheatGateState extends State<PreheatGate>
   }
 
   void _bindStatusMonitors() {
+    _monitorsBound = true;
     _connectivitySub = ConnectivityService().connectionStream.listen((connected) {
       if (!mounted || _isReady) return;
       if (!connected) {
@@ -250,10 +277,12 @@ class _PreheatGateState extends State<PreheatGate>
     _connectingTimer?.cancel();
     _slowTimer?.cancel();
     _connectivitySub?.cancel();
-    CfChallengeService().inProgressNotifier.removeListener(
-      _onCfProgressChanged,
-    );
-    _exitController.dispose();
+    if (_monitorsBound) {
+      CfChallengeService().inProgressNotifier.removeListener(
+        _onCfProgressChanged,
+      );
+    }
+    _exitController?.dispose();
     super.dispose();
   }
 
@@ -274,10 +303,15 @@ class _PreheatGateState extends State<PreheatGate>
       );
     }
 
+    final controller = _exitController;
+    if (controller == null) {
+      return widget.child;
+    }
+
     final hasAcrylic = Platform.isMacOS || Platform.isWindows;
 
     return _ExitTimeline(
-      controller: _exitController,
+      controller: controller,
       isReady: _isReady,
       hasAcrylic: hasAcrylic,
       homeChild: widget.child,
@@ -286,7 +320,7 @@ class _PreheatGateState extends State<PreheatGate>
         iconStyle: _iconStyle,
         status: _status,
         versionLabel: _versionLabel,
-        exitController: _exitController,
+        exitController: controller,
       ),
     );
   }

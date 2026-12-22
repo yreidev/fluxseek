@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ua_client_hints/ua_client_hints.dart';
 import 'config/site_customization.dart';
 import 'config/sites/nodeseek.dart';
@@ -37,67 +39,230 @@ class AppConstants {
   /// 设为 false 时，不使用 WebView 同步，Cookie 由 Dio Set-Cookie 与本地存储维护
   static const bool enableWebViewCookieSync = false;
 
+  @visibleForTesting
+  static const String uaCacheKey = 'app_cached_user_agent';
+  @visibleForTesting
+  static const String uaCachePlatformKey = 'app_cached_user_agent_platform';
+  @visibleForTesting
+  static const String uaCacheOsVersionKey = 'app_cached_user_agent_os_version';
+  @visibleForTesting
+  static const String uaCacheUpdatedAtKey = 'app_cached_user_agent_updated_at';
+  @visibleForTesting
+  static const String clientHintsCacheKey = 'app_cached_client_hints';
+
+  static const Duration _uaRefreshInterval = Duration(hours: 24);
+
   /// 缓存的 User-Agent
   static String? _cachedUserAgent;
-  static final Completer<String> _uaCompleter = Completer<String>();
+  static Completer<String> _uaCompleter = Completer<String>();
   static bool _uaInitialized = false;
+  static Future<void>? _uaRefreshFuture;
+  static SharedPreferences? _cachedPrefs;
 
   /// 缓存的 Client Hints 请求头（仅移动端可用）
   static Map<String, String>? _cachedClientHints;
 
-  /// 初始化 User-Agent（应用启动时调用一次）
-  /// 获取 WebView 的真实 UA 并移除 wv 标识（解决 Google 登录问题）
-  static Future<void> initUserAgent() async {
+  /// 快速初始化 User-Agent（冷启动阶段调用，不阻塞 `runApp()`）。
+  ///
+  /// 优先从 [SharedPreferences] 读取上次缓存的真实 WebView UA 与 Client Hints，
+  /// 无缓存时立即回退内置默认 UA。真实 WebView UA 与 Client Hints 的探测由
+  /// [refreshUserAgentInBackground] 在首帧渲染后异步执行，绝不在启动路径上拉起
+  /// Windows `HeadlessInAppWebView` 或 Android Chromium WebView 进程。
+  static Future<void> initUserAgent({SharedPreferences? prefs}) async {
+    if (prefs != null) {
+      _cachedPrefs = prefs;
+    }
     if (_uaInitialized) return;
     _uaInitialized = true;
 
-    if (Platform.isLinux) {
-      _cachedUserAgent = _buildDefaultUserAgent();
-      debugPrint('[AppConstants] Linux default UA: $_cachedUserAgent');
+    SharedPreferences? resolvedPrefs = prefs ?? _cachedPrefs;
+    if (resolvedPrefs == null) {
+      try {
+        resolvedPrefs = await SharedPreferences.getInstance();
+        _cachedPrefs = resolvedPrefs;
+      } catch (_) {
+        // 测试环境或绑定未初始化时静默回退默认 UA
+      }
+    }
+
+    if (resolvedPrefs != null) {
+      final cachedPlatform = resolvedPrefs.getString(uaCachePlatformKey);
+      final cachedUa = resolvedPrefs.getString(uaCacheKey)?.trim();
+      if (cachedUa != null &&
+          cachedUa.isNotEmpty &&
+          (cachedPlatform == null ||
+              cachedPlatform == Platform.operatingSystem)) {
+        _cachedUserAgent = cachedUa;
+        debugPrint('[AppConstants] Loaded cached UA: $_cachedUserAgent');
+      }
+
+      if (Platform.isAndroid || Platform.isIOS) {
+        final rawHints = resolvedPrefs.getString(clientHintsCacheKey);
+        if (rawHints != null && rawHints.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(rawHints);
+            if (decoded is Map) {
+              final hints = <String, String>{};
+              for (final entry in decoded.entries) {
+                if (entry.key is String && entry.value is String) {
+                  hints[entry.key as String] = entry.value as String;
+                }
+              }
+              if (hints.isNotEmpty) {
+                _cachedClientHints = hints;
+              }
+            }
+          } catch (_) {}
+        }
+      }
+    }
+
+    _cachedUserAgent ??= _buildDefaultUserAgent();
+    if (!_uaCompleter.isCompleted) {
       _uaCompleter.complete(_cachedUserAgent!);
-      await _initClientHints();
+    }
+  }
+
+  /// 首帧之后异步刷新真实 WebView UA 与 Client Hints，并写回缓存供下次冷启动秒读。
+  ///
+  /// 当本地已有同平台/同系统版本且在 24 小时有效期内的缓存时，默认跳过昂贵的
+  /// WebView 初始化（尤其是 Windows `HeadlessInAppWebView` 与 Android Chromium 进程）。
+  static Future<void> refreshUserAgentInBackground({
+    SharedPreferences? prefs,
+    bool force = false,
+  }) {
+    if (prefs != null) {
+      _cachedPrefs = prefs;
+    }
+    if (_uaRefreshFuture != null && !force) {
+      return _uaRefreshFuture!;
+    }
+    final future = _doRefreshUserAgentInBackground(
+      prefs: prefs ?? _cachedPrefs,
+      force: force,
+    );
+    _uaRefreshFuture = future.whenComplete(() {
+      if (identical(_uaRefreshFuture, future)) {
+        _uaRefreshFuture = null;
+      }
+    });
+    return _uaRefreshFuture!;
+  }
+
+  static Future<void> _doRefreshUserAgentInBackground({
+    SharedPreferences? prefs,
+    required bool force,
+  }) async {
+    if (!_uaInitialized) {
+      await initUserAgent(prefs: prefs);
+    }
+
+    SharedPreferences? resolvedPrefs = prefs ?? _cachedPrefs;
+    if (resolvedPrefs == null) {
+      try {
+        resolvedPrefs = await SharedPreferences.getInstance();
+        _cachedPrefs = resolvedPrefs;
+      } catch (_) {}
+    }
+
+    if (!force && resolvedPrefs != null && _isUaCacheFresh(resolvedPrefs)) {
       return;
     }
 
-    if (Platform.isWindows) {
+    String? resolvedUa;
+    if (Platform.isLinux) {
+      resolvedUa = _buildDefaultUserAgent();
+      debugPrint('[AppConstants] Linux default UA: $resolvedUa');
+    } else if (Platform.isWindows) {
       try {
         final runtimeUa = await _getDesktopWebViewUserAgent();
         if (runtimeUa != null && runtimeUa.isNotEmpty) {
-          _cachedUserAgent = runtimeUa;
-          debugPrint(
-            '[AppConstants] Desktop WebView runtime UA: $_cachedUserAgent',
-          );
+          resolvedUa = runtimeUa;
+          debugPrint('[AppConstants] Desktop WebView runtime UA: $resolvedUa');
         } else {
-          _cachedUserAgent = _buildDefaultUserAgent();
+          resolvedUa = _cachedUserAgent ?? _buildDefaultUserAgent();
           debugPrint(
-            '[AppConstants] Desktop WebView runtime UA 为空，使用内置默认 UA: '
-            '$_cachedUserAgent',
+            '[AppConstants] Desktop WebView runtime UA 为空，保留 UA: $resolvedUa',
           );
         }
       } catch (e) {
         debugPrint('[AppConstants] 获取 Desktop WebView UA 失败: $e');
-        _cachedUserAgent = _buildDefaultUserAgent();
+        resolvedUa = _cachedUserAgent ?? _buildDefaultUserAgent();
       }
+    } else {
+      try {
+        // 移动端 / macOS 尝试获取 WebView 的真实 UA，确保 UA 与 WebView 能力匹配
+        final webViewUA = await InAppWebViewController.getDefaultUserAgent();
+        resolvedUa = _sanitizeUserAgent(webViewUA);
+        debugPrint('[AppConstants] WebView UA: $webViewUA');
+        debugPrint('[AppConstants] Sanitized UA: $resolvedUa');
+      } catch (e) {
+        debugPrint('[AppConstants] 获取 WebView UA 失败: $e');
+        resolvedUa = _cachedUserAgent ?? _buildDefaultUserAgent();
+      }
+    }
+
+    _cachedUserAgent = resolvedUa;
+    if (!_uaCompleter.isCompleted) {
       _uaCompleter.complete(_cachedUserAgent!);
-      await _initClientHints();
-      return;
     }
 
+    if (resolvedPrefs != null) {
+      await _persistUserAgent(resolvedPrefs, _cachedUserAgent!);
+    }
+
+    // 异步刷新 Client Hints（仅 Android/iOS）
+    await _initClientHints(prefs: resolvedPrefs);
+  }
+
+  static bool _isUaCacheFresh(SharedPreferences prefs) {
+    final cachedUa = prefs.getString(uaCacheKey)?.trim();
+    if (cachedUa == null || cachedUa.isEmpty) return false;
+    if (prefs.getString(uaCachePlatformKey) != Platform.operatingSystem) {
+      return false;
+    }
+    if (prefs.getString(uaCacheOsVersionKey) !=
+        Platform.operatingSystemVersion) {
+      return false;
+    }
+    final updatedAtMs = prefs.getInt(uaCacheUpdatedAtKey);
+    if (updatedAtMs == null) return false;
+    final ageMs = DateTime.now().millisecondsSinceEpoch - updatedAtMs;
+    if (ageMs < 0 || ageMs >= _uaRefreshInterval.inMilliseconds) {
+      return false;
+    }
+    if ((Platform.isAndroid || Platform.isIOS) &&
+        (_cachedClientHints == null || _cachedClientHints!.isEmpty)) {
+      return false;
+    }
+    return true;
+  }
+
+  static Future<void> _persistUserAgent(
+    SharedPreferences prefs,
+    String ua,
+  ) async {
     try {
-      // 移动端 / macOS 尝试获取 WebView 的真实 UA，确保 UA 与 WebView 能力匹配
-      final webViewUA = await InAppWebViewController.getDefaultUserAgent();
-      // 清理 UA，使其看起来像普通浏览器
-      _cachedUserAgent = _sanitizeUserAgent(webViewUA);
-      debugPrint('[AppConstants] WebView UA: $webViewUA');
-      debugPrint('[AppConstants] Sanitized UA: $_cachedUserAgent');
-    } catch (e) {
-      debugPrint('[AppConstants] 获取 WebView UA 失败: $e');
-      _cachedUserAgent = _buildDefaultUserAgent();
-    }
-    _uaCompleter.complete(_cachedUserAgent!);
+      await Future.wait([
+        prefs.setString(uaCacheKey, ua),
+        prefs.setString(uaCachePlatformKey, Platform.operatingSystem),
+        prefs.setString(uaCacheOsVersionKey, Platform.operatingSystemVersion),
+        prefs.setInt(
+          uaCacheUpdatedAtKey,
+          DateTime.now().millisecondsSinceEpoch,
+        ),
+      ]);
+    } catch (_) {}
+  }
 
-    // 初始化 Client Hints（仅 Android/iOS）
-    await _initClientHints();
+  @visibleForTesting
+  static void resetUserAgentCacheForTest() {
+    _cachedUserAgent = null;
+    _uaCompleter = Completer<String>();
+    _uaInitialized = false;
+    _uaRefreshFuture = null;
+    _cachedClientHints = null;
+    _cachedPrefs = null;
   }
 
   static Future<String?> _getDesktopWebViewUserAgent() async {
@@ -158,13 +323,18 @@ class AppConstants {
 
   /// 初始化 User-Agent Client Hints 请求头
   /// ua_client_hints 仅支持 Android/iOS，桌面端跳过
-  static Future<void> _initClientHints() async {
+  static Future<void> _initClientHints({SharedPreferences? prefs}) async {
     if (!Platform.isAndroid && !Platform.isIOS) return;
     try {
       final hints = await userAgentClientHintsHeader();
       // 移除包自带的 User-Agent（我们用自己清理过的）
       hints.remove('User-Agent');
       _cachedClientHints = hints;
+      if (prefs != null && hints.isNotEmpty) {
+        try {
+          await prefs.setString(clientHintsCacheKey, jsonEncode(hints));
+        } catch (_) {}
+      }
       debugPrint('[AppConstants] Client Hints: $_cachedClientHints');
     } catch (e) {
       debugPrint('[AppConstants] 获取 Client Hints 失败: $e');
