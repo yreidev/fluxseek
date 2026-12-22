@@ -1,21 +1,42 @@
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 模态背景模糊场景分档。
 ///
-/// - [sheet]：底部面板，降为 σ=18（浅 12% / 深 24%）以保留底层上下文；
-/// - [dialog]：对话框，维持 σ=25（浅 20% / 深 32%）以突出当前决策。
+/// - [sheet]：底部面板，桌面端 σ=18 / 移动端 σ=12（浅 12% / 深 24%）以保留底层上下文；
+/// - [dialog]：对话框，桌面端 σ=25 / 移动端 σ=16（浅 20% / 深 32%）以突出当前决策。
 enum ModalBlurScene { sheet, dialog }
 
-/// 兼容旧调用的默认模糊半径（等同 [ModalBlurScene.dialog]）。
+/// 兼容旧调用的默认模糊半径（等同桌面端 [ModalBlurScene.dialog]）。
 const blurSigma = 25.0;
 
-/// 底部面板模糊半径。
+/// 底部面板模糊半径（桌面端）。
 const sheetBlurSigma = 18.0;
 
-/// 对话框模糊半径。
+/// 对话框模糊半径（桌面端）。
 const dialogBlurSigma = 25.0;
+
+/// 移动端底部面板模糊半径（降低全屏多 pass 模糊 GPU 耗时）。
+const mobileSheetBlurSigma = 12.0;
+
+/// 移动端对话框模糊半径（降低全屏多 pass 模糊 GPU 耗时）。
+const mobileDialogBlurSigma = 16.0;
+
+bool get _useMobileBlurTier =>
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS);
+
+final ImageFilter _desktopSheetBlurFilter = createBlurFilter(sheetBlurSigma);
+final ImageFilter _desktopDialogBlurFilter = createBlurFilter(dialogBlurSigma);
+final ImageFilter _mobileSheetBlurFilter = createBlurFilter(
+  mobileSheetBlurSigma,
+);
+final ImageFilter _mobileDialogBlurFilter = createBlurFilter(
+  mobileDialogBlurSigma,
+);
 
 /// 饱和度增强系数（1.0 = 无变化，>1.0 增强饱和度）
 const saturationBoost = 1.3;
@@ -50,11 +71,34 @@ final ColorFilter saturationFilter = () {
   ]);
 }();
 
-/// 根据场景返回对应高斯模糊 sigma。
-double blurSigmaFor(ModalBlurScene scene) => switch (scene) {
-  ModalBlurScene.sheet => sheetBlurSigma,
-  ModalBlurScene.dialog => dialogBlurSigma,
-};
+/// 根据场景与平台返回对应高斯模糊 sigma。
+double blurSigmaFor(ModalBlurScene scene) {
+  if (_useMobileBlurTier) {
+    return switch (scene) {
+      ModalBlurScene.sheet => mobileSheetBlurSigma,
+      ModalBlurScene.dialog => mobileDialogBlurSigma,
+    };
+  }
+  return switch (scene) {
+    ModalBlurScene.sheet => sheetBlurSigma,
+    ModalBlurScene.dialog => dialogBlurSigma,
+  };
+}
+
+/// 返回场景对应的固定缓存 [ImageFilter]，避免模态转场期间逐帧变更 sigma
+/// 导致 GPU 反复重建/切换模糊核。
+ImageFilter cachedBlurFilterFor(ModalBlurScene scene) {
+  if (_useMobileBlurTier) {
+    return switch (scene) {
+      ModalBlurScene.sheet => _mobileSheetBlurFilter,
+      ModalBlurScene.dialog => _mobileDialogBlurFilter,
+    };
+  }
+  return switch (scene) {
+    ModalBlurScene.sheet => _desktopSheetBlurFilter,
+    ModalBlurScene.dialog => _desktopDialogBlurFilter,
+  };
+}
 
 /// 创建模糊滤镜
 ///
@@ -65,6 +109,30 @@ ImageFilter createBlurFilter(double sigma) {
     sigmaX: sigma,
     sigmaY: sigma,
     tileMode: TileMode.mirror,
+  );
+}
+
+/// 构建固定 sigma 的动画模糊层：
+/// - 整个转场期间复用同一固定 [ImageFilter]（零逐帧 sigma 变更）；
+/// - 仅通过 [FadeTransition] 对合成层做透明度淡入/淡出；
+/// - 响应 [ModalBlurCoordinator.blurReady]，未就绪时跳过模糊采样。
+Widget buildFixedSigmaBlurLayer({
+  required Animation<double> opacity,
+  required ModalBlurScene scene,
+}) {
+  final filter = cachedBlurFilterFor(scene);
+  return ValueListenableBuilder<bool>(
+    valueListenable: ModalBlurCoordinator.blurReady,
+    builder: (context, blurReady, _) {
+      if (!blurReady) return const SizedBox.shrink();
+      return FadeTransition(
+        opacity: opacity,
+        child: BackdropFilter(
+          filter: filter,
+          child: const ColoredBox(color: Colors.transparent),
+        ),
+      );
+    },
   );
 }
 

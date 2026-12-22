@@ -1,5 +1,7 @@
+import 'dart:collection';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ignore: depend_on_referenced_packages
 import 'package:flutter_riverpod/legacy.dart';
@@ -173,6 +175,198 @@ class TopicCardDisplayConfig {
   );
 }
 
+/// 影响全局 `MaterialApp` 与 `ThemeData` 的视觉主题签名。
+///
+/// 刻意排除 `topicCardConfig`、`customColors` 及未激活的 `customThemes` 等
+/// 与全局 `ThemeData` 无关的字段，供根部 `MainApp` 通过 `.select` 订阅，
+/// 避免拖动卡片字号滑块或切换卡片显示开关时重建整棵 `MaterialApp` 树。
+@immutable
+class ThemeVisualKey {
+  const ThemeVisualKey({
+    required this.mode,
+    required this.activeSpec,
+    required this.pureBlack,
+    required this.effectiveSeedColorValue,
+    required this.schemeVariant,
+    required this.m3eEnabled,
+    required this.activeAccentId,
+    required this.shapeOverride,
+    required this.fontFamilyName,
+  });
+
+  final ThemeMode mode;
+  final ThemeSpec activeSpec;
+  final bool pureBlack;
+  final int effectiveSeedColorValue;
+  final DynamicSchemeVariant schemeVariant;
+  final bool m3eEnabled;
+  final String? activeAccentId;
+  final ShapePreset? shapeOverride;
+  final String? fontFamilyName;
+
+  /// 构建或命中缓存的明暗两套 [ThemeData]。
+  ({ThemeData light, ThemeData dark}) buildThemes({
+    List<String>? fontFamilyFallback,
+  }) => _ThemeDataMemoCache.getOrBuild(
+    visualKey: this,
+    fontFamilyFallback: fontFamilyFallback,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ThemeVisualKey &&
+          other.mode == mode &&
+          identical(other.activeSpec, activeSpec) &&
+          other.pureBlack == pureBlack &&
+          other.effectiveSeedColorValue == effectiveSeedColorValue &&
+          other.schemeVariant == schemeVariant &&
+          other.m3eEnabled == m3eEnabled &&
+          other.activeAccentId == activeAccentId &&
+          other.shapeOverride == shapeOverride &&
+          other.fontFamilyName == fontFamilyName;
+
+  @override
+  int get hashCode => Object.hash(
+    mode,
+    identityHashCode(activeSpec),
+    pureBlack,
+    effectiveSeedColorValue,
+    schemeVariant,
+    m3eEnabled,
+    activeAccentId,
+    shapeOverride,
+    fontFamilyName,
+  );
+}
+
+class _ThemeBuildCacheKey {
+  const _ThemeBuildCacheKey({
+    required this.activeSpec,
+    required this.pureBlack,
+    required this.effectiveSeedColorValue,
+    required this.schemeVariant,
+    required this.m3eEnabled,
+    required this.activeAccentId,
+    required this.shapeOverride,
+    required this.fontFamilyName,
+    required this.fontFamilyFallback,
+  });
+
+  final ThemeSpec activeSpec;
+  final bool pureBlack;
+  final int effectiveSeedColorValue;
+  final DynamicSchemeVariant schemeVariant;
+  final bool m3eEnabled;
+  final String? activeAccentId;
+  final ShapePreset? shapeOverride;
+  final String? fontFamilyName;
+  final List<String>? fontFamilyFallback;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _ThemeBuildCacheKey &&
+          identical(other.activeSpec, activeSpec) &&
+          other.pureBlack == pureBlack &&
+          other.effectiveSeedColorValue == effectiveSeedColorValue &&
+          other.schemeVariant == schemeVariant &&
+          other.m3eEnabled == m3eEnabled &&
+          other.activeAccentId == activeAccentId &&
+          other.shapeOverride == shapeOverride &&
+          other.fontFamilyName == fontFamilyName &&
+          listEquals(other.fontFamilyFallback, fontFamilyFallback);
+
+  @override
+  int get hashCode => Object.hash(
+    identityHashCode(activeSpec),
+    pureBlack,
+    effectiveSeedColorValue,
+    schemeVariant,
+    m3eEnabled,
+    activeAccentId,
+    shapeOverride,
+    fontFamilyName,
+    fontFamilyFallback == null ? 0 : Object.hashAll(fontFamilyFallback!),
+  );
+}
+
+/// 按视觉主题签名记忆化 `(ThemeData light, ThemeData dark)` 的有界 LRU 缓存。
+class _ThemeDataMemoCache {
+  _ThemeDataMemoCache._();
+
+  static const int _maxEntries = 4;
+  static final LinkedHashMap<
+    _ThemeBuildCacheKey,
+    ({ThemeData light, ThemeData dark})
+  >
+  _entries =
+      LinkedHashMap<
+        _ThemeBuildCacheKey,
+        ({ThemeData light, ThemeData dark})
+      >();
+
+  static int _buildCount = 0;
+
+  @visibleForTesting
+  static int get debugBuildCount => _buildCount;
+
+  @visibleForTesting
+  static void clear() {
+    _entries.clear();
+    _buildCount = 0;
+  }
+
+  static ({ThemeData light, ThemeData dark}) getOrBuild({
+    required ThemeVisualKey visualKey,
+    List<String>? fontFamilyFallback,
+  }) {
+    final normalizedFallback = fontFamilyFallback == null
+        ? null
+        : List<String>.unmodifiable(fontFamilyFallback);
+    final cacheKey = _ThemeBuildCacheKey(
+      activeSpec: visualKey.activeSpec,
+      pureBlack: visualKey.pureBlack,
+      effectiveSeedColorValue: visualKey.effectiveSeedColorValue,
+      schemeVariant: visualKey.schemeVariant,
+      m3eEnabled: visualKey.m3eEnabled,
+      activeAccentId: visualKey.activeAccentId,
+      shapeOverride: visualKey.shapeOverride,
+      fontFamilyName: visualKey.fontFamilyName,
+      fontFamilyFallback: normalizedFallback,
+    );
+
+    final effectiveShapes =
+        (visualKey.shapeOverride ?? visualKey.activeSpec.shape).shapes;
+    final cached = _entries.remove(cacheKey);
+    if (cached != null) {
+      // 命中缓存时同步更新全局圆角 token，确保切换回已缓存主题后一致
+      UiShapes.current = effectiveShapes;
+      _entries[cacheKey] = cached;
+      return cached;
+    }
+
+    _buildCount++;
+    final built = buildLightAndDarkThemes(
+      spec: visualKey.activeSpec,
+      mode: visualKey.mode,
+      pureBlack: visualKey.pureBlack,
+      seedColor: Color(visualKey.effectiveSeedColorValue),
+      schemeVariant: visualKey.schemeVariant,
+      m3eEnabled: visualKey.m3eEnabled,
+      accentId: visualKey.activeAccentId,
+      shapeOverride: visualKey.shapeOverride,
+      fontFamily: visualKey.fontFamilyName,
+      fontFamilyFallback: normalizedFallback,
+    );
+    _entries[cacheKey] = built;
+    while (_entries.length > _maxEntries) {
+      _entries.remove(_entries.keys.first);
+    }
+    return built;
+  }
+}
+
 /// App Theme State
 class ThemeState {
   final ThemeMode mode;
@@ -259,22 +453,34 @@ class ThemeState {
   Color get effectiveSeedColor =>
       useDynamicColor ? (dynamicPrimary ?? seedColor) : seedColor;
 
-  /// 便捷构建当前状态对应的明暗两套 [ThemeData]。
+  /// 视觉主题签名（排除 `topicCardConfig` / `customColors` 等非主题字段）。
+  /// 供根部 `MainApp` 使用 `ref.watch(themeProvider.select((s) => s.themeVisualKey))`
+  /// 或 `ref.watch(themeVisualKeyProvider)` 精准订阅。
+  ThemeVisualKey get themeVisualKey => ThemeVisualKey(
+    mode: mode,
+    activeSpec: activeThemeSpec,
+    pureBlack: pureBlack,
+    effectiveSeedColorValue: effectiveSeedColor.toARGB32(),
+    schemeVariant: schemeVariant,
+    m3eEnabled: m3eEnabled,
+    activeAccentId: activeAccentId,
+    shapeOverride: shapeOverride,
+    fontFamilyName: fontFamilyName,
+  );
+
+  /// 便捷构建当前状态对应的明暗两套 [ThemeData]（按视觉签名自动记忆化缓存）。
   /// [fontFamilyFallback] 保持由调用方传入 `SystemChineseFont.fontFamilyFallback`。
   ({ThemeData light, ThemeData dark}) buildThemes({
     List<String>? fontFamilyFallback,
-  }) => buildLightAndDarkThemes(
-    spec: activeThemeSpec,
-    mode: mode,
-    pureBlack: pureBlack,
-    seedColor: effectiveSeedColor,
-    schemeVariant: schemeVariant,
-    m3eEnabled: m3eEnabled,
-    accentId: activeAccentId,
-    shapeOverride: shapeOverride,
-    fontFamily: fontFamilyName,
-    fontFamilyFallback: fontFamilyFallback,
-  );
+  }) => themeVisualKey.buildThemes(fontFamilyFallback: fontFamilyFallback);
+
+  /// 清理主题构建缓存（仅用于单元测试）。
+  @visibleForTesting
+  static void clearThemeCache() => _ThemeDataMemoCache.clear();
+
+  /// 累计实际构建 `ThemeData` 的次数（仅用于单元测试）。
+  @visibleForTesting
+  static int get debugThemeBuildCount => _ThemeDataMemoCache.debugBuildCount;
 
   ThemeState copyWith({
     ThemeMode? mode,
@@ -688,4 +894,12 @@ final sharedPreferencesProvider = Provider<SharedPreferences>((ref) {
 final themeProvider = StateNotifierProvider<ThemeNotifier, ThemeState>((ref) {
   final prefs = ref.watch(sharedPreferencesProvider);
   return ThemeNotifier(prefs);
+});
+
+/// 仅供 `MainApp` 订阅的视觉主题签名 Provider。
+///
+/// 修改 `topicCardConfig`（卡片字号滑块/字段开关）或 `customColors` 等无关字段时，
+/// [ThemeVisualKey] 保持相等，不会触发 `MainApp` 重建或 `ThemeData` 重算。
+final themeVisualKeyProvider = Provider<ThemeVisualKey>((ref) {
+  return ref.watch(themeProvider.select((s) => s.themeVisualKey));
 });

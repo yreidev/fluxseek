@@ -131,7 +131,9 @@ class _TopicsScreenState extends ConsumerState<TopicsScreen> {
   Widget build(BuildContext context) {
     final selectedTopic = ref.watch(selectedTopicProvider);
     final canShowDetailPane = MasterDetailLayout.canShowBothPanesFor(context);
-    final user = ref.watch(currentUserProvider).value;
+    final isLoggedIn = ref.watch(
+      currentUserProvider.select((a) => a.value != null),
+    );
 
     // 监听底栏派发的快捷动作（仅活跃 tab 响应）
     ref.listen(navActionBusProvider, (_, event) {
@@ -178,7 +180,7 @@ class _TopicsScreenState extends ConsumerState<TopicsScreen> {
               ),
             )
           : null,
-      masterFloatingActionButton: user != null
+      masterFloatingActionButton: isLoggedIn
           ? _TopicsFab(
               onCreateTopic: () => _createTopic(context, ref),
               onOpenDrafts: () => _openDrafts(context),
@@ -262,6 +264,7 @@ class _TopicsFabState extends ConsumerState<_TopicsFab>
   final LayerLink _layerLink = LayerLink();
   bool _isExpanded = false;
   OverlayEntry? _overlayEntry;
+  VoidCallback? _releaseBlurSuspension;
 
   @override
   void initState() {
@@ -325,6 +328,10 @@ class _TopicsFabState extends ConsumerState<_TopicsFab>
         ? blurBarrierColor(Theme.of(context).brightness)
         : Colors.black26;
 
+    if (dialogBlur) {
+      _releaseBlurSuspension = ModalBlurCoordinator.acquire();
+    }
+
     _overlayEntry = OverlayEntry(
       builder: (context) => Stack(
         children: [
@@ -358,23 +365,14 @@ class _TopicsFabState extends ConsumerState<_TopicsFab>
               ),
             ),
           // 模糊层：覆盖 body 区域（跳过透明的 NavigationRail）
+          // 使用固定 sigma + 合成层 FadeTransition 淡入，避免逐帧重建模糊核
           if (dialogBlur)
             Positioned.fill(
               left: blurLeftInset,
               child: IgnorePointer(
-                child: AnimatedBuilder(
-                  animation: _expandAnimation,
-                  builder: (context, child) {
-                    final t = _expandAnimation.value;
-                    if (t == 0) return child!;
-                    return BackdropFilter(
-                      filter: createBlurFilter(
-                        (blurSigma * t).clamp(0.01, blurSigma),
-                      ),
-                      child: child,
-                    );
-                  },
-                  child: const SizedBox.expand(),
+                child: buildFixedSigmaBlurLayer(
+                  opacity: _expandAnimation,
+                  scene: ModalBlurScene.dialog,
                 ),
               ),
             ),
@@ -438,6 +436,8 @@ class _TopicsFabState extends ConsumerState<_TopicsFab>
     _overlayEntry?.remove();
     _overlayEntry?.dispose();
     _overlayEntry = null;
+    _releaseBlurSuspension?.call();
+    _releaseBlurSuspension = null;
   }
 
   void _refreshTopics() {

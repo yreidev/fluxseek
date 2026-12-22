@@ -206,8 +206,38 @@ class _ControlledCategoryDrawerState extends State<ControlledCategoryDrawer>
     _animController.animateTo(0.0, curve: Curves.easeInCubic);
   }
 
+  void _handleSelectCategory(int? id) {
+    widget.onSelectCategory(id);
+    _closeDrawer();
+  }
+
+  void _handleManageCategories() {
+    _closeDrawer();
+    widget.onManageCategories?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final drawerPanel = RepaintBoundary(
+      child: GestureDetector(
+        onHorizontalDragUpdate: _onDragUpdate,
+        onHorizontalDragEnd: _onDragEnd,
+        child: _CategoryDrawerPanel(
+          categories: widget.categories,
+          selectedCategoryId: widget.selectedCategoryId,
+          selectedTags: widget.selectedTags,
+          quickTags: widget.quickTags,
+          onSelectCategory: _handleSelectCategory,
+          onToggleTag: widget.onToggleTag,
+          onClearTags: widget.onClearTags,
+          onManageCategories: widget.onManageCategories == null
+              ? null
+              : _handleManageCategories,
+          onClose: _closeDrawer,
+        ),
+      ),
+    );
+
     return PopScope(
       canPop: !widget.controller.isOpen,
       onPopInvokedWithResult: (didPop, _) {
@@ -242,7 +272,8 @@ class _ControlledCategoryDrawerState extends State<ControlledCategoryDrawer>
             ),
           AnimatedBuilder(
             animation: _animController,
-            builder: (context, _) {
+            child: drawerPanel,
+            builder: (context, panelChild) {
               final progress = _animController.value;
               if (progress <= 0.001) return const SizedBox.shrink();
 
@@ -268,29 +299,7 @@ class _ControlledCategoryDrawerState extends State<ControlledCategoryDrawer>
                     width: width,
                     child: Transform.translate(
                       offset: Offset(slideX, 0),
-                      child: GestureDetector(
-                        onHorizontalDragUpdate: _onDragUpdate,
-                        onHorizontalDragEnd: _onDragEnd,
-                        child: _CategoryDrawerPanel(
-                          categories: widget.categories,
-                          selectedCategoryId: widget.selectedCategoryId,
-                          selectedTags: widget.selectedTags,
-                          quickTags: widget.quickTags,
-                          onSelectCategory: (id) {
-                            widget.onSelectCategory(id);
-                            _closeDrawer();
-                          },
-                          onToggleTag: widget.onToggleTag,
-                          onClearTags: widget.onClearTags,
-                          onManageCategories: widget.onManageCategories == null
-                              ? null
-                              : () {
-                                  _closeDrawer();
-                                  widget.onManageCategories!();
-                                },
-                          onClose: _closeDrawer,
-                        ),
-                      ),
+                      child: panelChild,
                     ),
                   ),
                 ],
@@ -330,8 +339,9 @@ class _CategoryDrawerPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final topPadding = MediaQuery.of(context).padding.top;
-    final bottomPadding = MediaQuery.of(context).padding.bottom;
+    final mediaPadding = MediaQuery.paddingOf(context);
+    final topPadding = mediaPadding.top;
+    final bottomPadding = mediaPadding.bottom;
 
     return Material(
       color: cs.surface,

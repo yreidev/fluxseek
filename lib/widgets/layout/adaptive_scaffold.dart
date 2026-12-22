@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -131,9 +132,8 @@ class AdaptiveScaffold extends ConsumerWidget {
     final hideBarOnScroll = ref.watch(
       preferencesProvider.select((p) => p.hideBarOnScroll),
     );
-    final visibility = (selectedIndex == 0 && hideBarOnScroll)
-        ? ref.watch(barVisibilityProvider)
-        : 1.0;
+    final hideNavOnScroll = selectedIndex == 0 && hideBarOnScroll;
+    final visibilityListenable = ref.watch(barVisibilityListenableProvider);
 
     final labelless = ref.watch(bottomNavLabellessProvider);
     final floating = ref.watch(bottomNavFloatingProvider);
@@ -239,7 +239,8 @@ class AdaptiveScaffold extends ConsumerWidget {
             bottomNavigationBar: showRail
                 ? null
                 : _AnimatedBottomNav(
-                    visibility: visibility,
+                    visibilityListenable: visibilityListenable,
+                    active: hideNavOnScroll,
                     selectedIndex: selectedIndex,
                     onDestinationSelected: onDestinationSelected,
                     destinations: destinations,
@@ -316,10 +317,16 @@ class _SidebarCategoryAddButton extends StatelessWidget {
   }
 }
 
-/// Paint-only 隐藏动画的底部导航栏（零逐帧 relayout）。
+/// Paint-only 隐藏动画的底部导航栏（零逐帧 relayout / 零外层 Opacity saveLayer）。
+///
+/// 由 [visibilityListenable] 直接驱动局部 [FractionalTranslation]，
+/// 滚动期间不重建外层 `AdaptiveScaffold` 也不重建内部 `AdaptiveBottomNavigation`；
+/// 移除包裹 `BackdropFilter` 的外层 `Opacity`，避免悬浮底栏双层 `saveLayer`，
+/// 完全滑出视口后通过 `Visibility` 跳过光栅化采样。
 class _AnimatedBottomNav extends StatelessWidget {
   const _AnimatedBottomNav({
-    required this.visibility,
+    required this.visibilityListenable,
+    required this.active,
     required this.selectedIndex,
     required this.onDestinationSelected,
     required this.destinations,
@@ -327,7 +334,8 @@ class _AnimatedBottomNav extends StatelessWidget {
     required this.floating,
   });
 
-  final double visibility;
+  final ValueListenable<double> visibilityListenable;
+  final bool active;
   final int selectedIndex;
   final ValueChanged<int> onDestinationSelected;
   final List<AdaptiveDestination> destinations;
@@ -336,24 +344,42 @@ class _AnimatedBottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final clamped = visibility.clamp(0.0, 1.0);
-    return IgnorePointer(
-      ignoring: clamped <= 0.05,
-      child: RepaintBoundary(
-        child: FractionalTranslation(
-          translation: Offset(0, 1.0 - clamped),
-          child: Opacity(
-            opacity: clamped,
-            child: AdaptiveBottomNavigation(
-              selectedIndex: selectedIndex,
-              onDestinationSelected: onDestinationSelected,
-              destinations: destinations,
-              labelless: labelless,
-              floating: floating,
+    final navChild = RepaintBoundary(
+      child: AdaptiveBottomNavigation(
+        selectedIndex: selectedIndex,
+        onDestinationSelected: onDestinationSelected,
+        destinations: destinations,
+        labelless: labelless,
+        floating: floating,
+      ),
+    );
+
+    if (!active) {
+      return navChild;
+    }
+
+    // 悬浮底栏带底部阴影与留白，隐藏时略微多移出一点确保无阴影残留
+    final hiddenOffsetY = floating ? 1.35 : 1.0;
+
+    return ValueListenableBuilder<double>(
+      valueListenable: visibilityListenable,
+      child: navChild,
+      builder: (context, visibility, child) {
+        final clamped = visibility.clamp(0.0, 1.0);
+        return Visibility(
+          visible: clamped > 0.001,
+          maintainSize: true,
+          maintainAnimation: true,
+          maintainState: true,
+          child: IgnorePointer(
+            ignoring: clamped <= 0.05,
+            child: FractionalTranslation(
+              translation: Offset(0, (1.0 - clamped) * hiddenOffsetY),
+              child: child,
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

@@ -14,26 +14,22 @@ bool _isBlurEnabled(BuildContext context) {
 
 /// 构建带场景分档动画模糊效果的遮罩层
 ///
-/// 模糊强度跟随路由动画渐变；当 [ModalBlurCoordinator.blurReady] 为 false 时
-/// 先渲染纯遮罩避免首帧卡顿。
+/// 固定模糊核（避免转场期间逐帧变更 sigma 导致 GPU 反复重建模糊核），
+/// 通过 [FadeTransition] 对模糊层做合成层淡入；当 [ModalBlurCoordinator.blurReady]
+/// 为 false 时自动回退纯遮罩，避免首帧卡顿。
 Widget _buildAnimatedBlurBarrier({
   required Widget barrier,
   required Animation<double> animation,
   required ModalBlurScene scene,
 }) {
-  final targetSigma = blurSigmaFor(scene);
-  return AnimatedBuilder(
-    animation: Listenable.merge([animation, ModalBlurCoordinator.blurReady]),
-    builder: (context, child) {
-      final t = animation.value;
-      if (t == 0 || !ModalBlurCoordinator.blurReady.value) return child!;
-
-      final sigma = (targetSigma * t).clamp(0.01, targetSigma);
-      final filter = createBlurFilter(sigma);
-
-      return BackdropFilter(filter: filter, child: child);
-    },
-    child: barrier,
+  return Stack(
+    fit: StackFit.expand,
+    children: [
+      IgnorePointer(
+        child: buildFixedSigmaBlurLayer(opacity: animation, scene: scene),
+      ),
+      barrier,
+    ],
   );
 }
 

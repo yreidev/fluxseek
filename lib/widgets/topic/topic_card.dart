@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -42,6 +43,7 @@ class TopicCard extends ConsumerWidget {
   final Widget? bottomWidget;
   final bool showAvatar;
   final TopicCardDisplayConfig? displayConfig;
+  final Map<int, Category>? categoryMap;
   final List<String> imageUrls;
   final bool enableImageStrip;
   final bool allowImageFetch;
@@ -65,11 +67,18 @@ class TopicCard extends ConsumerWidget {
     this.bottomWidget,
     this.showAvatar = true,
     this.displayConfig,
+    this.categoryMap,
     this.imageUrls = const [],
     this.enableImageStrip = false,
     this.allowImageFetch = false,
     this.onFetchImages,
   });
+
+  static final RegExp _htmlTagRegex = RegExp(r'<[^>]*>');
+  static final RegExp _whitespaceRegex = RegExp(r'\s+');
+  static const int _maxExcerptCacheEntries = 128;
+  static final LinkedHashMap<String, String> _plainExcerptCache =
+      LinkedHashMap<String, String>();
 
   /// 判断当前配置与 URL 是否启用动态头像渲染。
   static bool shouldUseAnimatedAvatar({
@@ -183,15 +192,16 @@ class TopicCard extends ConsumerWidget {
     final isFullyRead =
         !topic.unseen && topic.unread == 0 && topic.lastReadPostNumber != null;
 
-    final categoryMap = ref.watch(categoryMapProvider).value;
-    final category = _resolveTopicCategory(topic, categoryMap);
+    final effectiveCategoryMap =
+        categoryMap ?? ref.watch(categoryMapProvider).value;
+    final category = _resolveTopicCategory(topic, effectiveCategoryMap);
 
     IconData? faIcon = FontAwesomeHelper.getIcon(category?.icon);
     String? logoUrl = category?.uploadedLogo;
     if (faIcon == null &&
         (logoUrl == null || logoUrl.isEmpty) &&
         category?.parentCategoryId != null) {
-      final parent = categoryMap?[category!.parentCategoryId];
+      final parent = effectiveCategoryMap?[category!.parentCategoryId];
       faIcon = FontAwesomeHelper.getIcon(parent?.icon);
       logoUrl = parent?.uploadedLogo;
     }
@@ -598,18 +608,28 @@ class TopicCard extends ConsumerWidget {
     return null;
   }
 
-  String _plainExcerpt(String? raw) {
+  static String _plainExcerpt(String? raw) {
     if (raw == null || raw.isEmpty) return '';
-    return raw
-        .replaceAll(RegExp(r'<[^>]*>'), ' ')
+    final cached = _plainExcerptCache.remove(raw);
+    if (cached != null) {
+      _plainExcerptCache[raw] = cached;
+      return cached;
+    }
+    final cleaned = raw
+        .replaceAll(_htmlTagRegex, ' ')
         .replaceAll('&hellip;', '…')
         .replaceAll('&amp;', '&')
         .replaceAll('&lt;', '<')
         .replaceAll('&gt;', '>')
         .replaceAll('&quot;', '"')
         .replaceAll('&#39;', "'")
-        .replaceAll(RegExp(r'\s+'), ' ')
+        .replaceAll(_whitespaceRegex, ' ')
         .trim();
+    _plainExcerptCache[raw] = cleaned;
+    while (_plainExcerptCache.length > _maxExcerptCacheEntries) {
+      _plainExcerptCache.remove(_plainExcerptCache.keys.first);
+    }
+    return cleaned;
   }
 
   Widget _buildReplyOrUnread(
@@ -858,15 +878,18 @@ class _CategoryTagsLine extends StatelessWidget {
         if (category != null)
           GestureDetector(
             onTap: onCategoryTap != null ? () => onCategoryTap!(category!) : null,
-            child: Opacity(
-              opacity: dimmed ? 0.6 : 1.0,
-              child: CategoryBadge(
-                category: category!,
-                faIcon: faIcon,
-                logoUrl: logoUrl,
-                size: BadgeSize.compact,
-              ),
-            ),
+            child: dimmed
+                ? _DimmedCategoryBadge(
+                    category: category!,
+                    faIcon: faIcon,
+                    logoUrl: logoUrl,
+                  )
+                : CategoryBadge(
+                    category: category!,
+                    faIcon: faIcon,
+                    logoUrl: logoUrl,
+                    size: BadgeSize.compact,
+                  ),
           ),
         for (final tag in tags)
           GestureDetector(
@@ -885,6 +908,100 @@ class _CategoryTagsLine extends StatelessWidget {
   }
 }
 
+/// 已读态分类徽章：直接预乘 alpha 色彩，避免 `Opacity` 分配离屏 `saveLayer`。
+class _DimmedCategoryBadge extends StatelessWidget {
+  const _DimmedCategoryBadge({
+    required this.category,
+    this.faIcon,
+    this.logoUrl,
+  });
+
+  final Category category;
+  final IconData? faIcon;
+  final String? logoUrl;
+
+  static const double _dimAlpha = 0.6;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    const size = BadgeSize.compact;
+    final rawColor = _parseCategoryHexColor(category.color);
+    final dimmedCategoryColor = rawColor.withValues(alpha: rawColor.a * _dimAlpha);
+    final baseBg = Color.alphaBlend(
+      rawColor.withValues(alpha: 0.12),
+      cs.surfaceContainerHighest,
+    );
+    final dimmedBg = baseBg.withValues(alpha: baseBg.a * _dimAlpha);
+    final dimmedTextStyle = theme.textTheme.labelSmall?.copyWith(
+      fontSize: size.fontSize,
+      fontWeight: FontWeight.w600,
+      color: cs.onSurface.withValues(alpha: cs.onSurface.a * _dimAlpha),
+    );
+
+    return Container(
+      padding: size.padding,
+      decoration: BoxDecoration(
+        color: dimmedBg,
+        borderRadius: BorderRadius.circular(size.radius),
+        border: Border.all(
+          color: rawColor.withValues(alpha: 0.35 * _dimAlpha),
+          width: 1,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (faIcon != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: Icon(
+                faIcon,
+                size: size.iconSize,
+                color: dimmedCategoryColor,
+              ),
+            )
+          else if (logoUrl != null && logoUrl!.isNotEmpty)
+            Image(
+              image: appImageProvider(UrlHelper.resolveUrlWithCdn(logoUrl!)),
+              width: size.iconSize,
+              height: size.iconSize,
+              fit: BoxFit.contain,
+              color: Colors.white.withValues(alpha: _dimAlpha),
+              colorBlendMode: BlendMode.modulate,
+              errorBuilder: (_, _, _) => _buildDot(dimmedCategoryColor),
+            )
+          else if (category.readRestricted)
+            Icon(Icons.lock, size: size.iconSize, color: dimmedCategoryColor)
+          else
+            _buildDot(dimmedCategoryColor),
+          const SizedBox(width: 4),
+          Text(category.name, style: dimmedTextStyle),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDot(Color color) {
+    const dotSize = 6.0;
+    return Container(
+      width: dotSize,
+      height: dotSize,
+      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+    );
+  }
+
+  static Color _parseCategoryHexColor(String hex) {
+    final cleaned = hex.replaceAll('#', '');
+    if (cleaned.length == 6) {
+      final parsed = int.tryParse('0xFF$cleaned');
+      if (parsed != null) return Color(parsed);
+    }
+    return Colors.grey;
+  }
+}
+
 /// 紧凑型话题卡片 - 用于置顶话题
 class CompactTopicCard extends ConsumerWidget {
   final Topic topic;
@@ -895,6 +1012,7 @@ class CompactTopicCard extends ConsumerWidget {
   final VoidCallback? onMiddleClick;
   final bool isSelected;
   final Color? highlightColor;
+  final Map<int, Category>? categoryMap;
 
   const CompactTopicCard({
     super.key,
@@ -906,6 +1024,7 @@ class CompactTopicCard extends ConsumerWidget {
     this.onMiddleClick,
     this.isSelected = false,
     this.highlightColor,
+    this.categoryMap,
   });
 
   Rect? _resolveRect(BuildContext context) {
@@ -920,8 +1039,9 @@ class CompactTopicCard extends ConsumerWidget {
     final theme = Theme.of(context);
     final isUnread = topic.unseen || topic.unread > 0;
 
-    final categoryMap = ref.watch(categoryMapProvider).value;
-    final category = _resolveTopicCategory(topic, categoryMap);
+    final effectiveCategoryMap =
+        categoryMap ?? ref.watch(categoryMapProvider).value;
+    final category = _resolveTopicCategory(topic, effectiveCategoryMap);
 
     IconData? faIcon = FontAwesomeHelper.getIcon(category?.icon);
     String? logoUrl = category?.uploadedLogo;
@@ -929,7 +1049,7 @@ class CompactTopicCard extends ConsumerWidget {
     if (faIcon == null &&
         (logoUrl == null || logoUrl.isEmpty) &&
         category?.parentCategoryId != null) {
-      final parent = categoryMap?[category!.parentCategoryId];
+      final parent = effectiveCategoryMap?[category!.parentCategoryId];
       faIcon = FontAwesomeHelper.getIcon(parent?.icon);
       logoUrl = parent?.uploadedLogo;
     }

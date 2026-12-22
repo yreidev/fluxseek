@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
@@ -20,6 +21,7 @@ import '../settings/settings_renderer.dart';
 import '../theme/app_background.dart';
 import '../theme/shape_presets.dart';
 import '../utils/dialog_utils.dart';
+import '../widgets/common/app_background_layer.dart';
 import '../widgets/theme/theme_preview_card.dart';
 import '../widgets/theme/topic_card_preview.dart';
 import 'theme_gallery_page.dart';
@@ -46,6 +48,18 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
   final Map<String, GlobalKey> _itemKeys = {};
   String? _highlightedId;
 
+  // 背景滑块拖动期间保持内存态实时预览，松手后防抖提交一次持久化与离线烘焙
+  Timer? _blurReleaseDebounce;
+  Timer? _blurTapCommitDebounce;
+  Timer? _scrimLightTapDebounce;
+  Timer? _scrimDarkTapDebounce;
+  bool _isDraggingBlur = false;
+  bool _isDraggingScrimLight = false;
+  bool _isDraggingScrimDark = false;
+  double? _draggingBlurSigma;
+  double? _draggingScrimLight;
+  double? _draggingScrimDark;
+
   @override
   void initState() {
     super.initState();
@@ -53,6 +67,19 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
       _highlightedId = widget.highlightId;
       WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToHighlight());
     }
+  }
+
+  @override
+  void dispose() {
+    _blurReleaseDebounce?.cancel();
+    _blurTapCommitDebounce?.cancel();
+    _scrimLightTapDebounce?.cancel();
+    _scrimDarkTapDebounce?.cancel();
+    AppBackgroundLayer.previewBlurSigmaNotifier.value = null;
+    AppBackgroundLayer.previewScrimLightNotifier.value = null;
+    AppBackgroundLayer.previewScrimDarkNotifier.value = null;
+    AppBackgroundLayer.adjustingNotifier.value = false;
+    super.dispose();
   }
 
   void _scrollToHighlight() {
@@ -353,7 +380,46 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
     final m3eEnabled = ref.watch(themeProvider.select((s) => s.m3eEnabled));
     final brightness = theme.brightness;
     final scrimColor = brightness == Brightness.light ? Colors.white : Colors.black;
-    final scrimOpacity = bg.scrimFor(brightness);
+    final displayScrimLight = _draggingScrimLight ?? bg.scrimLight;
+    final displayScrimDark = _draggingScrimDark ?? bg.scrimDark;
+    final displayBlurSigma = _draggingBlurSigma ?? bg.blurSigma;
+    final scrimOpacity = brightness == Brightness.light
+        ? displayScrimLight
+        : displayScrimDark;
+
+    final fallbackGradient = Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            theme.colorScheme.primaryContainer,
+            theme.colorScheme.tertiaryContainer,
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+    );
+
+    Widget previewImage;
+    if (bg.hasImage) {
+      final rawImage = Image.file(
+        File(bg.imagePath!),
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => fallbackGradient,
+      );
+      previewImage = displayBlurSigma > 0.1
+          ? ImageFiltered(
+              imageFilter: ImageFilter.blur(
+                sigmaX: displayBlurSigma,
+                sigmaY: displayBlurSigma,
+              ),
+              child: rawImage,
+            )
+          : rawImage;
+    } else {
+      previewImage = fallbackGradient;
+    }
 
     return [
       // 背景实时预览卡
@@ -366,32 +432,7 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (bg.hasImage && File(bg.imagePath!).existsSync())
-                ImageFiltered(
-                  imageFilter: bg.blurSigma > 0
-                      ? ImageFilter.blur(
-                          sigmaX: bg.blurSigma,
-                          sigmaY: bg.blurSigma,
-                        )
-                      : ImageFilter.blur(sigmaX: 0.001, sigmaY: 0.001),
-                  child: Image.file(
-                    File(bg.imagePath!),
-                    fit: BoxFit.cover,
-                  ),
-                )
-              else
-                Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        theme.colorScheme.primaryContainer,
-                        theme.colorScheme.tertiaryContainer,
-                      ],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                  ),
-                ),
+              previewImage,
               ColoredBox(color: scrimColor.withValues(alpha: scrimOpacity)),
               if (paperEnabled)
                 IgnorePointer(
@@ -440,6 +481,7 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
                           source: ImageSource.gallery,
                         );
                         if (picked != null) {
+                          AppBackgroundLayer.clearCache();
                           await bgNotifier.setImageFromFile(picked.path);
                         }
                       } catch (e) {
@@ -452,7 +494,10 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
                     IconButton(
                       icon: const Icon(Icons.close_rounded, size: 18),
                       tooltip: l10n.settingsExportUx_bgClearImage,
-                      onPressed: () => bgNotifier.clearImage(),
+                      onPressed: () {
+                        AppBackgroundLayer.clearCache();
+                        bgNotifier.clearImage();
+                      },
                     ),
                 ],
               ),
@@ -467,12 +512,40 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
                 Row(
                   children: [
                     Expanded(child: Text(l10n.settingsExportUx_bgScrimLight)),
-                    Text('${(bg.scrimLight * 100).round()}%'),
+                    Text('${(displayScrimLight * 100).round()}%'),
                   ],
                 ),
                 Slider(
-                  value: bg.scrimLight,
-                  onChanged: (v) => bgNotifier.setScrimLight(v),
+                  value: displayScrimLight,
+                  onChangeStart: (_) {
+                    _scrimLightTapDebounce?.cancel();
+                    _isDraggingScrimLight = true;
+                  },
+                  onChanged: (v) {
+                    setState(() => _draggingScrimLight = v);
+                    AppBackgroundLayer.previewScrimLightNotifier.value = v;
+                    if (!_isDraggingScrimLight) {
+                      _scrimLightTapDebounce?.cancel();
+                      _scrimLightTapDebounce = Timer(
+                        const Duration(milliseconds: 160),
+                        () {
+                          unawaited(bgNotifier.setScrimLight(v));
+                          AppBackgroundLayer.previewScrimLightNotifier.value =
+                              null;
+                          if (mounted) {
+                            setState(() => _draggingScrimLight = null);
+                          }
+                        },
+                      );
+                    }
+                  },
+                  onChangeEnd: (v) {
+                    _isDraggingScrimLight = false;
+                    _scrimLightTapDebounce?.cancel();
+                    unawaited(bgNotifier.setScrimLight(v));
+                    AppBackgroundLayer.previewScrimLightNotifier.value = null;
+                    setState(() => _draggingScrimLight = null);
+                  },
                 ),
               ],
             ),
@@ -486,12 +559,40 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
                 Row(
                   children: [
                     Expanded(child: Text(l10n.settingsExportUx_bgScrimDark)),
-                    Text('${(bg.scrimDark * 100).round()}%'),
+                    Text('${(displayScrimDark * 100).round()}%'),
                   ],
                 ),
                 Slider(
-                  value: bg.scrimDark,
-                  onChanged: (v) => bgNotifier.setScrimDark(v),
+                  value: displayScrimDark,
+                  onChangeStart: (_) {
+                    _scrimDarkTapDebounce?.cancel();
+                    _isDraggingScrimDark = true;
+                  },
+                  onChanged: (v) {
+                    setState(() => _draggingScrimDark = v);
+                    AppBackgroundLayer.previewScrimDarkNotifier.value = v;
+                    if (!_isDraggingScrimDark) {
+                      _scrimDarkTapDebounce?.cancel();
+                      _scrimDarkTapDebounce = Timer(
+                        const Duration(milliseconds: 160),
+                        () {
+                          unawaited(bgNotifier.setScrimDark(v));
+                          AppBackgroundLayer.previewScrimDarkNotifier.value =
+                              null;
+                          if (mounted) {
+                            setState(() => _draggingScrimDark = null);
+                          }
+                        },
+                      );
+                    }
+                  },
+                  onChangeEnd: (v) {
+                    _isDraggingScrimDark = false;
+                    _scrimDarkTapDebounce?.cancel();
+                    unawaited(bgNotifier.setScrimDark(v));
+                    AppBackgroundLayer.previewScrimDarkNotifier.value = null;
+                    setState(() => _draggingScrimDark = null);
+                  },
                 ),
               ],
             ),
@@ -505,13 +606,54 @@ class _AppearanceSectionPageState extends ConsumerState<AppearanceSectionPage> {
                 Row(
                   children: [
                     Expanded(child: Text(l10n.settingsExportUx_bgBlurSigma)),
-                    Text(bg.blurSigma.toStringAsFixed(1)),
+                    Text(displayBlurSigma.toStringAsFixed(1)),
                   ],
                 ),
                 Slider(
-                  value: bg.blurSigma,
+                  value: displayBlurSigma,
                   max: AppBackground.maxBlurSigma,
-                  onChanged: (v) => bgNotifier.setBlurSigma(v),
+                  onChangeStart: (_) {
+                    _blurReleaseDebounce?.cancel();
+                    _blurTapCommitDebounce?.cancel();
+                    _isDraggingBlur = true;
+                    AppBackgroundLayer.adjustingNotifier.value = true;
+                  },
+                  onChanged: (v) {
+                    setState(() => _draggingBlurSigma = v);
+                    AppBackgroundLayer.previewBlurSigmaNotifier.value = v;
+                    if (!_isDraggingBlur) {
+                      AppBackgroundLayer.adjustingNotifier.value = true;
+                      _blurTapCommitDebounce?.cancel();
+                      _blurTapCommitDebounce = Timer(
+                        const Duration(milliseconds: 200),
+                        () {
+                          unawaited(bgNotifier.setBlurSigma(v));
+                          AppBackgroundLayer.previewBlurSigmaNotifier.value =
+                              null;
+                          AppBackgroundLayer.adjustingNotifier.value = false;
+                          if (mounted) {
+                            setState(() => _draggingBlurSigma = null);
+                          }
+                        },
+                      );
+                    }
+                  },
+                  onChangeEnd: (v) {
+                    _isDraggingBlur = false;
+                    _blurTapCommitDebounce?.cancel();
+                    unawaited(bgNotifier.setBlurSigma(v));
+                    AppBackgroundLayer.previewBlurSigmaNotifier.value = null;
+                    setState(() => _draggingBlurSigma = null);
+                    _blurReleaseDebounce?.cancel();
+                    _blurReleaseDebounce = Timer(
+                      const Duration(milliseconds: 120),
+                      () {
+                        if (!_isDraggingBlur) {
+                          AppBackgroundLayer.adjustingNotifier.value = false;
+                        }
+                      },
+                    );
+                  },
                 ),
               ],
             ),
@@ -828,6 +970,7 @@ class _AppearanceFontsSectionState extends State<_AppearanceFontsSection> {
 
   Future<void> _init() async {
     await _service.init();
+    await _service.refreshInstalled();
     final entries = await FontCatalog.load();
     if (!mounted) return;
     setState(() {

@@ -1,5 +1,4 @@
 import 'dart:collection';
-import 'dart:ui';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -176,31 +175,28 @@ class TopicPreviewDialog extends ConsumerStatefulWidget {
           width: targetWidth,
           height: targetHeight,
         );
-        return AnimatedBuilder(
-          animation: curved,
-          builder: (context, _) {
-            final t = curved.value;
-            final current = Rect.lerp(sourceRect, targetRect, t)!;
-            final scaleX = (current.width / targetWidth).clamp(0.45, 1.0);
-            final scaleY = (current.height / targetHeight).clamp(0.45, 1.0);
-            final offset = current.center - targetRect.center;
-            final radius = lerpDouble(12.0, 20.0, t)!;
+        return FadeTransition(
+          opacity: curved,
+          child: AnimatedBuilder(
+            animation: curved,
+            child: RepaintBoundary(child: child),
+            builder: (context, cachedChild) {
+              final t = curved.value;
+              final current = Rect.lerp(sourceRect, targetRect, t)!;
+              final scaleX = (current.width / targetWidth).clamp(0.45, 1.0);
+              final scaleY = (current.height / targetHeight).clamp(0.45, 1.0);
+              final offset = current.center - targetRect.center;
 
-            return Opacity(
-              opacity: t.clamp(0.0, 1.0),
-              child: Transform.translate(
+              return Transform.translate(
                 offset: offset,
                 child: Transform.scale(
                   scaleX: scaleX,
                   scaleY: scaleY,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(radius),
-                    child: child,
-                  ),
+                  child: cachedChild,
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         );
       },
     );
@@ -211,9 +207,14 @@ class TopicPreviewDialog extends ConsumerStatefulWidget {
 }
 
 class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
+  static final RegExp _excerptHtmlTagRegex = RegExp(r'<[^>]*>');
+  static final RegExp _excerptWhitespaceRegex = RegExp(r'\s+');
+
   String? _firstPostCooked;
   bool _isLoading = true;
   bool _loadFailed = false;
+  bool _transitionSettled = false;
+  Animation<double>? _routeAnimation;
 
   Topic get topic => widget.topic;
 
@@ -221,6 +222,39 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
   void initState() {
     super.initState();
     _loadFirstPost();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_transitionSettled) return;
+    final animation = ModalRoute.of(context)?.animation;
+    if (animation == null ||
+        animation.status == AnimationStatus.completed ||
+        animation.value >= 0.99) {
+      _transitionSettled = true;
+      return;
+    }
+    if (!identical(_routeAnimation, animation)) {
+      _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
+      _routeAnimation = animation;
+      _routeAnimation!.addStatusListener(_onRouteAnimationStatus);
+    }
+  }
+
+  void _onRouteAnimationStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed && mounted && !_transitionSettled) {
+      _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
+      _routeAnimation = null;
+      setState(() => _transitionSettled = true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
+    _routeAnimation = null;
+    super.dispose();
   }
 
   Future<void> _loadFirstPost() async {
@@ -353,14 +387,16 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
   }
 
   Widget _buildPostContent(BuildContext context, ThemeData theme) {
-    if (_isLoading) {
+    if (_isLoading || !_transitionSettled) {
       return _buildBodySkeleton();
     }
 
     if (_firstPostCooked != null &&
         _firstPostCooked!.isNotEmpty &&
         !_loadFailed) {
-      final contentFontScale = ref.watch(preferencesProvider).contentFontScale;
+      final contentFontScale = ref.watch(
+        preferencesProvider.select((p) => p.contentFontScale),
+      );
       return HtmlContent(
         html: _firstPostCooked!,
         compact: true,
@@ -394,19 +430,21 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
   /// 无色块轻风格 3 行降级摘要。
   Widget _buildExcerptFallback(ThemeData theme) {
     final cleanExcerpt = topic.excerpt!
-        .replaceAll(RegExp(r'<[^>]*>'), ' ')
+        .replaceAll(_excerptHtmlTagRegex, ' ')
         .replaceAll('&hellip;', '…')
         .replaceAll('&amp;', '&')
         .replaceAll('&lt;', '<')
         .replaceAll('&gt;', '>')
         .replaceAll('&quot;', '"')
         .replaceAll('&#39;', "'")
-        .replaceAll(RegExp(r'\s+'), ' ')
+        .replaceAll(_excerptWhitespaceRegex, ' ')
         .trim();
 
     if (cleanExcerpt.isEmpty) return const SizedBox.shrink();
 
-    final contentFontScale = ref.watch(preferencesProvider).contentFontScale;
+    final contentFontScale = ref.watch(
+      preferencesProvider.select((p) => p.contentFontScale),
+    );
     return EmojiText(
       cleanExcerpt,
       style: theme.textTheme.bodyMedium?.copyWith(
@@ -725,8 +763,9 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
   }
 
   Widget _buildActions(BuildContext context, ThemeData theme) {
-    final readLaterList = ref.watch(readLaterProvider);
-    final isInReadLater = readLaterList.any((e) => e.topicId == topic.id);
+    final isInReadLater = ref.watch(
+      readLaterProvider.select((list) => list.any((e) => e.topicId == topic.id)),
+    );
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),

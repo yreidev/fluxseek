@@ -261,6 +261,10 @@ class _AdaptiveBottomNavigationState
   Timer? _pendingSingleTap;
 
   static const _doubleTapWindow = Duration(milliseconds: 300);
+  static final ImageFilter _floatingBlurFilter = ImageFilter.blur(
+    sigmaX: 18,
+    sigmaY: 18,
+  );
 
   @override
   void dispose() {
@@ -414,7 +418,7 @@ class _AdaptiveBottomNavigationState
 
     if (blurEnabled) {
       pillBody = BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        filter: _floatingBlurFilter,
         child: pillBody,
       );
     }
@@ -461,16 +465,18 @@ class _ActiveDestinationIcon extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final progress = ref.watch(navScrollProgressProvider(dest.id));
+    final passedThreshold = ref.watch(
+      navScrollProgressProvider(
+        dest.id,
+      ).select((v) => v >= navScrollIconThreshold),
+    );
     final action = ref.watch(
       preferencesProvider.select((p) => p.bottomSingleTapAction),
     );
 
     final actionIcon = action.icon;
     final showActionIcon =
-        progress >= navScrollIconThreshold &&
-        action != NavTapAction.none &&
-        actionIcon != null;
+        passedThreshold && action != NavTapAction.none && actionIcon != null;
 
     final child = showActionIcon
         ? Icon(actionIcon, key: ValueKey('nav-action-${action.name}'))

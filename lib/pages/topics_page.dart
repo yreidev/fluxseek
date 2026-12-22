@@ -4,7 +4,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' hide Category;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/rendering.dart' show ScrollCacheExtent, ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ignore: depend_on_referenced_packages
 import 'package:flutter_riverpod/legacy.dart';
@@ -37,6 +37,7 @@ import '../widgets/common/tag_selection_sheet.dart';
 import '../navigation/nav_action_bus.dart';
 import '../providers/app_state_refresher.dart';
 import '../providers/preferences_provider.dart';
+import '../providers/theme_provider.dart';
 import '../utils/responsive.dart';
 import '../widgets/layout/master_detail_layout.dart';
 import '../widgets/common/error_view.dart';
@@ -63,8 +64,58 @@ final scrollToTopProvider = StateNotifierProvider<ScrollToTopNotifier, int>((
   return ScrollToTopNotifier();
 });
 
+/// 顶栏/底栏可见性控制器（0.0 = 完全隐藏, 1.0 = 完全显示）。
+///
+/// 滚动期间通过 [setScrollVisibility] 直接更新内部 [listenable]，驱动
+/// `AdaptiveScaffold` 内局部 `FractionalTranslation` 做 paint-only 位移，
+/// 避免逐帧重建整棵 `AdaptiveScaffold`；同时保留兼容 `state = 1.0` 复位接口。
+class BarVisibilityController extends StateController<double> {
+  BarVisibilityController() : super(1.0);
+
+  final ValueNotifier<double> listenable = ValueNotifier<double>(1.0);
+
+  void setScrollVisibility(double value) {
+    final clamped = value.clamp(0.0, 1.0);
+    final current = listenable.value;
+    final atEdge =
+        (clamped == 0.0 && current != 0.0) ||
+        (clamped == 1.0 && current != 1.0);
+    if (!atEdge && (clamped - current).abs() <= 0.002) return;
+    listenable.value = clamped;
+  }
+
+  @override
+  double get state => listenable.value;
+
+  @override
+  set state(double value) {
+    final clamped = value.clamp(0.0, 1.0);
+    listenable.value = clamped;
+    if (super.state != clamped) {
+      super.state = clamped;
+    }
+  }
+
+  @override
+  void dispose() {
+    listenable.dispose();
+    super.dispose();
+  }
+}
+
 /// 顶栏/底栏可见性进度（0.0 = 完全隐藏, 1.0 = 完全显示）
-final barVisibilityProvider = StateProvider<double>((ref) => 1.0);
+final barVisibilityProvider =
+    StateNotifierProvider<BarVisibilityController, double>((ref) {
+      return BarVisibilityController();
+    });
+
+/// 供 `AdaptiveScaffold` 局部订阅的可见性 [ValueListenable<double>]，
+/// 滚动期间零 `AdaptiveScaffold` 整树重建。
+final barVisibilityListenableProvider = Provider<ValueListenable<double>>((
+  ref,
+) {
+  return ref.watch(barVisibilityProvider.notifier).listenable;
+});
 
 /// FAB 是否处于刷新模式（用户正在向上滚动时为 true）
 final fabRefreshModeProvider = StateProvider<bool>((ref) => false);
@@ -158,6 +209,21 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
     _tabLength = 1 + _visiblePinnedIds.length;
     _tabController = TabController(length: _tabLength, vsync: this);
     _tabController.addListener(_handleTabChange);
+    _outerScrollController.addListener(_syncBarVisibility);
+  }
+
+  void _syncBarVisibility() {
+    if (!mounted || !_outerScrollController.hasClients) return;
+    if (_outerScrollController.positions.length != 1) return;
+    final hideBarOnScroll = ref.read(preferencesProvider).hideBarOnScroll;
+    final clampedOffset = _outerScrollController.offset.clamp(
+      0.0,
+      _collapsibleHeight,
+    );
+    final visibility = hideBarOnScroll
+        ? (1.0 - clampedOffset / _collapsibleHeight).clamp(0.0, 1.0)
+        : 1.0;
+    ref.read(barVisibilityProvider.notifier).setScrollVisibility(visibility);
   }
 
   @override
@@ -191,6 +257,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
     _categoryDrawerController.dispose();
     _snapAnim?.dispose();
     _pointerScrollIdleTimer?.cancel();
+    _outerScrollController.removeListener(_syncBarVisibility);
     _outerScrollController.dispose();
     _tabController.removeListener(_handleTabChange);
     _tabController.dispose();
@@ -539,16 +606,22 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
       _invalidateTopicTabs(pinnedIds);
     });
 
-    // 关闭滚动折叠时，复位外层滚动到顶部
+    final hideBarOnScroll = ref.watch(
+      preferencesProvider.select((p) => p.hideBarOnScroll),
+    );
+
+    // 关闭滚动折叠时，复位外层滚动到顶部并恢复底栏可见
     ref.listen(preferencesProvider.select((p) => p.hideBarOnScroll), (
       prev,
       next,
     ) {
-      if (!next &&
-          _outerScrollController.hasClients &&
-          _outerScrollController.positions.length == 1 &&
-          _outerScrollController.offset > 0) {
-        _outerScrollController.position.snapToPixels(0);
+      if (!next) {
+        ref.read(barVisibilityProvider.notifier).setScrollVisibility(1.0);
+        if (_outerScrollController.hasClients &&
+            _outerScrollController.positions.length == 1 &&
+            _outerScrollController.offset > 0) {
+          _outerScrollController.position.snapToPixels(0);
+        }
       }
     });
 
@@ -629,12 +702,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
             child: ExtendedNestedScrollView(
               controller: _outerScrollController,
               floatHeaderSlivers: true,
-              physics:
-                  ref.watch(
-                    preferencesProvider.select((p) => p.hideBarOnScroll),
-                  )
-                  ? null
-                  : const _NoOuterScrollPhysics(),
+              physics: hideBarOnScroll ? null : const _NoOuterScrollPhysics(),
               pinnedHeaderSliverHeightBuilder: () => topPadding + _tabRowHeight,
               onlyOneScrollInBody: true,
               headerSliverBuilder: (context, innerBoxIsScrolled) => [
@@ -650,9 +718,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
                     currentFilter: currentFilter,
                     currentTags: currentTags,
                     currentCategory: currentCategory,
-                    hideBarOnScroll: ref
-                        .watch(preferencesProvider)
-                        .hideBarOnScroll,
+                    hideBarOnScroll: hideBarOnScroll,
                     onOpenCategoryDrawer: _categoryDrawerController.open,
                     onFilterChanged: (filter) {
                       ref.read(topicFilterProvider.notifier).setFilter(filter);
@@ -857,12 +923,12 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
   void _publishHomeScrollProgress(double pixels) {
     final progress = pixels < 0 ? 0.0 : pixels;
     final current = ref.read(navScrollProgressProvider(NavEntryIds.home));
-    // 节流：变化 >= 4 像素 才更新；或跨越"回顶"阈值 / 过 0 时立即同步
+    // 仅在跨越"回顶"阈值或回到顶部时才写入 provider，避免高速滚动每 4px 写状态
     final atZero = progress == 0 && current != 0;
     final crossed =
         (progress >= navScrollIconThreshold) !=
         (current >= navScrollIconThreshold);
-    if (!atZero && !crossed && (progress - current).abs() < 4.0) return;
+    if (!atZero && !crossed) return;
     ref.read(navScrollProgressProvider(NavEntryIds.home).notifier).state =
         progress;
   }
@@ -1007,19 +1073,6 @@ class _TopicsHeaderDelegate extends SliverPersistentHeaderDelegate {
     final sortProgress = ((clampedOffset - _searchBarHeight) / _sortBarHeight)
         .clamp(0.0, 1.0);
 
-    // 更新 barVisibility（仅在值变化时才更新，避免快速滚动时的帧级联重建）
-    final visibility = hideBarOnScroll
-        ? (1.0 - clampedOffset / _collapsibleHeight).clamp(0.0, 1.0)
-        : 1.0;
-    final container = ProviderScope.containerOf(context, listen: false);
-    final current = container.read(barVisibilityProvider);
-    if ((visibility - current).abs() > 0.01) {
-      final v = visibility;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        container.read(barVisibilityProvider.notifier).state = v;
-      });
-    }
-
     final bgColor = Theme.of(context).scaffoldBackgroundColor;
 
     return DecoratedBox(
@@ -1066,49 +1119,46 @@ class _TopicsHeaderDelegate extends SliverPersistentHeaderDelegate {
                               visualDensity: VisualDensity.compact,
                             ),
                           Expanded(
-                            child: Hero(
-                              tag: 'topics_search_capsule',
-                              child: Material(
-                                type: MaterialType.transparency,
-                                child: GestureDetector(
-                                  onTap: onSearch,
-                                  child: Container(
-                                    height: 40,
-                                    decoration: BoxDecoration(
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .surfaceContainerHighest
-                                          .withValues(alpha: 0.5),
-                                      borderRadius: BorderRadius.circular(20),
-                                    ),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 16,
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Icon(
-                                          Icons.search,
-                                          size: 20,
-                                          color: Theme.of(
-                                            context,
-                                          ).colorScheme.onSurfaceVariant,
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: Text(
-                                            context.l10n.topics_searchHint,
-                                            style: TextStyle(
-                                              color: Theme.of(
-                                                context,
-                                              ).colorScheme.onSurfaceVariant,
-                                              fontSize: 14,
-                                            ),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
+                            child: Material(
+                              type: MaterialType.transparency,
+                              child: GestureDetector(
+                                onTap: onSearch,
+                                child: Container(
+                                  height: 40,
+                                  decoration: BoxDecoration(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .surfaceContainerHighest
+                                        .withValues(alpha: 0.5),
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.search,
+                                        size: 20,
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.onSurfaceVariant,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          context.l10n.topics_searchHint,
+                                          style: TextStyle(
+                                            color: Theme.of(
+                                              context,
+                                            ).colorScheme.onSurfaceVariant,
+                                            fontSize: 14,
                                           ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
                                         ),
-                                      ],
-                                    ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
@@ -1254,6 +1304,15 @@ class _TopicListState extends ConsumerState<_TopicList>
 
   /// 本地缓存的话题数据，非当前 tab 时使用此缓存渲染，不订阅 provider
   AsyncValue<List<Topic>>? _cachedTopicsAsync;
+
+  /// 缓存的置顶/普通拆分结果（按 topics 引用去重，避免每次 rebuild 重复过滤）
+  List<Topic>? _lastSplitTopics;
+  List<Topic> _cachedPinnedTopics = const [];
+  List<Topic> _cachedRegularTopics = const [];
+
+  /// 桌面端快捷键注册去重状态
+  bool? _lastShortcutTabActive;
+  AsyncValue<List<Topic>>? _lastShortcutTopicsAsync;
 
   /// 键盘焦点索引（J/K 导航用）
   int _keyboardFocusIndex = -1;
@@ -1443,24 +1502,37 @@ class _TopicListState extends ConsumerState<_TopicList>
           : (_cachedTopicsAsync ?? const AsyncValue.loading());
     }
 
-    final selectedTopicId = ref.watch(selectedTopicProvider).topicId;
+    final selectedTopicId = ref.watch(
+      selectedTopicProvider.select((s) => s.topicId),
+    );
+    final displayConfig = ref.watch(
+      themeProvider.select((s) => s.topicCardConfig),
+    );
+    final categoryMap =
+        ref.watch(categoryMapProvider).value ?? const <int, Category>{};
 
-    // 桌面端：注册 J/K/Enter 导航到主面板快捷键
-    if (PlatformUtils.isDesktop && isCurrentTab) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        _listShortcutBinding.register(context, {
-          ShortcutAction.nextItem: () => _moveKeyboardFocus(1, topicsAsync),
-          ShortcutAction.previousItem: () =>
-              _moveKeyboardFocus(-1, topicsAsync),
-          ShortcutAction.openItem: () => _openFocusedTopic(topicsAsync),
+    // 桌面端：仅在当前 tab 状态或列表引用变化时刷新 J/K/Enter 快捷键绑定
+    if (PlatformUtils.isDesktop &&
+        (_lastShortcutTabActive != isCurrentTab ||
+            !identical(_lastShortcutTopicsAsync, topicsAsync))) {
+      _lastShortcutTabActive = isCurrentTab;
+      _lastShortcutTopicsAsync = topicsAsync;
+      if (isCurrentTab) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _listShortcutBinding.register(context, {
+            ShortcutAction.nextItem: () => _moveKeyboardFocus(1, topicsAsync),
+            ShortcutAction.previousItem: () =>
+                _moveKeyboardFocus(-1, topicsAsync),
+            ShortcutAction.openItem: () => _openFocusedTopic(topicsAsync),
+          });
         });
-      });
-    } else if (PlatformUtils.isDesktop) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        _listShortcutBinding.clear();
-      });
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _listShortcutBinding.clear();
+        });
+      }
     }
 
     return topicsAsync.when(
@@ -1487,20 +1559,34 @@ class _TopicListState extends ConsumerState<_TopicList>
           );
         }
 
-        final incomingState = ref.watch(latestChannelProvider);
         final currentFilter = ref.read(topicFilterProvider);
-        final hasNewTopics =
-            currentFilter == TopicListFilter.latest &&
-            incomingState.hasIncomingForCategory(widget.categoryId);
-        final newTopicCount = incomingState.incomingCountForCategory(
-          widget.categoryId,
-        );
-        final pinnedTopics = topics.where((t) => t.pinned).toList();
-        final regularTopics = topics.where((t) => !t.pinned).toList();
+        final newTopicCount = currentFilter == TopicListFilter.latest
+            ? ref.watch(
+                latestChannelProvider.select(
+                  (s) => s.incomingCountForCategory(widget.categoryId),
+                ),
+              )
+            : 0;
+        final hasNewTopics = newTopicCount > 0;
+        if (!identical(_lastSplitTopics, topics)) {
+          _lastSplitTopics = topics;
+          _cachedPinnedTopics = [
+            for (final t in topics)
+              if (t.pinned) t,
+          ];
+          _cachedRegularTopics = [
+            for (final t in topics)
+              if (!t.pinned) t,
+          ];
+        }
+        final pinnedTopics = _cachedPinnedTopics;
+        final regularTopics = _cachedRegularTopics;
         final hasPinnedGroup = pinnedTopics.isNotEmpty;
         final newTopicOffset = hasNewTopics ? 1 : 0;
         final pinnedGroupOffset = hasPinnedGroup ? 1 : 0;
-        final enableLongPress = ref.watch(preferencesProvider).longPressPreview;
+        final enableLongPress = ref.watch(
+          preferencesProvider.select((p) => p.longPressPreview),
+        );
 
         return DesktopRefreshIndicator(
           refreshIndicatorKey: _refreshIndicatorKey,
@@ -1532,6 +1618,8 @@ class _TopicListState extends ConsumerState<_TopicList>
               child: ListView.builder(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.only(top: 8, bottom: 12),
+                scrollCacheExtent: const ScrollCacheExtent.pixels(500),
+                addAutomaticKeepAlives: false,
                 itemCount:
                     regularTopics.length + newTopicOffset + pinnedGroupOffset + 1,
                 itemBuilder: (context, index) {
@@ -1560,6 +1648,8 @@ class _TopicListState extends ConsumerState<_TopicList>
                             topic: pinned,
                             isSelected: pinned.id == selectedTopicId,
                             enableLongPress: enableLongPress,
+                            displayConfig: displayConfig,
+                            categoryMap: categoryMap,
                             onTap: () => _openTopic(pinned),
                           ),
                       ],
@@ -1652,6 +1742,8 @@ class _TopicListState extends ConsumerState<_TopicList>
                             _openTopic(topic);
                           },
                           enableLongPress: enableLongPress,
+                          displayConfig: displayConfig,
+                          categoryMap: categoryMap,
                           highlightColor: color,
                         );
                       },
@@ -1667,6 +1759,8 @@ class _TopicListState extends ConsumerState<_TopicList>
                       _openTopic(topic);
                     },
                     enableLongPress: enableLongPress,
+                    displayConfig: displayConfig,
+                    categoryMap: categoryMap,
                   );
                 },
               ),
@@ -1697,6 +1791,8 @@ class _TopicListState extends ConsumerState<_TopicList>
     required bool isSelected,
     required VoidCallback onTap,
     required bool enableLongPress,
+    required TopicCardDisplayConfig displayConfig,
+    required Map<int, Category> categoryMap,
     Color? highlightColor,
   }) {
     final onPreviewIntent = enableLongPress
@@ -1716,6 +1812,7 @@ class _TopicListState extends ConsumerState<_TopicList>
             topic: topic,
             isSelected: isSelected,
             highlightColor: highlightColor,
+            categoryMap: categoryMap,
             onTap: onTap,
             onMiddleClick: onOpenInNewTab,
             onPreviewIntent: onPreviewIntent,
@@ -1732,6 +1829,8 @@ class _TopicListState extends ConsumerState<_TopicList>
             topic: topic,
             isSelected: isSelected,
             highlightColor: highlightColor,
+            displayConfig: displayConfig,
+            categoryMap: categoryMap,
             onTap: onTap,
             onMiddleClick: onOpenInNewTab,
             onOpenInNewTab: onOpenInNewTab,

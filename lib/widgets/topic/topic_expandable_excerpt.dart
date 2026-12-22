@@ -72,6 +72,71 @@ class _ExcerptImageFetchLimiter {
   }
 }
 
+class _ExcerptOverflowKey {
+  const _ExcerptOverflowKey({
+    required this.text,
+    required this.maxWidthHalfPx,
+    required this.maxLines,
+    required this.scaledFontSizeTenth,
+    required this.fontFamily,
+    required this.textDirection,
+  });
+
+  final String text;
+  final int maxWidthHalfPx;
+  final int maxLines;
+  final int scaledFontSizeTenth;
+  final String? fontFamily;
+  final TextDirection textDirection;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _ExcerptOverflowKey &&
+          other.text == text &&
+          other.maxWidthHalfPx == maxWidthHalfPx &&
+          other.maxLines == maxLines &&
+          other.scaledFontSizeTenth == scaledFontSizeTenth &&
+          other.fontFamily == fontFamily &&
+          other.textDirection == textDirection;
+
+  @override
+  int get hashCode => Object.hash(
+    text,
+    maxWidthHalfPx,
+    maxLines,
+    scaledFontSizeTenth,
+    fontFamily,
+    textDirection,
+  );
+}
+
+class _ExcerptOverflowCache {
+  _ExcerptOverflowCache._();
+
+  static const int _maxEntries = 256;
+  static final LinkedHashMap<_ExcerptOverflowKey, bool> _entries =
+      LinkedHashMap<_ExcerptOverflowKey, bool>();
+
+  static bool? get(_ExcerptOverflowKey key) {
+    final existing = _entries.remove(key);
+    if (existing != null) {
+      _entries[key] = existing;
+    }
+    return existing;
+  }
+
+  static void put(_ExcerptOverflowKey key, bool value) {
+    _entries.remove(key);
+    _entries[key] = value;
+    while (_entries.length > _maxEntries) {
+      _entries.remove(_entries.keys.first);
+    }
+  }
+
+  static void clear() => _entries.clear();
+}
+
 /// 可展开话题摘要 + 可选限流首楼缩略图条。
 ///
 /// 针对 NodeSeek 站点保护策略：
@@ -108,7 +173,10 @@ class TopicExpandableExcerpt extends StatefulWidget {
   final ValueChanged<bool>? onToggleExpanded;
 
   @visibleForTesting
-  static void clearFetchCache() => _ExcerptImageFetchLimiter.clear();
+  static void clearFetchCache() {
+    _ExcerptImageFetchLimiter.clear();
+    _ExcerptOverflowCache.clear();
+  }
 
   @override
   State<TopicExpandableExcerpt> createState() => _TopicExpandableExcerptState();
@@ -202,6 +270,15 @@ class _TopicExpandableExcerptState extends State<TopicExpandableExcerpt> {
                 maxWidth: constraints.maxWidth,
               );
 
+              final excerptWidget = EmojiText(
+                widget.text,
+                style: effectiveStyle,
+                maxLines: _expanded ? null : widget.maxCollapsedLines,
+                overflow: _expanded
+                    ? TextOverflow.visible
+                    : TextOverflow.ellipsis,
+              );
+
               return GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onLongPress: _copyExcerpt,
@@ -209,19 +286,15 @@ class _TopicExpandableExcerptState extends State<TopicExpandableExcerpt> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    AnimatedSize(
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
-                      alignment: Alignment.topLeft,
-                      child: EmojiText(
-                        widget.text,
-                        style: effectiveStyle,
-                        maxLines: _expanded ? null : widget.maxCollapsedLines,
-                        overflow: _expanded
-                            ? TextOverflow.visible
-                            : TextOverflow.ellipsis,
-                      ),
-                    ),
+                    if (hasOverflow || _expanded)
+                      AnimatedSize(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        alignment: Alignment.topLeft,
+                        child: excerptWidget,
+                      )
+                    else
+                      excerptWidget,
                     if (hasOverflow || _expanded)
                       Padding(
                         padding: const EdgeInsets.only(top: 3),
@@ -286,14 +359,37 @@ class _TopicExpandableExcerptState extends State<TopicExpandableExcerpt> {
     required double maxWidth,
   }) {
     if (!maxWidth.isFinite || maxWidth <= 0) return false;
+    final textScaler = MediaQuery.textScalerOf(context);
+    final baseFontSize = style?.fontSize ?? 12.0;
+    final scaledFontSize = textScaler.scale(baseFontSize);
+
+    // 单行短文本快路径：即使全宽 CJK 字符也不可能超出一行，跳过 TextPainter 排版
+    if (!text.contains('\n') &&
+        text.length * scaledFontSize * 1.15 <= maxWidth * 0.9) {
+      return false;
+    }
+
+    final textDirection = Directionality.of(context);
+    final cacheKey = _ExcerptOverflowKey(
+      text: text,
+      maxWidthHalfPx: (maxWidth * 2).round(),
+      maxLines: maxLines,
+      scaledFontSizeTenth: (scaledFontSize * 10).round(),
+      fontFamily: style?.fontFamily,
+      textDirection: textDirection,
+    );
+    final cached = _ExcerptOverflowCache.get(cacheKey);
+    if (cached != null) return cached;
+
     final painter = TextPainter(
       text: TextSpan(text: text, style: style),
       maxLines: maxLines,
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
+      textDirection: textDirection,
+      textScaler: textScaler,
     )..layout(maxWidth: maxWidth);
     final exceeded = painter.didExceedMaxLines;
     painter.dispose();
+    _ExcerptOverflowCache.put(cacheKey, exceeded);
     return exceeded;
   }
 }
