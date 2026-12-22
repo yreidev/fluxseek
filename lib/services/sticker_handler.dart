@@ -74,7 +74,7 @@ class StickerHandler {
   static const Set<String> _videoGroups = {'emoji'};
 
   static const Map<String, List<String>> _stickerGroups = {
-    // AC娘（137 张，全 .png）
+    // AC娘（149 张，全 .png）
     'ac': [
       '01.png', '02.png', '03.png', '04.png', '05.png', '06.png', '07.png',
       '08.png', '09.png', '10.png', '11.png', '12.png', '13.png', '14.png',
@@ -129,6 +129,9 @@ class StickerHandler {
       '30', '31', '32', '33', '34', '35', '36', '37', '38', '39',
       '40', '41', '42', '43', '44', '45', '46', '47', '48',
     ],
+
+    // App（2 张，全 .png）
+    'app': ['vote.png', 'stardust.png'],
   };
 
   /// 对外暴露分组中文名（供表情面板使用）
@@ -137,6 +140,7 @@ class StickerHandler {
     'yct': '洋葱头',
     'xhj': '小黄鸡',
     'emoji': 'Fluent',
+    'app': 'App',
   };
 
   /// 列出所有贴图分组，供表情面板等 UI 使用

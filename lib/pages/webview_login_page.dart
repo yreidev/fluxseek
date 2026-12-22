@@ -3,7 +3,7 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -273,6 +273,22 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                             return null;
                           },
                         );
+                        controller.addJavaScriptHandler(
+                          handlerName: 'onNodeSeekAuthTokens',
+                          callback: (args) {
+                            if (args.isNotEmpty && args[0] is Map) {
+                              final data = args[0] as Map;
+                              final csrfService = CsrfTokenService();
+                              csrfService.setSecurityToken(
+                                data['securityToken']?.toString(),
+                              );
+                              csrfService.setCsrfToken(
+                                data['csrfToken']?.toString(),
+                              );
+                            }
+                            return null;
+                          },
+                        );
                         // 等待 cookie flush 完成再加载 URL，
                         // 确保 WebView 引擎初始化后 cookie 已就位
                         await _awaitInitialCookieFlush();
@@ -423,7 +439,10 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
       await BoundarySyncService.instance.syncFromWebView(
         currentUrl: AppConstants.baseUrl,
         controller: controller,
-        cookieNames: CookieJarService.sessionCookieNames,
+        cookieNames: {
+          ...CookieJarService.sessionCookieNames,
+          ...CookieJarService.antiBotCookieNames,
+        },
         allowLowConfidenceSessionCookies: true,
       );
     } catch (e) {
@@ -455,10 +474,25 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
         function isSignInUrl(input) {
           try {
             var raw = typeof input === 'string' ? input : (input && input.url) || '';
-            return raw.indexOf('/api/account/signIn') !== -1 || raw.indexOf('/api/account/emailSignIn') !== -1;
+            return raw.indexOf('/api/account/signIn') !== -1 ||
+              raw.indexOf('/api/account/emailSignIn') !== -1 ||
+              raw.indexOf('/api/account/smsSignIn') !== -1;
           } catch (_) {
             return false;
           }
+        }
+
+        function captureAuthHeaders(getHeader) {
+          try {
+            var securityToken = getHeader('x-security-token');
+            var csrfToken = getHeader('x-csrf-token');
+            if ((securityToken && securityToken.length > 0) || (csrfToken && csrfToken.length > 0)) {
+              window.flutter_inappwebview.callHandler('onNodeSeekAuthTokens', {
+                securityToken: securityToken || null,
+                csrfToken: csrfToken || null
+              });
+            }
+          } catch (_) {}
         }
 
         function notifyIfSuccess(text) {
@@ -478,6 +512,11 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
             if (isSignInUrl(input)) {
               promise.then(function(response) {
                 try {
+                  if (response && response.headers && typeof response.headers.get === 'function') {
+                    captureAuthHeaders(function(name) {
+                      return response.headers.get(name);
+                    });
+                  }
                   response.clone().text().then(notifyIfSuccess);
                 } catch (_) {}
               }, function() {});
@@ -495,6 +534,10 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
         XMLHttpRequest.prototype.send = function(body) {
           if (this.__nodeSeekLoginRequest) {
             this.addEventListener('loadend', function() {
+              var xhr = this;
+              captureAuthHeaders(function(name) {
+                return xhr.getResponseHeader(name);
+              });
               notifyIfSuccess(this.responseText || '');
             });
           }
@@ -695,7 +738,10 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
     await BoundarySyncService.instance.syncFromWebView(
       currentUrl: currentUrl,
       controller: controller,
-      cookieNames: CookieJarService.sessionCookieNames,
+      cookieNames: {
+        ...CookieJarService.sessionCookieNames,
+        ...CookieJarService.antiBotCookieNames,
+      },
       allowLowConfidenceSessionCookies: true,
     );
 
@@ -827,19 +873,26 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
 
   Future<void> _syncCsrfFromPage(InAppWebViewController controller) async {
     try {
-      final csrf = await controller.evaluateJavascript(
+      final result = await controller.evaluateJavascript(
         source: '''
         (function() {
-          var meta = document.querySelector('meta[name="csrf-token"]');
-          return meta && meta.content ? meta.content : null;
+          try {
+            return JSON.stringify({
+              csrfToken: localStorage.getItem('csrf_token') || null,
+              securityToken: localStorage.getItem('security_token') || null
+            });
+          } catch (_) {
+            return null;
+          }
         })();
       ''',
       );
-      if (csrf != null &&
-          csrf.toString().isNotEmpty &&
-          csrf.toString() != 'null') {
-        CsrfTokenService().setCsrfToken(csrf.toString());
-      }
+      if (result == null) return;
+      final decoded = jsonDecode(result.toString());
+      if (decoded is! Map) return;
+      final csrfService = CsrfTokenService();
+      csrfService.setCsrfToken(decoded['csrfToken']?.toString());
+      csrfService.setSecurityToken(decoded['securityToken']?.toString());
     } catch (_) {}
   }
 

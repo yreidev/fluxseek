@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fluxseek/widgets/common/loading_spinner.dart';
 import 'package:fluxseek/widgets/markdown_editor/markdown_editor.dart';
@@ -8,7 +8,9 @@ import 'package:fluxseek/models/topic.dart';
 import 'package:dio/dio.dart';
 import 'package:fluxseek/providers/nodeseek_providers.dart';
 import 'package:fluxseek/services/app_error_handler.dart';
+import 'package:fluxseek/services/nodeseek/node_seek_client.dart';
 import 'package:fluxseek/services/nodeseek/node_seek_service.dart';
+import 'package:fluxseek/services/nodeseek/ssr_parser.dart';
 import 'package:fluxseek/services/toast_service.dart';
 import 'package:fluxseek/widgets/markdown_editor/markdown_renderer.dart';
 import 'package:fluxseek/widgets/topic/topic_editor_helpers.dart';
@@ -74,6 +76,8 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
   int? _originalCategoryId;
   List<String>? _originalTags;
   String? _originalContent;
+  int? _originalRank;
+  bool _contentListenerAttached = false;
 
   /// 是否为私信编辑
   bool get _isPrivateMessage => widget.topicDetail.isPrivateMessage;
@@ -139,18 +143,36 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
       }
 
       // 加载首贴原始内容（无论是否可编辑都加载，用于显示）
+      String? raw;
       if (_firstPost != null) {
-        final raw = await service.getPostRaw(_firstPost!.id);
-        if (mounted && raw != null) {
-          _contentController.text = raw;
-          _originalContent = raw;
-          _contentLength = raw.length;
+        raw = await service.getPostRaw(_firstPost!.id);
+      }
 
-          // 可编辑时添加字符计数监听器
-          if (_canEditContent) {
-            _contentController.addListener(_updateContentLength);
+      // NodeSeek: getPostRaw 返回 null，且编辑主题时 edit-discussion 必须保留原 rank，
+      // 优先读取 NodeSeekService 缓存的 rank，缺失或需要原帖 markdown 时再拉取第 1 页 SSR。
+      if (NodeSeekService.isOfficialHost && !_isPrivateMessage) {
+        _originalRank = NodeSeekService(
+          service.dio,
+        ).cachedTopicRank(widget.topicDetail.id);
+        if (_originalRank == null || (_firstPost != null && raw == null)) {
+          final ssrTopic = await _fetchNodeSeekTopicSsr(service);
+          if (ssrTopic != null) {
+            _originalRank ??= ssrTopic.rank;
+            raw ??= ssrTopic.markdown;
           }
         }
+      }
+
+      if (mounted && raw != null) {
+        _contentController.text = raw;
+        _originalContent = raw;
+        _contentLength = raw.length;
+      }
+
+      // 可编辑时添加字符计数监听器
+      if (mounted && _canEditContent && !_contentListenerAttached) {
+        _contentController.addListener(_updateContentLength);
+        _contentListenerAttached = true;
       }
     } catch (e) {
       if (mounted) {
@@ -163,6 +185,41 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
     } finally {
       if (mounted) setState(() => _isLoadingContent = false);
     }
+  }
+
+  Future<({int? rank, String? markdown})?> _fetchNodeSeekTopicSsr(
+    NodeSeekClient service,
+  ) async {
+    final response = await NodeSeekService(
+      service.dio,
+    ).getSsrResponse('/post-${widget.topicDetail.id}-1');
+    final data = response.data;
+    final html = data is String ? data : data?.toString() ?? '';
+    final config = decodeNodeSeekSsrConfig(html);
+    final postData = config?['postData'];
+    if (postData is! Map) return null;
+
+    final rank = _asInt(postData['rank']);
+    String? markdown;
+    final comments = postData['comments'];
+    if (comments is List) {
+      for (final item in comments) {
+        if (item is Map && _asInt(item['floorIndex']) == 0) {
+          final rawMarkdown = item['markdown'];
+          if (rawMarkdown is String) {
+            markdown = rawMarkdown;
+          }
+          break;
+        }
+      }
+    }
+    return (rank: rank, markdown: markdown);
+  }
+
+  int? _asInt(Object? value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    return int.tryParse(value?.toString() ?? '');
   }
 
   @override
@@ -289,13 +346,32 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
 
       // 更新首贴内容（如果有变化且有权限）
       Post? updatedPost;
-      if (needsNodeSeekTopicEdit && _firstPost != null) {
-        // NodeSeek: 一次调用同时更新标题和内容
+      if (needsNodeSeekTopicEdit) {
+        // 若初始化时未能加载到 rank 或原帖内容，提交前先查缓存再拉取一次 SSR，避免误重置权限或清空正文。
+        _originalRank ??= NodeSeekService(
+          service.dio,
+        ).cachedTopicRank(widget.topicDetail.id);
+        if (_originalRank == null ||
+            (!contentChanged && _originalContent == null)) {
+          final ssrTopic = await _fetchNodeSeekTopicSsr(service);
+          if (ssrTopic != null) {
+            _originalRank ??= ssrTopic.rank;
+            _originalContent ??= ssrTopic.markdown;
+          }
+        }
+
+        if (!contentChanged && _originalContent == null) {
+          ToastService.showError('未能加载原帖内容，请重试后再保存');
+          return;
+        }
+
+        // NodeSeek: 一次调用同时更新标题、内容并保留现有 rank
         updatedPost = await service.updatePost(
           postId: widget.topicDetail.id,
-          raw: contentChanged ? newContent : (_originalContent ?? newContent),
+          raw: contentChanged ? newContent : _originalContent!,
           isTopic: true,
           title: titleChanged ? newTitle : (_originalTitle ?? newTitle),
+          rank: _originalRank,
         );
       } else if (contentChanged && _firstPost != null) {
         updatedPost = await service.updatePost(

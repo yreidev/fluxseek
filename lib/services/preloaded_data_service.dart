@@ -1,12 +1,11 @@
 import 'dart:async';
 import 'package:dio/dio.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../constants.dart';
 import '../models/topic.dart';
 import '../models/category.dart';
 import 'network/node_seek_dio.dart';
 import 'network/cookie/cookie_jar_service.dart';
-import 'network/cookie/csrf_token_service.dart';
 import 'cf_challenge_service.dart';
 import 'cf_clearance_refresh_service.dart';
 import 'nodeseek/ssr_parser.dart';
@@ -21,7 +20,6 @@ class PreloadedDataService {
   factory PreloadedDataService() => _instance;
 
   final Dio _dio;
-  final CsrfTokenService _cookieSync = CsrfTokenService();
   final CfChallengeService _cfChallenge = CfChallengeService();
 
   // 缓存的预加载数据
@@ -443,7 +441,6 @@ class PreloadedDataService {
 
   /// 从 HTML 中解析 NodeSeek SSR 引导数据
   Future<bool> _parsePreloadedDataFromHtml(String html) async {
-    _extractCsrfTokenFromHtml(html);
     _extractTurnstileSitekeyFromHtml(html);
     return _parseNodeSeekSsrDataFromHtml(html);
   }
@@ -462,6 +459,18 @@ class PreloadedDataService {
       );
     }
 
+    final rawCategoriesByKey = <String, Map<String, dynamic>>{};
+    final rawCategories = ssr.config['allCategory'];
+    if (rawCategories is List) {
+      for (final item in rawCategories) {
+        if (item is Map) {
+          final map = item.cast<String, dynamic>();
+          final key = map['key']?.toString();
+          if (key != null && key.isNotEmpty) rawCategoriesByKey[key] = map;
+        }
+      }
+    }
+
     _siteSettings = {
       'min_topic_title_length': 1,
       'min_personal_message_title_length': 1,
@@ -472,15 +481,29 @@ class PreloadedDataService {
     _site = {
       'categories': ssr.categories
           .map(
-            (category) => {
-              'id': category.id,
-              'name': category.name,
-              'color': category.color,
-              'text_color': category.textColor,
-              'slug': category.slug,
-              'icon': category.icon,
-              'read_restricted': category.readRestricted,
-              'permission': category.permission,
+            (category) {
+              final raw = rawCategoriesByKey[category.slug];
+              return {
+                'id': category.id,
+                'name': category.name,
+                'color': category.color,
+                'text_color': category.textColor,
+                'slug': category.slug,
+                'icon': category.icon,
+                'read_restricted': category.readRestricted,
+                'permission': category.permission,
+                if (raw?['description'] != null)
+                  'description': raw!['description'].toString(),
+                if (raw != null && raw.containsKey('showInIndex'))
+                  'showInIndex':
+                      raw['showInIndex'] == true || raw['showInIndex'] == 1,
+                if (raw != null && raw.containsKey('showInNav'))
+                  'showInNav':
+                      raw['showInNav'] == true || raw['showInNav'] == 1,
+                if (raw != null && raw.containsKey('customizable'))
+                  'customizable':
+                      raw['customizable'] == true || raw['customizable'] == 1,
+              };
             },
           )
           .toList(),
@@ -510,15 +533,19 @@ class PreloadedDataService {
     final unViewedCount = raw['unViewedCount'];
     int allUnread = 0;
     int replyUnread = 0;
+    int atMeUnread = 0;
     int messageUnread = 0;
     if (unViewedCount is Map) {
       allUnread = _asInt(unViewedCount['all']) ?? 0;
       replyUnread = _asInt(unViewedCount['reply']) ?? 0;
+      atMeUnread = _asInt(unViewedCount['atMe']) ?? 0;
       messageUnread = _asInt(unViewedCount['message']) ?? 0;
     }
 
     return {
       ...raw,
+      if (raw.containsKey('isAdmin'))
+        'isAdmin': raw['isAdmin'] == true || raw['isAdmin'] == 1,
       'id': id,
       'username': username,
       'name': raw['name']?.toString() ?? username,
@@ -533,7 +560,8 @@ class PreloadedDataService {
       'topic_count': _asInt(raw['topic_count']) ?? _asInt(raw['nPost']),
       'post_count': _asInt(raw['post_count']) ?? _asInt(raw['nComment']),
       // 映射 NodeSeek SSR unViewedCount 到标准通知计数字段
-      'unread_notifications': replyUnread,
+      'unread_notifications': replyUnread + atMeUnread,
+      'unread_at_me': atMeUnread,
       'unread_high_priority_notifications': messageUnread,
       'all_unread_notifications_count': allUnread,
     };
@@ -543,23 +571,6 @@ class PreloadedDataService {
     if (value is int) return value;
     if (value is num) return value.toInt();
     return int.tryParse(value?.toString() ?? '');
-  }
-
-  void _extractCsrfTokenFromHtml(String html) {
-    final match = RegExp(
-      "<meta[^>]+name=[\"']csrf-token[\"'][^>]+content=[\"']([^\"']+)[\"']",
-      caseSensitive: false,
-    ).firstMatch(html);
-    if (match == null) return;
-    final raw = match.group(1);
-    if (raw == null || raw.isEmpty) return;
-    final decoded = raw
-        .replaceAll('&quot;', '"')
-        .replaceAll('&amp;', '&')
-        .replaceAll('&lt;', '<')
-        .replaceAll('&gt;', '>')
-        .replaceAll('&#39;', "'");
-    _cookieSync.setCsrfToken(decoded);
   }
 
   /// 从 HTML 中提取 Turnstile sitekey（cf_clearance 自动续期用）

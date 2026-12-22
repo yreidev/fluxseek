@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/notification.dart';
 import '../providers/nodeseek_providers.dart';
+import '../services/nodeseek/node_seek_service.dart';
 import '../pages/topic_detail_page/topic_detail_page.dart';
 import '../pages/user_profile_page.dart';
 import '../pages/badge_page.dart';
@@ -30,13 +31,16 @@ void handleNotificationTap(
     // 更新快捷面板本地状态
     ref.read(recentNotificationsProvider.notifier).markAsRead(notification.id);
 
-    // 异步发送标记已读请求
-    ref
-        .read(nodeSeekClientProvider)
-        .markNotificationRead(notification.id)
-        .catchError((e) {
-          debugPrint('标记通知已读失败: $e');
-        });
+    // 异步发送标记已读请求（NodeSeek 区分 at-me 与 reply-to-me 端点）
+    final client = ref.read(nodeSeekClientProvider);
+    final Future<void> markReadFuture =
+        NodeSeekService.isOfficialHost &&
+            notification.notificationType == NotificationType.mentioned
+        ? client.markAtMeRead([notification.id])
+        : client.markNotificationRead(notification.id);
+    markReadFuture.catchError((e) {
+      debugPrint('标记通知已读失败: $e');
+    });
   }
 
   // 根据通知类型决定跳转逻辑
