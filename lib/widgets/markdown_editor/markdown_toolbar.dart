@@ -11,15 +11,46 @@ import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:dio/dio.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../services/app_error_handler.dart';
 import '../../services/nodeseek/node_seek_client.dart';
+import '../../services/nodeseek/node_seek_service.dart';
 import '../../services/toast_service.dart';
 import '../common/fading_edge_scroll_view.dart';
+import 'cursor_swipe_control.dart';
 import 'image_privacy_mask_page.dart';
 import 'image_upload_dialog.dart';
 import 'link_insert_dialog.dart';
 import '../common/dismissible_popup_menu.dart';
 import '../../../../../l10n/s.dart';
+
+/// 可自定义钉选的工具项元数据
+class _ComposerToolEntry {
+  final String id;
+  final String label;
+  final List<String> keywords;
+  final FaIconData icon;
+  final VoidCallback? onTap;
+  final bool isLoading;
+  final String? badgeLabel;
+
+  const _ComposerToolEntry({
+    required this.id,
+    required this.label,
+    required this.keywords,
+    required this.icon,
+    this.onTap,
+    this.isLoading = false,
+    this.badgeLabel,
+  });
+
+  bool matches(String query) {
+    if (query.isEmpty) return true;
+    final lower = query.toLowerCase();
+    if (label.toLowerCase().contains(lower)) return true;
+    return keywords.any((k) => k.toLowerCase().contains(lower));
+  }
+}
 
 /// Markdown 工具栏组件
 /// 提供格式化按钮、预览切换和图片上传功能（纯按钮行，不含面板和间距）
@@ -69,21 +100,68 @@ class MarkdownToolbar extends StatefulWidget {
 }
 
 class MarkdownToolbarState extends State<MarkdownToolbar> {
+  static const String _pinnedToolsPrefsKey = 'pref_composer_pinned_tools_v1';
+  static const List<String> _defaultPinnedToolIds = <String>[
+    'mask',
+    'bold',
+    'code',
+    'link',
+    'quote',
+  ];
+
   final _picker = ImagePicker();
+  final _toolSearchController = TextEditingController();
   int _uploadingCount = 0;
   String? _uploadProgress; // 批量上传进度，如 "3/22"
+  bool _toolsExpanded = false;
+  String _toolQuery = '';
+  List<String> _pinnedToolIds = List<String>.from(_defaultPinnedToolIds);
+
   bool get _isUploading => _uploadingCount > 0;
 
   @override
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_handleRawKeyEvent);
+    unawaited(_loadPinnedTools());
   }
 
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_handleRawKeyEvent);
+    _toolSearchController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadPinnedTools() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getStringList(_pinnedToolsPrefsKey);
+      if (saved != null && saved.isNotEmpty && mounted) {
+        setState(() => _pinnedToolIds = saved);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _togglePinTool(_ComposerToolEntry entry) async {
+    final next = List<String>.from(_pinnedToolIds);
+    final pinned = next.contains(entry.id);
+    if (pinned) {
+      next.remove(entry.id);
+    } else {
+      next.add(entry.id);
+    }
+    HapticFeedback.selectionClick();
+    setState(() => _pinnedToolIds = next);
+    ToastService.showInfo(
+      pinned
+          ? S.current.readerEditorUx_composerUnpinTool(entry.label)
+          : S.current.readerEditorUx_composerPinTool(entry.label),
+    );
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_pinnedToolsPrefsKey, next);
+    } catch (_) {}
   }
 
   /// 全局键盘事件处理，检测 Cmd+V / Ctrl+V 粘贴图片
@@ -806,27 +884,39 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     }
   }
 
-  /// 选择单张图片进行隐私打码后再进入上传流程
+  /// 选择单张图片进行隐私打码后再进入上传流程。
+  /// NodeSeek 官方站点禁用直接文件上传时，自动切换为「仅保存打码图到相册/本地」回退模式。
   Future<void> pickAndMaskImage() async {
     try {
       final image = await _picker.pickImage(source: ImageSource.gallery);
       if (image == null || !mounted) return;
       final rawBytes = await image.readAsBytes();
       if (!mounted) return;
-      final maskedBytes = await showImagePrivacyMaskPage(
+      final baseName = p.basenameWithoutExtension(image.name);
+      final saveOnly = NodeSeekService.isOfficialHost;
+      final result = await showImagePrivacyMaskPageWithResult(
         context,
         bytes: rawBytes,
         encodePng: true,
+        saveOnlyMode: saveOnly,
+        suggestedFilename: '${baseName}_masked',
       );
-      if (maskedBytes == null || !mounted) return;
-      final tempDir = await getTemporaryDirectory();
-      final baseName = p.basenameWithoutExtension(image.name);
-      final fileName =
-          '${baseName}_masked_${DateTime.now().millisecondsSinceEpoch}.png';
-      final tempFile = File(p.join(tempDir.path, fileName));
-      await tempFile.writeAsBytes(maskedBytes);
-      if (!mounted) return;
-      await uploadImageFromPath(imagePath: tempFile.path, imageName: fileName);
+      if (result == null || !mounted) return;
+      if (result is ImagePrivacyMaskSaved) {
+        return;
+      }
+      if (result is ImagePrivacyMaskApplied) {
+        final tempDir = await getTemporaryDirectory();
+        final fileName =
+            '${baseName}_masked_${DateTime.now().millisecondsSinceEpoch}.png';
+        final tempFile = File(p.join(tempDir.path, fileName));
+        await tempFile.writeAsBytes(result.bytes);
+        if (!mounted) return;
+        await uploadImageFromPath(
+          imagePath: tempFile.path,
+          imageName: fileName,
+        );
+      }
     } on DioException catch (_) {
       // 网络错误已由 ErrorInterceptor 处理
     } catch (e, s) {
@@ -835,6 +925,12 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
   }
 
   Future<void> _pickAndUploadImages() async {
+    if (NodeSeekService.isOfficialHost) {
+      ToastService.showInfo(
+        S.current.readerEditorUx_composerUploadDisabledHint,
+      );
+      return;
+    }
     try {
       final List<XFile> images = await _picker.pickMultiImage();
       if (images.isEmpty) return;
@@ -908,6 +1004,12 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
 
   /// 选择并上传附件（支持任意文件类型）
   Future<void> _pickAndUploadFile() async {
+    if (NodeSeekService.isOfficialHost) {
+      ToastService.showInfo(
+        S.current.readerEditorUx_composerUploadDisabledHint,
+      );
+      return;
+    }
     try {
       final files = await FilePicker.pickFiles();
       if (files.isEmpty) return;
@@ -942,16 +1044,352 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     }
   }
 
+  List<_ComposerToolEntry> _buildToolCatalog(BuildContext context) {
+    final l10n = S.current;
+    return [
+      _ComposerToolEntry(
+        id: 'image',
+        label: '图片',
+        keywords: const ['image', 'photo', 'img', 'upload', 'picture', '上传'],
+        icon: FontAwesomeIcons.image,
+        onTap: _isUploading ? null : _pickAndUploadImages,
+        isLoading: _isUploading,
+        badgeLabel: _uploadProgress,
+      ),
+      _ComposerToolEntry(
+        id: 'mask',
+        label: l10n.imageMask_title,
+        keywords: const ['mask', 'privacy', 'mosaic', 'blur', '打码', '隐私', '马赛克'],
+        icon: FontAwesomeIcons.userShield,
+        onTap: _isUploading ? null : pickAndMaskImage,
+      ),
+      _ComposerToolEntry(
+        id: 'file',
+        label: '附件',
+        keywords: const ['file', 'attachment', 'upload', 'paperclip', '文件'],
+        icon: FontAwesomeIcons.paperclip,
+        onTap: _isUploading ? null : _pickAndUploadFile,
+      ),
+      _ComposerToolEntry(
+        id: 'h2',
+        label: l10n.toolbar_h2,
+        keywords: const ['h1', 'h2', 'h3', 'heading', 'title', '标题'],
+        icon: FontAwesomeIcons.heading,
+        onTap: () => applyLinePrefix('## '),
+      ),
+      _ComposerToolEntry(
+        id: 'bold',
+        label: '加粗',
+        keywords: const ['bold', 'strong', '粗体', 'b'],
+        icon: FontAwesomeIcons.bold,
+        onTap: () => wrapSelection(
+          '**',
+          '**',
+          placeholder: l10n.toolbar_boldPlaceholder,
+        ),
+      ),
+      _ComposerToolEntry(
+        id: 'italic',
+        label: '斜体',
+        keywords: const ['italic', 'em', 'i'],
+        icon: FontAwesomeIcons.italic,
+        onTap: () => wrapSelection(
+          '*',
+          '*',
+          placeholder: l10n.toolbar_italicPlaceholder,
+        ),
+      ),
+      _ComposerToolEntry(
+        id: 'strike',
+        label: '删除线',
+        keywords: const ['strike', 'strikethrough', 'del', '删除'],
+        icon: FontAwesomeIcons.strikethrough,
+        onTap: insertStrikethrough,
+      ),
+      _ComposerToolEntry(
+        id: 'spoiler',
+        label: '剧透',
+        keywords: const ['spoiler', 'hide', '隐藏', '模糊'],
+        icon: FontAwesomeIcons.eyeSlash,
+        onTap: insertSpoiler,
+      ),
+      _ComposerToolEntry(
+        id: 'ul',
+        label: '无序列表',
+        keywords: const ['list', 'ul', 'bullet', '列表'],
+        icon: FontAwesomeIcons.listUl,
+        onTap: () => applyLinePrefix('- '),
+      ),
+      _ComposerToolEntry(
+        id: 'ol',
+        label: '有序列表',
+        keywords: const ['list', 'ol', 'number', '编号'],
+        icon: FontAwesomeIcons.listOl,
+        onTap: () => applyLinePrefix('1. '),
+      ),
+      _ComposerToolEntry(
+        id: 'link',
+        label: '链接',
+        keywords: const ['link', 'url', 'href', '超链接'],
+        icon: FontAwesomeIcons.link,
+        onTap: () => insertLink(context),
+      ),
+      _ComposerToolEntry(
+        id: 'quote',
+        label: '引用',
+        keywords: const ['quote', 'blockquote', '>'],
+        icon: FontAwesomeIcons.quoteRight,
+        onTap: insertQuote,
+      ),
+      _ComposerToolEntry(
+        id: 'callout',
+        label: 'Callout',
+        keywords: const ['callout', 'note', 'tip', 'warning', '提示框'],
+        icon: FontAwesomeIcons.noteSticky,
+        onTap: () => insertCallout('note'),
+      ),
+      _ComposerToolEntry(
+        id: 'code',
+        label: '行内代码',
+        keywords: const ['code', 'inline', '代码'],
+        icon: FontAwesomeIcons.code,
+        onTap: insertInlineCode,
+      ),
+      _ComposerToolEntry(
+        id: 'codeblock',
+        label: '代码块',
+        keywords: const ['codeblock', 'pre', 'snippet', '多行代码'],
+        icon: FontAwesomeIcons.fileCode,
+        onTap: insertCodeBlock,
+      ),
+      _ComposerToolEntry(
+        id: 'grid',
+        label: '图片网格',
+        keywords: const ['grid', 'gallery', '多图', '宫格'],
+        icon: FontAwesomeIcons.tableColumns,
+        onTap: wrapImagesInGrid,
+      ),
+    ];
+  }
+
+  Widget _buildExpandedToolsPanel(
+    BuildContext context,
+    ThemeData theme,
+    List<_ComposerToolEntry> catalog,
+  ) {
+    final cs = theme.colorScheme;
+    final l10n = context.l10n;
+    final filtered = catalog.where((e) => e.matches(_toolQuery)).toList();
+    final pinned = filtered
+        .where((e) => _pinnedToolIds.contains(e.id))
+        .toList();
+
+    return Container(
+      constraints: const BoxConstraints(maxHeight: 240),
+      margin: const EdgeInsets.fromLTRB(8, 6, 8, 2),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: cs.outlineVariant.withValues(alpha: 0.45),
+          width: 0.75,
+        ),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final columns = (constraints.maxWidth / 76).floor().clamp(3, 6);
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // 搜索输入框
+              SizedBox(
+                height: 34,
+                child: TextField(
+                  controller: _toolSearchController,
+                  onChanged: (value) =>
+                      setState(() => _toolQuery = value.trim()),
+                  style: theme.textTheme.bodySmall,
+                  decoration: InputDecoration(
+                    hintText: l10n.readerEditorUx_composerSearchTools,
+                    prefixIcon: const Icon(Icons.search_rounded, size: 16),
+                    suffixIcon: _toolQuery.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.close_rounded, size: 14),
+                            padding: EdgeInsets.zero,
+                            onPressed: () {
+                              _toolSearchController.clear();
+                              setState(() => _toolQuery = '');
+                            },
+                          )
+                        : null,
+                    filled: true,
+                    fillColor: cs.surfaceContainerHighest.withValues(
+                      alpha: 0.65,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Flexible(
+                child: filtered.isEmpty
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Text(
+                            l10n.readerEditorUx_composerNoToolsFound,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      )
+                    : SingleChildScrollView(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (pinned.isNotEmpty) ...[
+                              Text(
+                                l10n.readerEditorUx_composerPinnedTools,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: cs.primary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              _buildToolGrid(
+                                theme,
+                                pinned,
+                                columns,
+                                isPinnedSection: true,
+                              ),
+                              const SizedBox(height: 8),
+                            ],
+                            Text(
+                              l10n.readerEditorUx_composerAllTools,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            _buildToolGrid(theme, filtered, columns),
+                          ],
+                        ),
+                      ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildToolGrid(
+    ThemeData theme,
+    List<_ComposerToolEntry> entries,
+    int columns, {
+    bool isPinnedSection = false,
+  }) {
+    final cs = theme.colorScheme;
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: columns,
+        mainAxisSpacing: 6,
+        crossAxisSpacing: 6,
+        childAspectRatio: 1.25,
+      ),
+      itemCount: entries.length,
+      itemBuilder: (context, index) {
+        final entry = entries[index];
+        final isPinned = _pinnedToolIds.contains(entry.id);
+        return InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: entry.onTap == null
+              ? null
+              : () {
+                  entry.onTap!();
+                  setState(() => _toolsExpanded = false);
+                },
+          onLongPress: () => _togglePinTool(entry),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+            decoration: BoxDecoration(
+              color: isPinnedSection
+                  ? cs.primaryContainer.withValues(alpha: 0.45)
+                  : cs.surface,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: isPinned
+                    ? cs.primary.withValues(alpha: 0.45)
+                    : cs.outlineVariant.withValues(alpha: 0.4),
+                width: 0.6,
+              ),
+            ),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    FaIcon(
+                      entry.icon,
+                      size: 15,
+                      color: isPinned ? cs.primary : cs.onSurfaceVariant,
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      entry.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(fontSize: 10),
+                    ),
+                  ],
+                ),
+                if (isPinned)
+                  Positioned(
+                    top: 1,
+                    right: 1,
+                    child: Icon(
+                      Icons.push_pin_rounded,
+                      size: 10,
+                      color: cs.primary,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final catalog = _buildToolCatalog(context);
+    final pinnedEntries = <String, _ComposerToolEntry>{
+      for (final e in catalog) e.id: e,
+    };
+    final visiblePinned = _pinnedToolIds
+        .map((id) => pinnedEntries[id])
+        .whereType<_ComposerToolEntry>()
+        .toList();
 
     return Container(
       decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
+        color: cs.surface,
         border: Border(
           top: BorderSide(
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
+            color: cs.outlineVariant.withValues(alpha: 0.5),
             width: 0.5,
           ),
         ),
@@ -959,254 +1397,156 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
       child: Focus(
         canRequestFocus: false,
         descendantsAreFocusable: false,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          child: Row(
-            children: [
-              // 表情按钮
-              IconButton(
-                icon: FaIcon(
-                  widget.isEmojiPanelVisible
-                      ? FontAwesomeIcons.keyboard
-                      : FontAwesomeIcons.faceSmile,
-                  size: 20,
-                  color: widget.isEmojiPanelVisible
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.onSurfaceVariant,
-                ),
-                onPressed: widget.onToggleEmoji,
-              ),
-              Container(
-                height: 20,
-                width: 1,
-                color: theme.colorScheme.outlineVariant,
-                margin: const EdgeInsets.symmetric(horizontal: 4),
-              ),
-              // Markdown 工具按钮 (可滚动)
-              Expanded(
-                child: FadingEdgeScrollView(
-                  fadeLeft: true,
-                  fadeRight: true,
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        _ToolbarButton(
-                          icon: FontAwesomeIcons.image,
-                          onPressed: _isUploading ? null : _pickAndUploadImages,
-                          isLoading: _isUploading,
-                          label: _uploadProgress,
-                        ),
-                        _ToolbarButton(
-                          icon: FontAwesomeIcons.userShield,
-                          onPressed: _isUploading ? null : pickAndMaskImage,
-                          tooltip: S.current.imageMask_toolbarTooltip,
-                        ),
-                        _ToolbarButton(
-                          icon: FontAwesomeIcons.paperclip,
-                          onPressed: _isUploading ? null : _pickAndUploadFile,
-                          tooltip: S.current.toolbar_attachFileTooltip,
-                        ),
-                        // 标题按钮（带弹出菜单）
-                        SwipeDismissiblePopupMenuButton<int>(
-                          icon: FaIcon(
-                            FontAwesomeIcons.heading,
-                            size: 16,
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                          itemBuilder: (context) => [
-                            PopupMenuItem(
-                              value: 1,
-                              child: Text(S.current.toolbar_h1),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // 可展开、可搜索、可长按钉选的工具网格
+            AnimatedSize(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              child: _toolsExpanded
+                  ? _buildExpandedToolsPanel(context, theme, catalog)
+                  : const SizedBox.shrink(),
+            ),
+            // 收起态极简高频工具条 + 光标滑动控制钮 + 展开切换按钮
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Row(
+                children: [
+                  IconButton(
+                    icon: FaIcon(
+                      widget.isEmojiPanelVisible
+                          ? FontAwesomeIcons.keyboard
+                          : FontAwesomeIcons.faceSmile,
+                      size: 19,
+                      color: widget.isEmojiPanelVisible
+                          ? cs.primary
+                          : cs.onSurfaceVariant,
+                    ),
+                    onPressed: widget.onToggleEmoji,
+                  ),
+                  CursorSwipeControl(
+                    controller: widget.controller,
+                    focusNode: widget.focusNode,
+                    hintText: context.l10n.readerEditorUx_cursorSwipeHint,
+                    moveTooltip: context.l10n.readerEditorUx_cursorSwipeMove,
+                    selectTooltip:
+                        context.l10n.readerEditorUx_cursorSwipeSelect,
+                  ),
+                  const SizedBox(width: 4),
+                  Container(
+                    height: 20,
+                    width: 1,
+                    color: cs.outlineVariant,
+                    margin: const EdgeInsets.symmetric(horizontal: 2),
+                  ),
+                  Expanded(
+                    child: FadingEdgeScrollView(
+                      fadeLeft: true,
+                      fadeRight: true,
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final entry in visiblePinned)
+                              _ToolbarButton(
+                                icon: entry.icon,
+                                onPressed: entry.onTap,
+                                isLoading: entry.isLoading,
+                                label: entry.badgeLabel,
+                                tooltip: entry.label,
+                              ),
+                            // 保留标题菜单快速入口
+                            SwipeDismissiblePopupMenuButton<int>(
+                              icon: FaIcon(
+                                FontAwesomeIcons.heading,
+                                size: 15,
+                                color: cs.onSurfaceVariant,
+                              ),
+                              itemBuilder: (context) => [
+                                PopupMenuItem(
+                                  value: 1,
+                                  child: Text(S.current.toolbar_h1),
+                                ),
+                                PopupMenuItem(
+                                  value: 2,
+                                  child: Text(S.current.toolbar_h2),
+                                ),
+                                PopupMenuItem(
+                                  value: 3,
+                                  child: Text(S.current.toolbar_h3),
+                                ),
+                                PopupMenuItem(
+                                  value: 4,
+                                  child: Text(S.current.toolbar_h4),
+                                ),
+                                PopupMenuItem(
+                                  value: 5,
+                                  child: Text(S.current.toolbar_h5),
+                                ),
+                              ],
+                              onSelected: (level) =>
+                                  applyLinePrefix('${'#' * level} '),
+                              padding: EdgeInsets.zero,
+                              iconSize: 20,
                             ),
-                            PopupMenuItem(
-                              value: 2,
-                              child: Text(S.current.toolbar_h2),
-                            ),
-                            PopupMenuItem(
-                              value: 3,
-                              child: Text(S.current.toolbar_h3),
-                            ),
-                            PopupMenuItem(
-                              value: 4,
-                              child: Text(S.current.toolbar_h4),
-                            ),
-                            PopupMenuItem(
-                              value: 5,
-                              child: Text(S.current.toolbar_h5),
-                            ),
+                            if (widget.showPanguButton)
+                              IconButton(
+                                icon: Icon(
+                                  Icons.auto_fix_high_rounded,
+                                  size: 19,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                                onPressed: widget.onApplyPangu,
+                                tooltip: S.current.toolbar_mixOptimize,
+                              ),
                           ],
-                          onSelected: (level) {
-                            applyLinePrefix('${'#' * level} ');
-                          },
-                          padding: EdgeInsets.zero,
-                          iconSize: 20,
                         ),
-                        _ToolbarButton(
-                          icon: FontAwesomeIcons.bold,
-                          onPressed: () => wrapSelection(
-                            '**',
-                            '**',
-                            placeholder: S.current.toolbar_boldPlaceholder,
-                          ),
-                        ),
-                        _ToolbarButton(
-                          icon: FontAwesomeIcons.italic,
-                          onPressed: () => wrapSelection(
-                            '*',
-                            '*',
-                            placeholder: S.current.toolbar_italicPlaceholder,
-                          ),
-                        ),
-                        _ToolbarButton(
-                          icon: FontAwesomeIcons.strikethrough,
-                          onPressed: insertStrikethrough,
-                        ),
-                        _ToolbarButton(
-                          icon: FontAwesomeIcons.eyeSlash,
-                          onPressed: insertSpoiler,
-                          tooltip: S.current.toolbar_spoilerTooltip,
-                        ),
-                        _ToolbarButton(
-                          icon: FontAwesomeIcons.listUl,
-                          onPressed: () => applyLinePrefix('- '),
-                        ),
-                        _ToolbarButton(
-                          icon: FontAwesomeIcons.listOl,
-                          onPressed: () => applyLinePrefix('1. '),
-                        ),
-                        _ToolbarButton(
-                          icon: FontAwesomeIcons.link,
-                          onPressed: () => insertLink(context),
-                        ),
-                        _ToolbarButton(
-                          icon: FontAwesomeIcons.quoteRight,
-                          onPressed: insertQuote,
-                        ),
-                        // Callout 按钮（带弹出菜单）
-                        SwipeDismissiblePopupMenuButton<String>(
-                          icon: FaIcon(
-                            FontAwesomeIcons.noteSticky,
-                            size: 16,
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                          tooltip: S.current.toolbar_calloutTooltip,
-                          itemBuilder: (context) => [
-                            const PopupMenuItem(
-                              value: 'note',
-                              child: Text('Note'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'tip',
-                              child: Text('Tip'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'info',
-                              child: Text('Info'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'warning',
-                              child: Text('Warning'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'danger',
-                              child: Text('Danger'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'bug',
-                              child: Text('Bug'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'example',
-                              child: Text('Example'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'quote',
-                              child: Text('Quote'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'abstract',
-                              child: Text('Abstract'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'todo',
-                              child: Text('Todo'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'success',
-                              child: Text('Success'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'question',
-                              child: Text('Question'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'failure',
-                              child: Text('Failure'),
-                            ),
-                          ],
-                          onSelected: insertCallout,
-                          padding: EdgeInsets.zero,
-                          iconSize: 20,
-                        ),
-                        _ToolbarButton(
-                          icon: FontAwesomeIcons.clipboard,
-                          onPressed: () => insertTemplate(context),
-                          tooltip: S.current.template_tooltip,
-                        ),
-                        _ToolbarButton(
-                          icon: FontAwesomeIcons.code,
-                          onPressed: insertInlineCode,
-                        ),
-                        _ToolbarButton(
-                          icon: FontAwesomeIcons.fileCode,
-                          onPressed: insertCodeBlock,
-                        ),
-                        _ToolbarButton(
-                          icon: FontAwesomeIcons.tableColumns,
-                          onPressed: wrapImagesInGrid,
-                          tooltip: S.current.toolbar_imageGridTooltip,
-                        ),
-                      ],
+                      ),
                     ),
                   ),
-                ),
-              ),
-              Container(
-                height: 20,
-                width: 1,
-                color: theme.colorScheme.outlineVariant,
-                margin: const EdgeInsets.symmetric(horizontal: 4),
-              ),
-              if (widget.showPanguButton)
-                IconButton(
-                  icon: Icon(
-                    Icons.auto_fix_high_rounded,
-                    size: 20,
-                    color: theme.colorScheme.onSurfaceVariant,
+                  // 展开/收起全部工具网格
+                  IconButton(
+                    icon: Icon(
+                      _toolsExpanded
+                          ? Icons.keyboard_arrow_down_rounded
+                          : Icons.apps_rounded,
+                      size: 20,
+                      color: _toolsExpanded ? cs.primary : cs.onSurfaceVariant,
+                    ),
+                    tooltip: _toolsExpanded
+                        ? context.l10n.readerEditorUx_composerCollapseTools
+                        : context.l10n.readerEditorUx_composerExpandTools,
+                    onPressed: () {
+                      setState(() {
+                        _toolsExpanded = !_toolsExpanded;
+                        if (!_toolsExpanded) {
+                          _toolQuery = '';
+                          _toolSearchController.clear();
+                        }
+                      });
+                    },
                   ),
-                  onPressed: widget.onApplyPangu,
-                  tooltip: S.current.toolbar_mixOptimize,
-                ),
-              // 预览按钮（放到最后）
-              if (widget.showPreviewButton)
-                IconButton(
-                  icon: Icon(
-                    widget.isPreview
-                        ? Icons.visibility_off_outlined
-                        : Icons.visibility_outlined,
-                    size: 20,
-                    color: widget.isPreview
-                        ? theme.colorScheme.primary
-                        : theme.colorScheme.onSurfaceVariant,
-                  ),
-                  onPressed: widget.onTogglePreview,
-                  tooltip: widget.isPreview
-                      ? S.current.common_edit
-                      : S.current.common_preview,
-                ),
-            ],
-          ),
+                  if (widget.showPreviewButton)
+                    IconButton(
+                      icon: Icon(
+                        widget.isPreview
+                            ? Icons.visibility_off_outlined
+                            : Icons.visibility_outlined,
+                        size: 20,
+                        color: widget.isPreview
+                            ? cs.primary
+                            : cs.onSurfaceVariant,
+                      ),
+                      onPressed: widget.onTogglePreview,
+                      tooltip: widget.isPreview
+                          ? S.current.common_edit
+                          : S.current.common_preview,
+                    ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );

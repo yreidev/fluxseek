@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../l10n/s.dart';
 import '../../../models/topic.dart';
+import '../../../utils/dialog_utils.dart';
 import '../../../utils/responsive.dart';
 import '../../../widgets/common/dismissible_popup_menu.dart';
 import 'topic_timeline.dart';
@@ -613,7 +614,7 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
   }
 
   void _showFilterMenu(BuildContext context) {
-    showModalBottomSheet(
+    showAppBottomSheet(
       context: context,
       builder: (ctx) {
         return StatefulBuilder(

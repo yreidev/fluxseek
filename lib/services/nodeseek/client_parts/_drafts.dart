@@ -1,11 +1,33 @@
 part of '../node_seek_client.dart';
 
+/// NodeSeek 官方站点不支持服务端草稿时抛出的显式异常，
+/// 防止上层误将静默空操作当作「云端已保存」。
+class DraftLocalOnlyException implements Exception {
+  final String operation;
+  const DraftLocalOnlyException(this.operation);
+
+  @override
+  String toString() =>
+      'DraftLocalOnlyException($operation): NodeSeek 官方站点不支持云端草稿';
+}
+
+/// 远端草稿保存结果
+class DraftSaveResult {
+  final int sequence;
+  final bool localOnly;
+
+  const DraftSaveResult({required this.sequence, required this.localOnly});
+}
+
 /// 草稿相关 API
 mixin _DraftsMixin on _NodeSeekClientBase {
+  /// 当前站点是否支持远端（云端）草稿 API
+  bool get supportsRemoteDrafts => !NodeSeekService.isOfficialHost;
+
   /// 获取草稿列表
   Future<DraftListResponse> getDrafts({int offset = 0, int limit = 20}) async {
     if (NodeSeekService.isOfficialHost) {
-      return const DraftListResponse(drafts: []);
+      throw const DraftLocalOnlyException('getDrafts');
     }
 
     try {
@@ -20,7 +42,7 @@ mixin _DraftsMixin on _NodeSeekClientBase {
   }
 
   /// 获取指定草稿
-  /// 返回 null 表示草稿不存在
+  /// 返回 null 表示草稿不存在（官方站点无服务端草稿，直接返回 null）
   Future<Draft?> getDraft(String draftKey) async {
     if (NodeSeekService.isOfficialHost) {
       return null;
@@ -46,15 +68,34 @@ mixin _DraftsMixin on _NodeSeekClientBase {
     }
   }
 
-  /// 保存草稿
-  /// 返回新的序列号
+  /// 保存草稿并返回结构化结果（区分远端已保存与仅本机模式）。
+  Future<DraftSaveResult> saveDraftResult({
+    required String draftKey,
+    required DraftData data,
+    int sequence = 0,
+  }) async {
+    if (NodeSeekService.isOfficialHost) {
+      return DraftSaveResult(sequence: sequence, localOnly: true);
+    }
+    final nextSeq = await saveDraft(
+      draftKey: draftKey,
+      data: data,
+      sequence: sequence,
+    );
+    return DraftSaveResult(sequence: nextSeq, localOnly: false);
+  }
+
+  /// 保存草稿至远端服务端。
+  ///
+  /// 在 NodeSeek 官方站点上不再静默假成功返回 `sequence + 1`，
+  /// 而是显式抛出 [DraftLocalOnlyException]，交由本地草稿存储接管。
   Future<int> saveDraft({
     required String draftKey,
     required DraftData data,
     int sequence = 0,
   }) async {
     if (NodeSeekService.isOfficialHost) {
-      return sequence + 1;
+      throw const DraftLocalOnlyException('saveDraft');
     }
 
     try {
@@ -84,10 +125,10 @@ mixin _DraftsMixin on _NodeSeekClientBase {
     }
   }
 
-  /// 删除草稿
+  /// 删除草稿（官方站点抛出 [DraftLocalOnlyException] 表示无远端可删）
   Future<void> deleteDraft(String draftKey, {int sequence = 0}) async {
     if (NodeSeekService.isOfficialHost) {
-      return;
+      throw const DraftLocalOnlyException('deleteDraft');
     }
 
     try {

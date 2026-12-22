@@ -1,0 +1,173 @@
+{
+  "@@locale": "zh",
+  "readerEditorUx_returnToFloor": "回到 #{floor}",
+  "@readerEditorUx_returnToFloor": {
+    "placeholders": {
+      "floor": {
+        "type": "int"
+      }
+    }
+  },
+  "readerEditorUx_returnStackTooltip": "返回跳转前的位置（历史 {count} 步）",
+  "@readerEditorUx_returnStackTooltip": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "readerEditorUx_clearReturnHistory": "清除返回记录",
+  "readerEditorUx_avatarViewProfile": "查看主页",
+  "readerEditorUx_avatarMention": "@{username}",
+  "@readerEditorUx_avatarMention": {
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "readerEditorUx_avatarCopyUsername": "复制用户名",
+  "readerEditorUx_avatarCopied": "已复制用户名 @{username}",
+  "@readerEditorUx_avatarCopied": {
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "readerEditorUx_floorLabel": "#{floor}",
+  "@readerEditorUx_floorLabel": {
+    "placeholders": {
+      "floor": {
+        "type": "int"
+      }
+    }
+  },
+  "readerEditorUx_collapseBranch": "折叠分支",
+  "readerEditorUx_statsParticipants": "{count} 人参与",
+  "@readerEditorUx_statsParticipants": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "readerEditorUx_statsLinks": "{count} 个外链",
+  "@readerEditorUx_statsLinks": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "readerEditorUx_statsReadTime": "约 {minutes} 分钟",
+  "@readerEditorUx_statsReadTime": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "readerEditorUx_statsParticipantsTitle": "已加载楼层参与者",
+  "readerEditorUx_statsLinksTitle": "已加载楼层外链",
+  "readerEditorUx_statsLoadedNote": "仅基于当前已加载楼层聚合统计（NodeSeek 不提供全帖高赞排序接口）",
+  "readerEditorUx_statsNoLinks": "当前已加载楼层暂无外链",
+  "readerEditorUx_statsPostCount": "{count} 楼",
+  "@readerEditorUx_statsPostCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "readerEditorUx_statsCopyLink": "复制链接",
+  "readerEditorUx_statsLinkCopied": "已复制链接",
+  "readerEditorUx_statsOpenLink": "打开链接",
+  "readerEditorUx_draftLocalOnlySaved": "已仅保存至本机",
+  "readerEditorUx_draftLocalOnlyHint": "NodeSeek 官方站点不支持云端草稿，草稿仅保存在当前设备",
+  "readerEditorUx_draftLocalOnlyBanner": "本机草稿（仅当前设备可见，不会同步至服务端）",
+  "readerEditorUx_draftLocalBadge": "仅本机",
+  "readerEditorUx_draftLocalSaveFailed": "本机草稿保存失败",
+  "readerEditorUx_draftRestoreBannerTitle": "发现本机未发布的草稿",
+  "readerEditorUx_draftDiscardLocalConfirm": "此草稿仅保存在本机，舍弃后无法恢复。",
+  "readerEditorUx_draftDiscardSyncErrorConfirm": "草稿上次保存失败，舍弃后当前修改将无法恢复。",
+  "readerEditorUx_draftStatusTitle": "草稿状态",
+  "readerEditorUx_draftStatusIdle": "尚未开始保存",
+  "readerEditorUx_draftStatusPending": "等待保存…",
+  "readerEditorUx_draftStatusSaving": "正在保存…",
+  "readerEditorUx_draftStatusSaved": "已保存至云端",
+  "readerEditorUx_draftStatusError": "保存失败",
+  "readerEditorUx_draftEmptyDetail": "选择左侧草稿以继续编辑或查看预览",
+  "readerEditorUx_draftRemoteUnavailable": "当前站点不支持云端草稿，仅显示本机草稿",
+  "readerEditorUx_composerMore": "更多",
+  "readerEditorUx_composerExpandTools": "展开工具",
+  "readerEditorUx_composerCollapseTools": "收起工具",
+  "readerEditorUx_composerSearchTools": "搜索工具…",
+  "readerEditorUx_composerNoToolsFound": "未找到匹配的工具",
+  "readerEditorUx_composerPinnedTools": "已固定",
+  "readerEditorUx_composerAllTools": "全部工具（长按固定/取消）",
+  "readerEditorUx_composerPinTool": "已固定「{name}」",
+  "@readerEditorUx_composerPinTool": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "readerEditorUx_composerUnpinTool": "已取消固定「{name}」",
+  "@readerEditorUx_composerUnpinTool": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "readerEditorUx_composerUploadDisabledHint": "NodeSeek 官方站点已禁用直传文件，请使用图床链接或仅保存打码图",
+  "readerEditorUx_composerDiscardAction": "舍弃草稿",
+  "readerEditorUx_composerTagsTrigger": "标签",
+  "readerEditorUx_cursorSwipeHint": "左右拖动移动光标，轻点切换扩选",
+  "readerEditorUx_cursorSwipeMove": "移动光标（轻点切换扩选）",
+  "readerEditorUx_cursorSwipeSelect": "扩选模式（左右拖动选区，轻点退出）",
+  "readerEditorUx_imageMaskSaveLocal": "保存打码图",
+  "readerEditorUx_imageMaskSavedToGallery": "已保存打码图到相册/本地",
+  "readerEditorUx_imageMaskSaveFailed": "保存打码图失败，请检查存储权限",
+  "readerEditorUx_imageMaskSaveOnlyHint": "NodeSeek 官方站点不支持直传图片，打码后可直接保存到相册/本地",
+  "readerEditorUx_pickerSearchHint": "搜索表情或贴图…",
+  "readerEditorUx_pickerBackspace": "退格",
+  "readerEditorUx_pickerFavorites": "收藏",
+  "readerEditorUx_pickerNoResults": "没有匹配的表情或贴图",
+  "readerEditorUx_pickerAddFavorite": "收藏贴图",
+  "readerEditorUx_pickerRemoveFavorite": "取消收藏",
+  "readerEditorUx_pickerRemoveRecent": "从最近移除",
+  "readerEditorUx_pickerCopyMarkdown": "复制 Markdown",
+  "readerEditorUx_pickerCopiedMarkdown": "已复制贴图 Markdown",
+  "readerEditorUx_pickerFavorited": "已加入收藏",
+  "readerEditorUx_pickerUnfavorited": "已取消收藏",
+  "readerEditorUx_cryptoTitle": "加解密工具箱",
+  "readerEditorUx_cryptoDetected": "识别为 {format}",
+  "@readerEditorUx_cryptoDetected": {
+    "placeholders": {
+      "format": {
+        "type": "String"
+      }
+    }
+  },
+  "readerEditorUx_cryptoKeyHint": "输入解密口令（OpenSSL / ENC1 需要）",
+  "readerEditorUx_cryptoDecrypt": "解密",
+  "readerEditorUx_cryptoDecryptFailed": "解密失败：{reason}",
+  "@readerEditorUx_cryptoDecryptFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "readerEditorUx_cryptoOutputLabel": "解码 / 解密结果",
+  "readerEditorUx_cryptoCopyResult": "复制结果",
+  "readerEditorUx_cryptoQuoteReply": "引用回复",
+  "readerEditorUx_cryptoCopied": "已复制结果",
+  "readerEditorUx_cryptoEmptyKey": "请输入解密口令",
+  "readerEditorUx_cryptoNoMatch": "未检测到明显的编码或加密格式",
+  "readerEditorUx_cryptoInputLabel": "原文",
+  "readerEditorUx_cryptoKeyLabel": "口令 / 密钥"
+}

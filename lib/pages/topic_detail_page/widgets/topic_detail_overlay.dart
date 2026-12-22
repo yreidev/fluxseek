@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../../models/topic.dart';
 import 'inline_quick_reply_sheet.dart';
 import 'topic_bottom_bar.dart';
+import 'topic_jump_history.dart';
+import 'topic_return_button.dart';
 import 'topic_timeline.dart';
 
 /// 话题详情页浮层（适配 NodeSeek 1-based 楼层与分页模型）
@@ -50,6 +52,9 @@ class TopicDetailOverlay extends StatelessWidget {
   final VoidCallback? onShowTopLevelReplies;
   final VoidCallback? onCancelFilter;
   final VoidCallback? onShowNestedView;
+  final TopicJumpHistory? jumpHistory;
+  final VoidCallback? onReturnFromJump;
+  final VoidCallback? onClearJumpHistory;
 
   const TopicDetailOverlay({
     super.key,
@@ -87,6 +92,9 @@ class TopicDetailOverlay extends StatelessWidget {
     this.onShowTopLevelReplies,
     this.onCancelFilter,
     this.onShowNestedView,
+    this.jumpHistory,
+    this.onReturnFromJump,
+    this.onClearJumpHistory,
   });
 
   TopicReplyEntryState get _replyEntryState {
@@ -121,28 +129,65 @@ class TopicDetailOverlay extends StatelessWidget {
 
     return Stack(
       children: [
-        // 宽屏右侧常驻时间线
+        // 宽屏右侧常驻时间线（含 32dp 行内跳回胶囊）
         if (showSideTimeline)
           Positioned(
             right: 16,
             top: 0,
             bottom: TopicBottomBarMetrics.occupiedHeight(context) + 16,
             child: Center(
-              child: TopicSideTimeline(
-                currentFloor: currentStreamIndex,
-                totalFloors: totalCount,
-                lastReadFloor: detail.lastReadPostNumber,
-                startDate: detail.createdAt,
-                endDate: detail.postStream.posts.lastOrNull?.createdAt,
-                loadedPosts: detail.postStream.posts,
-                onJumpToFloor: (floor) {
-                  if (onJumpToFloor != null) {
-                    onJumpToFloor!(floor);
-                  } else {
-                    onProgressTap();
-                  }
-                },
-                onOpenFullTimeline: onProgressTap,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (jumpHistory != null && onReturnFromJump != null) ...[
+                    TopicReturnButton(
+                      history: jumpHistory!,
+                      style: TopicReturnButtonStyle.rail,
+                      onReturn: onReturnFromJump!,
+                      onClear: onClearJumpHistory,
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  TopicSideTimeline(
+                    currentFloor: currentStreamIndex,
+                    totalFloors: totalCount,
+                    lastReadFloor: detail.lastReadPostNumber,
+                    startDate: detail.createdAt,
+                    endDate: detail.postStream.posts.lastOrNull?.createdAt,
+                    loadedPosts: detail.postStream.posts,
+                    onJumpToFloor: (floor) {
+                      if (onJumpToFloor != null) {
+                        onJumpToFloor!(floor);
+                      } else {
+                        onProgressTap();
+                      }
+                    },
+                    onOpenFullTimeline: onProgressTap,
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+        // 窄屏/无侧栏悬浮跳回胶囊（40dp，贴底栏上方）
+        if (!showSideTimeline &&
+            jumpHistory != null &&
+            onReturnFromJump != null)
+          AnimatedPositioned(
+            key: const ValueKey('floating_return_button'),
+            duration: TopicBottomBarMetrics.motionDuration,
+            curve: TopicBottomBarMetrics.motionCurve,
+            left: 0,
+            right: 0,
+            bottom: effectiveShowBar
+                ? TopicBottomBarMetrics.occupiedHeight(context) + 10
+                : TopicBottomBarMetrics.collapsedBase(context) + 14,
+            child: Center(
+              child: TopicReturnButton(
+                history: jumpHistory!,
+                style: TopicReturnButtonStyle.floating,
+                onReturn: onReturnFromJump!,
+                onClear: onClearJumpHistory,
               ),
             ),
           ),

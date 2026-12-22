@@ -52,6 +52,7 @@ import 'widgets/nested_post_list.dart';
 import 'widgets/pure_reading_page.dart';
 import 'widgets/topic_bottom_bar.dart';
 import 'widgets/topic_detail_overlay.dart';
+import 'widgets/topic_jump_history.dart';
 import 'widgets/topic_post_list.dart';
 import 'widgets/topic_detail_header.dart';
 import '../../widgets/layout/master_detail_layout.dart';
@@ -125,6 +126,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   // Controller
   late final TopicDetailController _controller;
   late final ScreenTrack _screenTrack;
+  final TopicJumpHistory _jumpHistory = TopicJumpHistory();
 
   // UI State
   final GlobalKey _headerKey = GlobalKey();
@@ -425,6 +427,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     _pageController.dispose();
     _currentPageNotifier.dispose();
     _quickReplySession.dispose();
+    _jumpHistory.dispose();
     _controller.scrollController.removeListener(_onScroll);
     _screenTrack.stop();
     _controller.dispose();
@@ -1201,13 +1204,43 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     }
   }
 
+  void _jumpToPostWithHistory(int postNumber) {
+    final origin =
+        _resolvedViewportPostNumber ?? _controller.currentVisibleStreamIndex;
+    _jumpHistory.recordJump(fromPostNumber: origin, toPostNumber: postNumber);
+    unawaited(_scrollToPost(postNumber));
+  }
+
+  void _jumpToPostByIdWithHistory(int postId) {
+    final detail = ref.read(topicDetailProvider(_params)).value;
+    final targetPostNumber = detail?.postStream.posts
+        .where((p) => p.id == postId)
+        .firstOrNull
+        ?.postNumber;
+    final origin =
+        _resolvedViewportPostNumber ?? _controller.currentVisibleStreamIndex;
+    if (targetPostNumber != null) {
+      _jumpHistory.recordJump(
+        fromPostNumber: origin,
+        toPostNumber: targetPostNumber,
+      );
+    }
+    unawaited(_scrollToPostById(postId));
+  }
+
+  void _handleReturnFromJump() {
+    final previousPost = _jumpHistory.pop();
+    if (previousPost == null) return;
+    unawaited(_scrollToPost(previousPost));
+  }
+
   void _showTimelineSheet(TopicDetail detail) {
     showTopicTimelineSheet(
       context: context,
       currentIndex: _controller.currentVisibleStreamIndex,
       stream: detail.postStream.stream,
-      onJumpToPostId: _scrollToPostById,
-      onJumpToFloor: _scrollToPost,
+      onJumpToPostId: _jumpToPostByIdWithHistory,
+      onJumpToFloor: _jumpToPostWithHistory,
       lastReadFloor: detail.lastReadPostNumber,
       startDate: detail.createdAt,
       endDate: detail.postStream.posts.lastOrNull?.createdAt,
@@ -1576,12 +1609,12 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           TopicSearchView(
             topicId: widget.topicId,
             onJumpToPost: (postNumber) {
-              // 退出搜索模式并跳转到指定帖子
+              // 退出搜索模式并跳转到指定帖子（记录返回栈）
               ref
                   .read(topicSearchProvider(widget.topicId).notifier)
                   .exitSearchMode();
               _searchController.clear();
-              _scrollToPost(postNumber);
+              _jumpToPostWithHistory(postNumber);
             },
           ),
 
@@ -1614,7 +1647,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 onReply: () => _handleReply(null),
                 onQuickReplyTap: () => _handleQuickReplyTap(detail, isLoggedIn),
                 onProgressTap: () => _showTimelineSheet(detail),
-                onJumpToFloor: _scrollToPost,
+                onJumpToFloor: _jumpToPostWithHistory,
+                jumpHistory: _jumpHistory,
+                onReturnFromJump: _handleReturnFromJump,
+                onClearJumpHistory: _jumpHistory.clear,
                 quickReplySession: _quickReplySession,
                 onQuickReplySubmit: _handleQuickReplySubmit,
                 onQuickReplyExpand: (payload) =>
@@ -1682,7 +1718,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                                       notifier,
                                       level,
                                     ),
-                                onJumpToPost: _scrollToPost,
+                                onJumpToPost: _jumpToPostWithHistory,
                                 onOpenPureReading: () =>
                                     _openPureReading(detail),
                               ),
@@ -1772,7 +1808,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
           onReply: _handleReply,
           onEdit: _handleEdit,
           onRefreshPost: _handleRefreshPost,
-          onJumpToPost: _scrollToPost,
+          onJumpToPost: _jumpToPostWithHistory,
           onNotificationLevelChanged: (level) =>
               _handleNotificationLevelChanged(notifier, level),
           onSolutionChanged: _handleSolutionChanged,
@@ -1815,7 +1851,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
               onScrollIndexToPostNumberChanged:
                   _controller.updateScrollIndexToPostNumber,
               onPostSegmentRangesChanged: _controller.updatePostSegmentRanges,
-              onJumpToPost: _scrollToPost,
+              onJumpToPost: _jumpToPostWithHistory,
               onReply: _handleReply,
               onEdit: _handleEdit,
               onShareAsImage: _sharePostAsImage,
@@ -1835,7 +1871,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 context: context,
                 post: post,
                 topicId: widget.topicId,
-                onJumpToPost: _scrollToPost,
+                onJumpToPost: _jumpToPostWithHistory,
               ),
             );
           },

@@ -1310,7 +1310,7 @@ class _ThinkingButton extends StatelessWidget {
 
   void _showLevelSheet(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    showModalBottomSheet(
+    showAppBottomSheet(
       context: context,
       builder: (ctx) {
         final current = ref.read(aiThinkingConfigProvider);
@@ -1430,7 +1430,7 @@ class _ThinkingButton extends StatelessWidget {
 
   void _showCustomDialog(BuildContext context, ThinkingConfig current) {
     final controller = TextEditingController(text: '${current.customBudget}');
-    showDialog(
+    showAppDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(AiL10n.current.thinkingCustom),

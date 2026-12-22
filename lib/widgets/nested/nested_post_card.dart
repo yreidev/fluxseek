@@ -15,21 +15,92 @@ import '../post/post_item/widgets/post_footer_section/post_footer_section.dart';
 import 'nested_collapsed_bar.dart';
 import 'nested_post_gutter.dart';
 import 'nested_thread_sheet.dart';
-import '../../services/app_cache_manager.dart';
 
-// 桌面端布局常量
+// 时间轴细线布局常量（timeline 形态：根 32px / 子 22px，1.25px 细线）
+const double _timelineRootGutter = 32.0;
+const double _timelineChildGutter = 22.0;
+const double _timelineLineWidth = 1.25;
+const double _timelineColumnGap = 8.0;
+const double _timelineVerticalGap = 6.0;
+const double _timelineLineAvatarGap = 4.0;
 const double _avatarSize = NestedPostAvatar.size;
 const double _columnGap = 8.0;
 const double _verticalGap = 6.0;
-const double _lineWidth = 2.0;
+const double _lineWidth = _timelineLineWidth;
 const double _lineCenterX = _avatarSize / 2;
-const double _lineAvatarGap = 4.0;
+const double _lineAvatarGap = _timelineLineAvatarGap;
 
-// 移动端布局常量
-const double _mobileGutterWidth = 10.0;
-const double _mobileColumnGap = 4.0;
+// 移动端简化竖线布局常量
+const double _mobileGutterWidth = 12.0;
+const double _mobileColumnGap = 6.0;
 const double _mobileVerticalGap = 4.0;
 const double _mobileInlineAvatarSize = _avatarSize;
+
+/// 嵌套连接线布局指标抽象（timeline 细线 / lLine / straight 三态）
+class _NestedLayoutMetrics {
+  final double gutterWidth;
+  final double lineCenterX;
+  final double parentRailOffset;
+  final double columnGap;
+  final double verticalGap;
+  final double lineWidth;
+  final double lineAvatarGap;
+  final double avatarSize;
+  final bool drawConnectors;
+
+  const _NestedLayoutMetrics({
+    required this.gutterWidth,
+    required this.lineCenterX,
+    required this.parentRailOffset,
+    required this.columnGap,
+    required this.verticalGap,
+    required this.lineWidth,
+    required this.lineAvatarGap,
+    required this.avatarSize,
+    required this.drawConnectors,
+  });
+
+  double get childIndent => gutterWidth + columnGap;
+
+  factory _NestedLayoutMetrics.resolve({
+    required bool isRoot,
+    required bool isMobile,
+    required NestedLineStyle style,
+  }) {
+    final useStraight = switch (style) {
+      NestedLineStyle.straight => true,
+      NestedLineStyle.lLine => false,
+      NestedLineStyle.auto => isMobile,
+    };
+
+    if (useStraight) {
+      return const _NestedLayoutMetrics(
+        gutterWidth: _mobileGutterWidth,
+        lineCenterX: _mobileGutterWidth / 2,
+        parentRailOffset: _mobileGutterWidth / 2 + _mobileColumnGap,
+        columnGap: _mobileColumnGap,
+        verticalGap: _mobileVerticalGap,
+        lineWidth: _timelineLineWidth,
+        lineAvatarGap: 0.0,
+        avatarSize: _mobileInlineAvatarSize,
+        drawConnectors: false,
+      );
+    }
+
+    final gutter = isRoot ? _timelineRootGutter : _timelineChildGutter;
+    return _NestedLayoutMetrics(
+      gutterWidth: gutter,
+      lineCenterX: gutter / 2,
+      parentRailOffset: _timelineColumnGap + _timelineRootGutter / 2,
+      columnGap: _timelineColumnGap,
+      verticalGap: _timelineVerticalGap,
+      lineWidth: _timelineLineWidth,
+      lineAvatarGap: _timelineLineAvatarGap,
+      avatarSize: isRoot ? 26.0 : 20.0,
+      drawConnectors: true,
+    );
+  }
+}
 
 /// 嵌套帖子卡片
 ///
@@ -64,6 +135,15 @@ class NestedPostCard extends ConsumerStatefulWidget {
   /// 展开/折叠状态存储（跨滚动回收保持状态）
   final Map<int, bool>? expansionState;
 
+  /// 可选：自定义头像点击行为（供 `integrator` 接入浮层 `UserCard`）
+  final NestedAvatarTapCallback? onAvatarTap;
+
+  /// 可选：长按头像菜单中的 @提及 回调
+  final ValueChanged<String>? onMentionUser;
+
+  /// 连接线样式覆盖（默认启用 timeline 细线）
+  final NestedLineStyle? lineStyleOverride;
+
   const NestedPostCard({
     super.key,
     required this.node,
@@ -81,6 +161,9 @@ class NestedPostCard extends ConsumerStatefulWidget {
     this.onSolutionChanged,
     this.parentLineHighlighted = false,
     this.expansionState,
+    this.onAvatarTap,
+    this.onMentionUser,
+    this.lineStyleOverride,
   });
 
   @override
@@ -195,21 +278,30 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
     final theme = Theme.of(context);
     final post = widget.node.post;
     final isRoot = widget.depth == 0;
-    const lineStyle = NestedLineStyle.auto;
-    final isMobile = switch (lineStyle) {
-      NestedLineStyle.auto => Responsive.isMobile(context),
-      NestedLineStyle.lLine => false,
-      NestedLineStyle.straight => true,
-    };
+    final isMobileDevice = Responsive.isMobile(context);
+    final lineStyle = widget.lineStyleOverride ?? NestedLineStyle.lLine;
+    final metrics = _NestedLayoutMetrics.resolve(
+      isRoot: isRoot,
+      isMobile: isMobileDevice,
+      style: lineStyle,
+    );
+    final isMobile = !metrics.drawConnectors;
+    final parentGutter = widget.depth <= 1
+        ? _timelineRootGutter
+        : _timelineChildGutter;
+    final parentRailOffset = isMobile
+        ? metrics.parentRailOffset
+        : metrics.columnGap + parentGutter / 2;
 
-    // 根据设备类型选择布局参数
-    final gutterWidth = isMobile ? _mobileGutterWidth : _avatarSize;
-    final colGap = isMobile ? _mobileColumnGap : _columnGap;
-    final vGap = isMobile ? _mobileVerticalGap : _verticalGap;
-    final childIndent = gutterWidth + colGap;
+    final gutterWidth = metrics.gutterWidth;
+    final colGap = metrics.columnGap;
+    final vGap = metrics.verticalGap;
+    final childIndent = metrics.childIndent;
 
     // 线条颜色
-    final defaultLineColor = theme.colorScheme.outlineVariant;
+    final defaultLineColor = theme.colorScheme.outlineVariant.withValues(
+      alpha: 0.72,
+    );
     final highlightColor = theme.colorScheme.primary;
     final depthLineColor = _depthLineHovered
         ? highlightColor
@@ -230,18 +322,17 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
             replyCount: _replyCount,
             onTap: _toggleExpanded,
           )
-        : _buildArticle(theme, post, isMobile: isMobile);
+        : _buildArticle(theme, post, isMobile: isMobile, isRoot: isRoot);
 
     // 主体行
     Widget mainRow;
     if (isMobile) {
-      // 移动端：窄竖线 gutter + 内联头像在 header
       mainRow = Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (isDeletedPlaceholder)
             SizedBox(
-              width: _mobileGutterWidth,
+              width: gutterWidth,
               child: Icon(
                 Icons.delete_outline,
                 size: 14,
@@ -251,20 +342,19 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
               ),
             )
           else
-            SizedBox(width: _mobileGutterWidth),
+            SizedBox(width: gutterWidth),
           SizedBox(width: colGap),
           Expanded(child: contentColumn),
         ],
       );
     } else {
-      // 桌面端：头像 gutter
       mainRow = Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (isDeletedPlaceholder)
             SizedBox(
-              width: _avatarSize,
-              height: _avatarSize,
+              width: gutterWidth,
+              height: metrics.avatarSize,
               child: Icon(
                 Icons.delete_outline,
                 size: 18,
@@ -274,24 +364,32 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
               ),
             )
           else
-            NestedPostAvatar(
-              avatarTemplate: post.avatarTemplate,
-              username: post.username,
-              userId: post.userId,
+            NestedStickyGutterBadge(
+              gutterWidth: gutterWidth,
+              postNumber: post.postNumber,
+              showFloorBadge: isRoot,
+              highlighted: _depthLineHovered,
+              avatar: NestedPostAvatar(
+                avatarTemplate: post.avatarTemplate,
+                username: post.username,
+                userId: post.userId,
+                avatarSize: metrics.avatarSize,
+                onTap: widget.onAvatarTap,
+                onMention: widget.onMentionUser,
+              ),
             ),
-          const SizedBox(width: _columnGap),
+          SizedBox(width: colGap),
           Expanded(child: contentColumn),
         ],
       );
 
-      // 桌面端竖线 + 折叠图标（仅绘制在 mainRow 区域）
       if (_showDepthLine) {
         mainRow = Stack(
           children: [
             mainRow,
             Positioned(
-              left: _lineCenterX - 8,
-              top: _avatarSize + 4,
+              left: metrics.lineCenterX - 8,
+              top: metrics.avatarSize + (isRoot ? 22 : 4),
               bottom: 0,
               child: IgnorePointer(
                 child: SizedBox(
@@ -301,7 +399,7 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
                     children: [
                       Center(
                         child: Container(
-                          width: _lineWidth,
+                          width: metrics.lineWidth,
                           color: depthLineColor,
                         ),
                       ),
@@ -317,7 +415,7 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
                             ),
                             child: Icon(
                               Icons.remove_circle_outline,
-                              size: 14,
+                              size: 13,
                               color: depthLineColor,
                             ),
                           ),
@@ -360,7 +458,12 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
                     padding: EdgeInsets.only(top: vGap),
                     child: _buildExpandButton(theme),
                   )
-                : _wrapWithConnector(theme, _buildExpandButton(theme)),
+                : _wrapWithConnector(
+                    theme,
+                    _buildExpandButton(theme),
+                    railCenterX: metrics.lineCenterX,
+                    topPadding: vGap,
+                  ),
           ),
         if (showContinueThread)
           Padding(
@@ -370,30 +473,32 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
                     padding: EdgeInsets.only(top: vGap),
                     child: _buildContinueThread(theme),
                   )
-                : _wrapWithConnector(theme, _buildContinueThread(theme)),
+                : _wrapWithConnector(
+                    theme,
+                    _buildContinueThread(theme),
+                    railCenterX: metrics.lineCenterX,
+                    topPadding: vGap,
+                  ),
           ),
       ],
     );
 
     if (isMobile) {
-      // 移动端：竖线贯穿全高（包括 children），无 L 连接线
       if (_showDepthLine) {
         card = Stack(
           children: [
             card,
-            // 竖线（贯穿全高）
             Positioned(
-              left: _mobileGutterWidth / 2 - _lineWidth / 2,
+              left: metrics.lineCenterX - metrics.lineWidth / 2,
               top: 0,
               bottom: 0,
               child: IgnorePointer(
                 child: SizedBox(
-                  width: _lineWidth,
+                  width: metrics.lineWidth,
                   child: ColoredBox(color: depthLineColor),
                 ),
               ),
             ),
-            // 竖线交互区（含 hover 高亮）
             Positioned(
               left: 0,
               top: 0,
@@ -405,7 +510,7 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
                 child: GestureDetector(
                   onTap: _toggleExpanded,
                   behavior: HitTestBehavior.translucent,
-                  child: SizedBox(width: _mobileGutterWidth + _mobileColumnGap),
+                  child: SizedBox(width: gutterWidth + colGap),
                 ),
               ),
             ),
@@ -413,7 +518,6 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
         );
       }
     } else {
-      // 桌面端：L 连接线 + 兄弟延续线 + 竖线交互区
       final bool needsStack = _showDepthLine || !isRoot;
       if (needsStack) {
         card = Stack(
@@ -423,7 +527,7 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
             if (_showDepthLine)
               Positioned(
                 left: 0,
-                top: _avatarSize + 4,
+                top: metrics.avatarSize + (isRoot ? 22 : 4),
                 bottom: 0,
                 child: MouseRegion(
                   onEnter: (_) => setState(() => _depthLineHovered = true),
@@ -432,33 +536,35 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
                   child: GestureDetector(
                     onTap: _toggleExpanded,
                     behavior: HitTestBehavior.translucent,
-                    child: SizedBox(width: _avatarSize + _columnGap),
+                    child: SizedBox(width: gutterWidth + colGap),
                   ),
                 ),
               ),
             if (!isRoot)
               Positioned(
-                left: -(_columnGap + _lineCenterX) - _lineWidth / 2,
-                top: -_verticalGap,
+                left: -parentRailOffset - metrics.lineWidth / 2,
+                top: -vGap,
                 child: IgnorePointer(
                   child: CustomPaint(
                     size: Size(
-                      _lineCenterX +
-                          _columnGap +
-                          _lineWidth / 2 -
-                          _lineAvatarGap,
-                      _verticalGap + _avatarSize / 2,
+                      parentRailOffset +
+                          metrics.lineWidth / 2 -
+                          metrics.lineAvatarGap,
+                      vGap + metrics.avatarSize / 2,
                     ),
-                    painter: _LConnectorPainter(color: connectorColor),
+                    painter: _LConnectorPainter(
+                      color: connectorColor,
+                      strokeWidth: metrics.lineWidth,
+                    ),
                   ),
                 ),
               ),
             if (!isRoot && !widget.isLastChild)
               Positioned(
-                left: -(_columnGap + _lineCenterX) - _lineWidth / 2,
-                top: -_verticalGap,
+                left: -parentRailOffset - metrics.lineWidth / 2,
+                top: -vGap,
                 bottom: 0,
-                width: _lineWidth,
+                width: metrics.lineWidth,
                 child: IgnorePointer(child: ColoredBox(color: connectorColor)),
               ),
           ],
@@ -494,7 +600,12 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
   }
 
   /// 帖子文章区
-  Widget _buildArticle(ThemeData theme, Post post, {bool isMobile = false}) {
+  Widget _buildArticle(
+    ThemeData theme,
+    Post post, {
+    bool isMobile = false,
+    bool isRoot = false,
+  }) {
     final isOp = widget.detail.createdBy?.username == post.username;
 
     return Column(
@@ -502,7 +613,7 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
       mainAxisSize: MainAxisSize.min,
       children: [
         // Header
-        _buildHeader(theme, post, isOp, isMobile: isMobile),
+        _buildHeader(theme, post, isOp, isMobile: isMobile, isRoot: isRoot),
         const SizedBox(height: 4),
         // Content
         ChunkedHtmlContent(
@@ -587,40 +698,39 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
     Post post,
     bool isOp, {
     bool isMobile = false,
+    bool isRoot = false,
   }) {
     return Row(
       children: [
-        // 移动端内联头像
+        // 移动端内联头像（复用 NestedPostAvatar 以支持 UserCard 钩子与长按菜单）
         if (isMobile) ...[
-          GestureDetector(
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) =>
-                    UserProfilePage(username: post.username, uid: post.userId),
-              ),
-            ),
-            child: CircleAvatar(
-              radius: _mobileInlineAvatarSize / 2,
-              backgroundImage: post.avatarTemplate.isNotEmpty
-                  ? appImageProvider(
-                      NestedPostAvatar.resolveUrl(post.avatarTemplate),
-                    )
-                  : null,
-              backgroundColor: theme.colorScheme.surfaceContainerHighest,
-            ),
+          NestedPostAvatar(
+            avatarTemplate: post.avatarTemplate,
+            username: post.username,
+            userId: post.userId,
+            avatarSize: _mobileInlineAvatarSize,
+            onTap: widget.onAvatarTap,
+            onMention: widget.onMentionUser,
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 6),
         ],
         // 用户名（可点击）
         GestureDetector(
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) =>
-                  UserProfilePage(username: post.username, uid: post.userId),
-            ),
-          ),
+          onTap: () {
+            if (widget.onAvatarTap != null) {
+              widget.onAvatarTap!(context, post.username, post.userId);
+            } else {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => UserProfilePage(
+                    username: post.username,
+                    uid: post.userId,
+                  ),
+                ),
+              );
+            }
+          },
           child: Text(
             post.username,
             style: theme.textTheme.labelMedium?.copyWith(
@@ -628,6 +738,10 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
             ),
           ),
         ),
+        if (isMobile && isRoot && post.postNumber > 0) ...[
+          const SizedBox(width: 4),
+          NestedRootFloorBadge(postNumber: post.postNumber),
+        ],
         if (isOp) ...[
           const SizedBox(width: 4),
           Container(
@@ -759,6 +873,9 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
             onSolutionChanged: widget.onSolutionChanged,
             parentLineHighlighted: _depthLineHovered,
             expansionState: widget.expansionState,
+            onAvatarTap: widget.onAvatarTap,
+            onMentionUser: widget.onMentionUser,
+            lineStyleOverride: widget.lineStyleOverride,
           ),
         if (_hasMore)
           isMobile
@@ -773,10 +890,11 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
     ThemeData theme,
     Widget child, {
     double topPadding = _verticalGap,
+    double railCenterX = _lineCenterX,
   }) {
     final lineColor = widget.parentLineHighlighted
         ? theme.colorScheme.primary
-        : theme.colorScheme.outlineVariant;
+        : theme.colorScheme.outlineVariant.withValues(alpha: 0.72);
     const btnHalfHeight = 8.0;
 
     return Padding(
@@ -786,15 +904,18 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
         children: [
           child,
           Positioned(
-            left: -(_columnGap + _lineCenterX) - _lineWidth / 2,
+            left: -(_columnGap + railCenterX) - _lineWidth / 2,
             top: -topPadding,
             child: IgnorePointer(
               child: CustomPaint(
                 size: Size(
-                  _lineCenterX + _columnGap + _lineWidth / 2 - _lineAvatarGap,
+                  railCenterX + _columnGap + _lineWidth / 2 - _lineAvatarGap,
                   topPadding + btnHalfHeight,
                 ),
-                painter: _LConnectorPainter(color: lineColor),
+                painter: _LConnectorPainter(
+                  color: lineColor,
+                  strokeWidth: _lineWidth,
+                ),
               ),
             ),
           ),
@@ -890,20 +1011,19 @@ class _NestedPostCardState extends ConsumerState<NestedPostCard> {
 /// L 形连接线（从父竖线向右弯到子头像）
 class _LConnectorPainter extends CustomPainter {
   final Color color;
-  _LConnectorPainter({required this.color});
+  final double strokeWidth;
+  _LConnectorPainter({required this.color, this.strokeWidth = _lineWidth});
 
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = _lineWidth
-      ..strokeCap = StrokeCap.butt;
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round;
 
     const radius = 8.0;
-    // 起点在左上，终点在右下
-    // 从 (lineWidth/2, 0) 垂直向下，弯角后水平向右到 (size.width, size.height)
-    final x = _lineWidth / 2;
+    final x = strokeWidth / 2;
     final path = Path()
       ..moveTo(x, 0)
       ..lineTo(x, size.height - radius)
@@ -918,5 +1038,6 @@ class _LConnectorPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_LConnectorPainter old) => color != old.color;
+  bool shouldRepaint(_LConnectorPainter old) =>
+      color != old.color || strokeWidth != old.strokeWidth;
 }

@@ -188,7 +188,7 @@ extension _FilterActions on _TopicDetailPageState {
         notifier.isTopLevelMode ||
         _isNestedView;
 
-    showModalBottomSheet(
+    showAppBottomSheet(
       context: context,
       builder: (ctx) {
         final theme = Theme.of(ctx);

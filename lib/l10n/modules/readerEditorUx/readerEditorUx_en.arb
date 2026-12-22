@@ -1,0 +1,173 @@
+{
+  "@@locale": "en",
+  "readerEditorUx_returnToFloor": "Back to #{floor}",
+  "@readerEditorUx_returnToFloor": {
+    "placeholders": {
+      "floor": {
+        "type": "int"
+      }
+    }
+  },
+  "readerEditorUx_returnStackTooltip": "Return to previous position ({count} in stack)",
+  "@readerEditorUx_returnStackTooltip": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "readerEditorUx_clearReturnHistory": "Clear return history",
+  "readerEditorUx_avatarViewProfile": "View profile",
+  "readerEditorUx_avatarMention": "@{username}",
+  "@readerEditorUx_avatarMention": {
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "readerEditorUx_avatarCopyUsername": "Copy username",
+  "readerEditorUx_avatarCopied": "Copied @{username}",
+  "@readerEditorUx_avatarCopied": {
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "readerEditorUx_floorLabel": "#{floor}",
+  "@readerEditorUx_floorLabel": {
+    "placeholders": {
+      "floor": {
+        "type": "int"
+      }
+    }
+  },
+  "readerEditorUx_collapseBranch": "Collapse branch",
+  "readerEditorUx_statsParticipants": "{count} participants",
+  "@readerEditorUx_statsParticipants": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "readerEditorUx_statsLinks": "{count} links",
+  "@readerEditorUx_statsLinks": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "readerEditorUx_statsReadTime": "~{minutes} min read",
+  "@readerEditorUx_statsReadTime": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "readerEditorUx_statsParticipantsTitle": "Loaded post participants",
+  "readerEditorUx_statsLinksTitle": "Loaded post external links",
+  "readerEditorUx_statsLoadedNote": "Aggregated from loaded posts only (NodeSeek does not expose an order:likes API).",
+  "readerEditorUx_statsNoLinks": "No external links found in loaded posts.",
+  "readerEditorUx_statsPostCount": "{count} posts",
+  "@readerEditorUx_statsPostCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "readerEditorUx_statsCopyLink": "Copy link",
+  "readerEditorUx_statsLinkCopied": "Link copied",
+  "readerEditorUx_statsOpenLink": "Open link",
+  "readerEditorUx_draftLocalOnlySaved": "Saved on this device only",
+  "readerEditorUx_draftLocalOnlyHint": "NodeSeek official host has no cloud drafts. Drafts are stored on this device only.",
+  "readerEditorUx_draftLocalOnlyBanner": "Local draft (stored on this device only, never synced to server)",
+  "readerEditorUx_draftLocalBadge": "Local",
+  "readerEditorUx_draftLocalSaveFailed": "Failed to save local draft",
+  "readerEditorUx_draftRestoreBannerTitle": "Unpublished local draft found",
+  "readerEditorUx_draftDiscardLocalConfirm": "This draft is stored only on this device. Discarding it cannot be undone.",
+  "readerEditorUx_draftDiscardSyncErrorConfirm": "The last draft save failed. Discarding will lose your current edits.",
+  "readerEditorUx_draftStatusTitle": "Draft status",
+  "readerEditorUx_draftStatusIdle": "Not saved yet",
+  "readerEditorUx_draftStatusPending": "Waiting to save…",
+  "readerEditorUx_draftStatusSaving": "Saving…",
+  "readerEditorUx_draftStatusSaved": "Saved to cloud",
+  "readerEditorUx_draftStatusError": "Save failed",
+  "readerEditorUx_draftEmptyDetail": "Select a draft on the left to continue editing or preview",
+  "readerEditorUx_draftRemoteUnavailable": "Cloud drafts are unavailable on this host; showing local drafts only",
+  "readerEditorUx_composerMore": "More",
+  "readerEditorUx_composerExpandTools": "Expand tools",
+  "readerEditorUx_composerCollapseTools": "Collapse tools",
+  "readerEditorUx_composerSearchTools": "Search tools…",
+  "readerEditorUx_composerNoToolsFound": "No matching tools",
+  "readerEditorUx_composerPinnedTools": "Pinned",
+  "readerEditorUx_composerAllTools": "All tools (long-press to pin/unpin)",
+  "readerEditorUx_composerPinTool": "Pinned \"{name}\"",
+  "@readerEditorUx_composerPinTool": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "readerEditorUx_composerUnpinTool": "Unpinned \"{name}\"",
+  "@readerEditorUx_composerUnpinTool": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "readerEditorUx_composerUploadDisabledHint": "Direct file upload is disabled on NodeSeek official host. Use an image host link or save the masked image locally.",
+  "readerEditorUx_composerDiscardAction": "Discard draft",
+  "readerEditorUx_composerTagsTrigger": "Tags",
+  "readerEditorUx_cursorSwipeHint": "Drag left/right to move cursor, tap to toggle selection",
+  "readerEditorUx_cursorSwipeMove": "Move cursor (tap to toggle selection)",
+  "readerEditorUx_cursorSwipeSelect": "Selection mode (drag to select, tap to exit)",
+  "readerEditorUx_imageMaskSaveLocal": "Save masked",
+  "readerEditorUx_imageMaskSavedToGallery": "Masked image saved locally / to gallery",
+  "readerEditorUx_imageMaskSaveFailed": "Failed to save masked image. Check storage permissions.",
+  "readerEditorUx_imageMaskSaveOnlyHint": "NodeSeek official host disables direct image uploads. Save the masked image to gallery/local instead.",
+  "readerEditorUx_pickerSearchHint": "Search emojis or stickers…",
+  "readerEditorUx_pickerBackspace": "Backspace",
+  "readerEditorUx_pickerFavorites": "Favorites",
+  "readerEditorUx_pickerNoResults": "No matching emojis or stickers",
+  "readerEditorUx_pickerAddFavorite": "Favorite sticker",
+  "readerEditorUx_pickerRemoveFavorite": "Remove favorite",
+  "readerEditorUx_pickerRemoveRecent": "Remove from recent",
+  "readerEditorUx_pickerCopyMarkdown": "Copy Markdown",
+  "readerEditorUx_pickerCopiedMarkdown": "Sticker Markdown copied",
+  "readerEditorUx_pickerFavorited": "Added to favorites",
+  "readerEditorUx_pickerUnfavorited": "Removed from favorites",
+  "readerEditorUx_cryptoTitle": "Crypto Toolbox",
+  "readerEditorUx_cryptoDetected": "Detected {format}",
+  "@readerEditorUx_cryptoDetected": {
+    "placeholders": {
+      "format": {
+        "type": "String"
+      }
+    }
+  },
+  "readerEditorUx_cryptoKeyHint": "Enter passphrase (required for OpenSSL / ENC1)",
+  "readerEditorUx_cryptoDecrypt": "Decrypt",
+  "readerEditorUx_cryptoDecryptFailed": "Decrypt failed: {reason}",
+  "@readerEditorUx_cryptoDecryptFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "readerEditorUx_cryptoOutputLabel": "Decoded / Decrypted output",
+  "readerEditorUx_cryptoCopyResult": "Copy result",
+  "readerEditorUx_cryptoQuoteReply": "Quote reply",
+  "readerEditorUx_cryptoCopied": "Result copied",
+  "readerEditorUx_cryptoEmptyKey": "Please enter a passphrase",
+  "readerEditorUx_cryptoNoMatch": "No obvious encoding or encryption format detected",
+  "readerEditorUx_cryptoInputLabel": "Input",
+  "readerEditorUx_cryptoKeyLabel": "Passphrase / Key"
+}

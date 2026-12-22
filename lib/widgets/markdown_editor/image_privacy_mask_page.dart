@@ -14,9 +14,25 @@ import '../../services/ocr/local_ocr_service.dart';
 import '../../services/ocr/ocr_model_store.dart';
 import '../../services/ocr/privacy_detector.dart';
 import '../../services/toast_service.dart';
+import '../../utils/screenshot_utils.dart';
 import '../common/loading_spinner.dart';
 
-/// 打开全屏交互式隐私打码页，返回已应用打码的图片字节（取消则返回 null）。
+/// 隐私打码页返回结果（支持「应用并插入/上传」与「仅保存打码图到相册/本地」）
+sealed class ImagePrivacyMaskResult {
+  const ImagePrivacyMaskResult();
+}
+
+final class ImagePrivacyMaskApplied extends ImagePrivacyMaskResult {
+  final Uint8List bytes;
+  const ImagePrivacyMaskApplied(this.bytes);
+}
+
+final class ImagePrivacyMaskSaved extends ImagePrivacyMaskResult {
+  final String filename;
+  const ImagePrivacyMaskSaved(this.filename);
+}
+
+/// 打开全屏交互式隐私打码页，返回已应用打码的图片字节（取消或仅保存则返回 null）。
 ///
 /// 若当前平台未下载离线 OCR 模型或原生库不可用，不会阻断用户进行二维码自动检测、
 /// 手动框选打码或返回直接发图。
@@ -24,9 +40,33 @@ Future<Uint8List?> showImagePrivacyMaskPage(
   BuildContext context, {
   required Uint8List bytes,
   bool encodePng = true,
-}) => Navigator.of(context).push<Uint8List>(
+  bool saveOnlyMode = false,
+}) async {
+  final result = await showImagePrivacyMaskPageWithResult(
+    context,
+    bytes: bytes,
+    encodePng: encodePng,
+    saveOnlyMode: saveOnlyMode,
+  );
+  if (result is ImagePrivacyMaskApplied) return result.bytes;
+  return null;
+}
+
+/// 打开全屏交互式隐私打码页并返回结构化结果（区分应用字节与仅保存本地）。
+Future<ImagePrivacyMaskResult?> showImagePrivacyMaskPageWithResult(
+  BuildContext context, {
+  required Uint8List bytes,
+  bool encodePng = true,
+  bool saveOnlyMode = false,
+  String? suggestedFilename,
+}) => Navigator.of(context).push<ImagePrivacyMaskResult>(
   MaterialPageRoute(
-    builder: (_) => ImagePrivacyMaskPage(bytes: bytes, encodePng: encodePng),
+    builder: (_) => ImagePrivacyMaskPage(
+      bytes: bytes,
+      encodePng: encodePng,
+      saveOnlyMode: saveOnlyMode,
+      suggestedFilename: suggestedFilename,
+    ),
   ),
 );
 
@@ -51,12 +91,21 @@ class ImagePrivacyMaskPage extends StatefulWidget {
     super.key,
     required this.bytes,
     this.encodePng = true,
+    this.saveOnlyMode = false,
+    this.suggestedFilename,
     this.modelStore,
     this.ocrService,
   });
 
   final Uint8List bytes;
   final bool encodePng;
+
+  /// 当站点禁用直接上传（如 NodeSeek 官方站）时，将主操作切为「保存打码图到相册/本地」。
+  final bool saveOnlyMode;
+
+  /// 保存打码图时的建议文件名（不含扩展名亦可）
+  final String? suggestedFilename;
+
   final OcrModelStore? modelStore;
   final LocalOcrService? ocrService;
 
@@ -482,7 +531,7 @@ class _ImagePrivacyMaskPageState extends State<ImagePrivacyMaskPage> {
         encodePng: widget.encodePng,
       );
       if (!mounted) return;
-      Navigator.of(context).pop(rendered);
+      Navigator.of(context).pop(ImagePrivacyMaskApplied(rendered));
     } catch (error, stackTrace) {
       if (!mounted) return;
       AppLogger.error(
@@ -493,6 +542,57 @@ class _ImagePrivacyMaskPageState extends State<ImagePrivacyMaskPage> {
       );
       setState(() => _applying = false);
       ToastService.showError(S.current.imageMask_applyFailed);
+    }
+  }
+
+  /// 仅将打码后的图片保存到相册 / 本地文件系统（NodeSeek 官方站禁用文件上传时的诚实回退）
+  Future<void> _saveMaskedToGallery() async {
+    final png = _normalizedPng;
+    if (png == null || _applying) return;
+    final activeRects = [
+      for (final r in _regions)
+        if (r.enabled) r.bounds,
+    ];
+    if (activeRects.isEmpty) return;
+
+    setState(() => _applying = true);
+    try {
+      final rendered = await ImageMaskRenderer.render(
+        imageBytes: png,
+        rects: activeRects,
+        style: _maskStyle,
+        encodePng: widget.encodePng,
+      );
+      final base =
+          widget.suggestedFilename ??
+          'fluxseek_masked_${DateTime.now().millisecondsSinceEpoch}';
+      final saved = await ScreenshotUtils.saveToGallery(
+        rendered,
+        filename: base,
+      );
+      if (!mounted) return;
+      if (saved) {
+        ToastService.showSuccess(
+          S.current.readerEditorUx_imageMaskSavedToGallery,
+        );
+        if (widget.saveOnlyMode) {
+          Navigator.of(context).pop(ImagePrivacyMaskSaved(base));
+          return;
+        }
+      } else {
+        ToastService.showError(S.current.readerEditorUx_imageMaskSaveFailed);
+      }
+      setState(() => _applying = false);
+    } catch (error, stackTrace) {
+      if (!mounted) return;
+      AppLogger.error(
+        '保存隐私打码图失败',
+        tag: 'PrivacyMask',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      setState(() => _applying = false);
+      ToastService.showError(S.current.readerEditorUx_imageMaskSaveFailed);
     }
   }
 
@@ -587,25 +687,68 @@ class _ImagePrivacyMaskPageState extends State<ImagePrivacyMaskPage> {
                           : Icons.select_all_rounded,
                     ),
                   ),
+                if (!widget.saveOnlyMode)
+                  IconButton(
+                    tooltip: l10n.readerEditorUx_imageMaskSaveLocal,
+                    onPressed: enabledCount == 0 || _applying || _initializing
+                        ? null
+                        : _saveMaskedToGallery,
+                    icon: const Icon(Icons.save_alt_rounded),
+                  ),
                 Padding(
                   padding: const EdgeInsets.only(right: 12, left: 4),
                   child: FilledButton(
                     onPressed: enabledCount == 0 || _applying || _initializing
                         ? null
-                        : _applyMask,
+                        : (widget.saveOnlyMode
+                              ? _saveMaskedToGallery
+                              : _applyMask),
                     child: _applying
                         ? const SizedBox(
                             width: 16,
                             height: 16,
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
-                        : Text(l10n.imageMask_apply),
+                        : Text(
+                            widget.saveOnlyMode
+                                ? l10n.readerEditorUx_imageMaskSaveLocal
+                                : l10n.imageMask_apply,
+                          ),
                   ),
                 ),
               ],
             ),
             body: Column(
               children: [
+                if (widget.saveOnlyMode)
+                  Container(
+                    width: double.infinity,
+                    color: theme.colorScheme.secondaryContainer.withValues(
+                      alpha: 0.72,
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.save_alt_rounded,
+                          size: 16,
+                          color: theme.colorScheme.onSecondaryContainer,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            l10n.readerEditorUx_imageMaskSaveOnlyHint,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSecondaryContainer,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 if (_ocrNativeUnavailable)
                   _buildUnavailableBanner(context)
                 else if (_ocrModelMissing || _downloadingOcr)
