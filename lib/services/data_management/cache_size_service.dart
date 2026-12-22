@@ -8,14 +8,9 @@ import '../app_cache_manager.dart';
 /// 缓存大小计算服务
 class CacheSizeService {
   /// flutter_cache_manager 的缓存 key 列表
-  static const _cacheKeys = [
-    AppCacheManager.key,
-    EmojiCacheManager.key,
-    ExternalImageCacheManager.key,
-    StickerCacheManager.key,
-  ];
+  static const _cacheKeys = AppCacheManager.allCacheKeys;
 
-  /// 计算图片缓存大小（遍历三个 CacheManager 的磁盘目录）
+  /// 计算图片缓存大小（遍历所有图片 CacheManager 的磁盘目录）
   ///
   /// flutter_cache_manager 将缓存存储在 `getTemporaryDirectory()/{key}` 下
   static Future<int> getImageCacheSize() async {

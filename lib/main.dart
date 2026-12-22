@@ -20,7 +20,11 @@ import 'services/nodeseek/node_seek_client.dart';
 import 'providers/app_state_refresher.dart';
 import 'services/highlighter_service.dart';
 import 'widgets/common/notification_icon_button.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'widgets/common/smart_avatar.dart';
+import 'widgets/markdown_editor/image_privacy_mask_page.dart';
+import 'services/display_mode_service.dart';
+import 'utils/image_decode_gate.dart';
+import 'utils/scroll_busy_signal.dart';
 import 'services/network/cookie/android_cdp_feature.dart';
 import 'services/network/cookie/csrf_token_service.dart';
 import 'services/network/cookie/cookie_jar_service.dart';
@@ -88,7 +92,11 @@ import 'widgets/keyboard_shortcut_handler.dart';
 import 'utils/platform_utils.dart';
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
+  FluxSeekWidgetsBinding.ensureInitialized();
+  PaintingBinding.instance.imageCache
+    ..maximumSizeBytes = 256 << 20 // 256 MiB
+    ..maximumSize = 30000;
+  DisplayModeService.scheduleHighRefreshRate();
 
   // Windows / Linux 使用 media_kit (libmpv) 作为 video_player 后端
   if (Platform.isWindows || Platform.isLinux) {
@@ -101,36 +109,22 @@ Future<void> main() async {
   // 启用 Edge-to-Edge 模式（小白条沉浸式）
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
 
-  // 语法高亮只在帖子代码块中需要。延后到首帧之后预热，避免与冷启动
-  // 首屏、SharedPreferences、UA 初始化等关键路径争抢 CPU。
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    unawaited(HighlighterService.instance.initialize());
-  });
-
   // 初始化本地通知服务（请求权限）
   LocalNotificationService().initialize(); // 不需要 await，后台初始化
 
-  // Android：临时关闭 WebView DevTools 调试，停用原生 CDP 链路
-  if (Platform.isAndroid) {
-    InAppWebViewController.setWebContentsDebuggingEnabled(false);
-  }
-
-  // 阶段 1：并行执行所有不相互依赖的初始化
-  final futures = <Future<dynamic>>[
-    SharedPreferences.getInstance(),
-    AppConstants.initUserAgent(),
+  // 阶段 1：轻量级预启动初始化（先取得 SharedPreferences，再并行执行无阻塞初始化）
+  final prefs = await SharedPreferences.getInstance();
+  await Future.wait([
+    AppConstants.initUserAgent(prefs: prefs),
     LogWriter.init(),
     if (Platform.isWindows || Platform.isLinux)
       WindowsWebViewEnvironmentService.instance.initialize(),
     CookieJarService().initialize(),
-    CsrfTokenService().init(),
-  ];
-  // 桌面平台初始化 flutter_acrylic（window_manager 0.7+ 基于 nativeapi 无需初始化）
-  if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
-    futures.add(acrylic.Window.initialize());
-  }
-  final results = await Future.wait(futures);
-  final prefs = results[0] as SharedPreferences;
+    CsrfTokenService().init(prefs: prefs),
+    // 桌面平台初始化 flutter_acrylic（window_manager 0.7+ 基于 nativeapi 无需初始化）
+    if (Platform.isMacOS || Platform.isWindows || Platform.isLinux)
+      acrylic.Window.initialize(),
+  ]);
   await AuthIssueNoticeService.instance.initialize(prefs);
 
   // 桌面平台：恢复窗口状态后再显示，避免默认位置闪烁
@@ -163,17 +157,13 @@ Future<void> main() async {
   // 数据迁移：在所有依赖 prefs 的网络相关服务启动之前执行
   await MigrationService.runAll(prefs);
 
-  // 阶段 2：依赖 prefs 的步骤并行
+  // 阶段 2：依赖 prefs 的轻量步骤并行
   final crashlyticsEnabled = prefs.getBool('pref_crashlytics') ?? true;
   await Future.wait([
     CfChallengeLogger.setEnabled(prefs.getBool('developer_mode') ?? false),
     CronetFallbackService.instance.initialize(prefs),
     ProxySettingsService.instance.initialize(prefs),
     if (Platform.isAndroid) AndroidCdpFeature.initialize(prefs),
-    if (Platform.isAndroid)
-      MethodChannel(
-        'com.akuma.fluxseek/crashlytics',
-      ).invokeMethod('setCrashlyticsEnabled', {'enabled': crashlyticsEnabled}),
   ]);
   // WebView 适配器设置
   await WebViewAdapterSettingsService.instance.initialize(prefs);
@@ -195,11 +185,9 @@ Future<void> main() async {
 
   // 冷启动自动清除图片缓存（如果用户开启了该选项）
   if (prefs.getBool('pref_clear_cache_on_exit') == true) {
-    Future.wait([
-      AppCacheManager().emptyCache(),
-      EmojiCacheManager().emptyCache(),
-      ExternalImageCacheManager().emptyCache(),
-    ]).then((_) => CacheSizeService.deleteImageCacheDirs()).ignore();
+    AppCacheManager.emptyAllCaches()
+        .then((_) => CacheSizeService.deleteImageCacheDirs())
+        .ignore();
   }
 
   // 应用竖屏锁定设置（仅移动端）
@@ -231,9 +219,6 @@ Future<void> main() async {
     'event': 'app_start',
     'message': '应用启动',
   });
-
-  // 清理过期日志（14 天前）
-  LoggerUtils.cleanExpiredLogs().ignore();
 
   // 注入 AI 模型管理包的消息提示实现
   AiToastDelegate.configure((message, {type = AiToastType.info}) {
@@ -321,6 +306,30 @@ Future<void> main() async {
     profileConfig: releaseConfig,
     enableLogger: kDebugMode,
   );
+
+  // 首帧渲染后再执行非关键/高开销后台初始化，避免与冷启动首屏争抢 CPU 与主线程
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(HighlighterService.instance.initialize());
+    unawaited(AppConstants.refreshUserAgentInBackground(prefs: prefs));
+    unawaited(FontDownloadService.instance.loadActiveFonts());
+    if (Platform.isAndroid) {
+      unawaited(
+        const MethodChannel('com.akuma.fluxseek/crashlytics')
+            .invokeMethod('setCrashlyticsEnabled', {
+              'enabled': crashlyticsEnabled,
+            })
+            .catchError((Object e) {
+              debugPrint('[Main] Crashlytics 开关配置失败: $e');
+            }),
+      );
+    }
+    unawaited(
+      Future<void>.delayed(
+        const Duration(seconds: 5),
+        () => LoggerUtils.cleanExpiredLogs(prefs: prefs),
+      ),
+    );
+  });
 }
 
 class MainApp extends ConsumerStatefulWidget {
@@ -335,6 +344,7 @@ class _MainAppState extends ConsumerState<MainApp> {
   final _escFallbackObserver = EscFallbackObserver(
     enableGlobalKeyHandler: true,
   );
+  Brightness? _lastAcrylicBrightness;
 
   @override
   void dispose() {
@@ -344,9 +354,9 @@ class _MainAppState extends ConsumerState<MainApp> {
 
   @override
   Widget build(BuildContext context) {
-    final themeState = ref.watch(themeProvider);
-    final appBackground = ref.watch(appBackgroundProvider);
-    final paperTextureEnabled = ref.watch(paperTextureEnabledProvider);
+    final themeVisual = ref.watch(
+      themeProvider.select((s) => s.themeVisualKey),
+    );
     ref.listen<Locale?>(localeProvider, (_, next) {
       unawaited(_syncSlangLocale(next));
     });
@@ -363,7 +373,7 @@ class _MainAppState extends ConsumerState<MainApp> {
         // ThemeData.useSystemChineseFont（其基于 flutter/material 且会
         // 覆盖 Android OEM 字体并导致视觉偏粗）。
         final chineseFallback = SystemChineseFont.fontFamilyFallback;
-        final themes = themeState.buildThemes(
+        final themes = themeVisual.buildThemes(
           fontFamilyFallback: chineseFallback,
         );
 
@@ -380,7 +390,7 @@ class _MainAppState extends ConsumerState<MainApp> {
               locale: TranslationProvider.of(context).flutterLocale,
               localizationsDelegates: GlobalMaterialLocalizations.delegates,
               supportedLocales: AppLocaleUtils.supportedLocales,
-              themeMode: themeState.mode,
+              themeMode: themeVisual.mode,
               theme: themes.light,
               darkTheme: themes.dark,
               builder: (context, child) {
@@ -388,10 +398,12 @@ class _MainAppState extends ConsumerState<MainApp> {
                 final iconBrightness = brightness == Brightness.light
                     ? Brightness.dark
                     : Brightness.light;
-                // 桌面平台：跟随应用主题明暗切换窗口效果
-                if (Platform.isMacOS ||
-                    Platform.isWindows ||
-                    Platform.isLinux) {
+                // 桌面平台：仅在明暗变化时切换窗口效果，避免重复原生调用
+                if ((Platform.isMacOS ||
+                        Platform.isWindows ||
+                        Platform.isLinux) &&
+                    _lastAcrylicBrightness != brightness) {
+                  _lastAcrylicBrightness = brightness;
                   final isDark = brightness == Brightness.dark;
                   acrylic.Window.setEffect(
                     effect: Platform.isMacOS
@@ -417,9 +429,14 @@ class _MainAppState extends ConsumerState<MainApp> {
                     // 关闭系统自动 scrim，实现完全沉浸
                     systemNavigationBarContrastEnforced: false,
                   ),
-                  child: AppBackgroundLayer(
-                    background: appBackground,
-                    enablePaperTexture: paperTextureEnabled,
+                  child: Consumer(
+                    builder: (context, bgRef, innerChild) => AppBackgroundLayer(
+                      background: bgRef.watch(appBackgroundProvider),
+                      enablePaperTexture: bgRef.watch(
+                        paperTextureEnabledProvider,
+                      ),
+                      child: innerChild!,
+                    ),
                     child: Stack(
                       fit: StackFit.passthrough,
                       children: [
@@ -448,6 +465,8 @@ class _MainAppState extends ConsumerState<MainApp> {
                     ),
                   );
                 }
+
+                result = ScrollBusySignal.wrap(child: result);
 
                 // 桥接未迁移至 package:material_ui 的第三方组件（如 catcher_2、
                 // flutter_math_fork、extended_nested_scroll_view、octo_image、
@@ -488,6 +507,7 @@ enum _AuthErrorDialogAction { confirm, clearData }
 class _MainPageState extends ConsumerState<MainPage>
     with WidgetsBindingObserver {
   int _currentIndex = 0;
+  final Set<String> _mountedPageIds = {};
   ProviderSubscription<AsyncValue<String>>? _authErrorSub;
   ProviderSubscription<AsyncValue<void>>? _authStateSub;
   ProviderSubscription<AsyncValue<User?>>? _currentUserSub;
@@ -750,6 +770,15 @@ class _MainPageState extends ConsumerState<MainPage>
   }
 
   @override
+  void didHaveMemoryPressure() {
+    super.didHaveMemoryPressure();
+    SmartAvatar.clearSvgCache();
+    ImagePrivacyMaskPage.clearSharedOcrCache();
+    CfClearanceRefreshService().handleMemoryPressure();
+    unawaited(AppCacheManager.flushAllMetadata());
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
 
@@ -760,6 +789,19 @@ class _MainPageState extends ConsumerState<MainPage>
       _resumeDebounceTimer = null;
       _enterBackground();
       CfClearanceRefreshService().pause();
+    } else if (state == AppLifecycleState.detached) {
+      ScrollBusySignal.reset();
+      unawaited(LogWriter.instance.flush(syncToDisk: true));
+      final prefs = ref.read(sharedPreferencesProvider);
+      if (prefs.getBool('pref_clear_cache_on_exit') == true) {
+        unawaited(
+          AppCacheManager.emptyAllCaches().then(
+            (_) => CacheSizeService.deleteImageCacheDirs(),
+          ),
+        );
+      } else {
+        unawaited(AppCacheManager.flushAllMetadata());
+      }
     } else if (state == AppLifecycleState.resumed) {
       _backExitGuard.reset();
       // 延迟执行，避免系统配置变更（主题切换等）触发的假 resume
@@ -789,6 +831,9 @@ class _MainPageState extends ConsumerState<MainPage>
   Future<void> _enterBackground() async {
     // 清除 Flutter 图片内存缓存，降低后台内存占用
     PaintingBinding.instance.imageCache.clear();
+    ScrollBusySignal.reset();
+    unawaited(AppCacheManager.flushAllMetadata());
+    unawaited(LogWriter.instance.flush(syncToDisk: true));
 
     try {
       // 切换轮询模式
@@ -887,6 +932,10 @@ class _MainPageState extends ConsumerState<MainPage>
         ? 0
         : _currentIndex.clamp(0, pageEntries.length - 1);
 
+    if (pageEntries.isNotEmpty) {
+      _mountedPageIds.add(pageEntries[safePageIndex].id);
+    }
+
     // 底栏 selectedIndex 是当前激活 page 在 entries（含 panel/action）中的位置
     final selectedBottomIndex = pageEntries.isEmpty
         ? 0
@@ -940,7 +989,9 @@ class _MainPageState extends ConsumerState<MainPage>
             for (int i = 0; i < pageEntries.length; i++)
               KeyedSubtree(
                 key: ValueKey('nav-entry-${pageEntries[i].id}'),
-                child: pageEntries[i].pageBuilder!(context, safePageIndex == i),
+                child: _mountedPageIds.contains(pageEntries[i].id)
+                    ? pageEntries[i].pageBuilder!(context, safePageIndex == i)
+                    : const SizedBox.shrink(),
               ),
           ],
         ),
