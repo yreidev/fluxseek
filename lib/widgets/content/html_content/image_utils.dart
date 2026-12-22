@@ -90,7 +90,7 @@ class GalleryInfo {
 
   /// 从 HTML 提取画廊信息
   ///
-  /// 同时支持 Discourse `a.lightbox` 和 NodeSeek 普通内容 `<img>`（排除 emoji/贴图/头像/onebox），
+  /// 同时支持 `a.lightbox` 和 NodeSeek 普通内容 `<img>`（排除 emoji/贴图/头像/onebox），
   /// 并标记 spoiler 内的图片（揭示后才加入可见画廊）。
   /// 结果会被全局 LRU 缓存，且不含图片标记的纯文本 HTML 会零解析快速返回。
   static GalleryInfo fromHtml(String html) {

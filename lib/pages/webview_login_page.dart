@@ -29,8 +29,7 @@ import '../utils/dialog_utils.dart';
 
 /// WebView 登录页面（统一使用 flutter_inappwebview）
 class WebViewLoginPage extends ConsumerStatefulWidget {
-  /// 初始加载的 URL，默认为登录页面
-  /// 用于邮箱链接登录等场景，可传入 email-login URL
+  /// 初始加载的 URL，默认为 NodeSeek 登录页 `/signIn.html`
   final String? initialUrl;
 
   const WebViewLoginPage({super.key, this.initialUrl});
@@ -40,6 +39,8 @@ class WebViewLoginPage extends ConsumerStatefulWidget {
 }
 
 class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
+  static const String _sessionCookieName = 'session';
+
   final _service = NodeSeekClient();
   final _cookieJar = CookieJarService();
   final _credentialStore = CredentialStoreService();
@@ -54,8 +55,6 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
   double _progress = 0;
   String? _savedUsername;
   Future<int>? _initialCookieFlushFuture;
-  Completer<void>? _fingerprintCompleter;
-  bool _fingerprintDone = false;
 
   /// 对话框期间用静态截图盖住 WebView，避免 BackdropFilter 对
   /// hybrid composition 实时回读造成的卡顿。
@@ -258,15 +257,6 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                           },
                         );
                         controller.addJavaScriptHandler(
-                          handlerName: 'onFingerprintDone',
-                          callback: (_) {
-                            _fingerprintDone = true;
-                            final c = _fingerprintCompleter;
-                            if (c != null && !c.isCompleted) c.complete();
-                            return null;
-                          },
-                        );
-                        controller.addJavaScriptHandler(
                           handlerName: 'onNodeSeekLoginResponse',
                           callback: (_) {
                             _handleNodeSeekLoginResponse(controller);
@@ -329,7 +319,6 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                         await WebViewSettings.injectScrollFix(controller);
                         await _logWebViewTimeDiagnostics(controller);
                         _injectNodeSeekLoginHook(controller);
-                        _injectFingerprintHook(controller);
                         // 自动填充登录表单
                         await _autoFillLoginForm(controller, url);
                         // 自动检测登录状态
@@ -440,7 +429,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
         currentUrl: AppConstants.baseUrl,
         controller: controller,
         cookieNames: {
-          ...CookieJarService.sessionCookieNames,
+          _sessionCookieName,
           ...CookieJarService.antiBotCookieNames,
         },
         allowLowConfidenceSessionCookies: true,
@@ -559,8 +548,6 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
     final urlStr = url?.toString() ?? '';
     final host = Uri.tryParse(urlStr)?.host;
     if (host == null || host != Uri.parse(AppConstants.baseUrl).host) return;
-    // 邮箱链接登录页无需自动填充
-    if (urlStr.contains('/session/email-login/')) return;
 
     final credentials = await _credentialStore.load();
     final hasCredentials =
@@ -685,25 +672,13 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
         controller,
         currentUrl: currentUrl,
       );
-      if (sessionCookie == null && !_isOfficialNodeSeekHost) {
-        if (mounted && _isCompletingLogin) {
-          setState(() {
-            _isCompletingLogin = false;
-            _isLoading = false;
-          });
-        }
-        debugPrint('[Login] 已检测到 currentUser=$username，但尚未读到 _t，等待后续同步');
-        _scheduleLoginRecheck(controller);
-        return;
-      }
       if (sessionCookie == null) {
         debugPrint(
-          '[Login] 已检测到 NodeSeek currentUser=$username，但 Android WebView 未暴露会话 Cookie，继续以页面登录态完成收口',
+          '[Login] 已检测到 NodeSeek currentUser=$username，但 Android WebView 未暴露 session Cookie，继续以页面登录态完成收口',
         );
       }
 
       _loginHandled = true;
-      final fingerprintFuture = _waitForFingerprintPostIfNeeded();
       final finalToken = await _finalizeLoginBeforeExit(
         controller,
         username: username,
@@ -711,7 +686,6 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
         webViewSessionCookieName: sessionCookie?.name,
         webViewSessionCookieValue: sessionCookie?.value,
       );
-      await fingerprintFuture;
 
       String? pageHtml;
       try {
@@ -761,54 +735,49 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
       currentUrl: currentUrl,
       controller: controller,
       cookieNames: {
-        ...CookieJarService.sessionCookieNames,
+        _sessionCookieName,
         ...CookieJarService.antiBotCookieNames,
       },
       allowLowConfidenceSessionCookies: true,
     );
 
-    final jarToken = await _cookieJar.getTToken();
-    final jarSessionCookie = await _readStoredSessionCookie();
-    final finalToken =
-        (jarToken != null && jarToken.isNotEmpty ? jarToken : null) ??
-        (webViewSessionCookieName == '_t' &&
-                webViewSessionCookieValue != null &&
-                webViewSessionCookieValue.isNotEmpty
-            ? webViewSessionCookieValue
-            : null) ??
-        (jarSessionCookie?.value != null && jarSessionCookie!.value.isNotEmpty
-            ? jarSessionCookie.value
-            : null) ??
-        webViewSessionCookieValue;
-    final tokenMatch =
-        webViewSessionCookieName == '_t' &&
+    final jarSessionValue = await _cookieJar.getCookieValue(_sessionCookieName);
+    final hasJarSession = jarSessionValue != null && jarSessionValue.isNotEmpty;
+    final hasWebViewSession =
+        webViewSessionCookieName == _sessionCookieName &&
         webViewSessionCookieValue != null &&
-        jarToken == webViewSessionCookieValue;
+        webViewSessionCookieValue.isNotEmpty;
+    final finalToken = hasJarSession
+        ? jarSessionValue
+        : (hasWebViewSession ? webViewSessionCookieValue : null);
+    final tokenMatch =
+        hasWebViewSession && hasJarSession && jarSessionValue == webViewSessionCookieValue;
     final jarSessionCookies = await _cookieJar
         .getSessionCookieDiagnosticsForRequest(
           uri: Uri.parse(AppConstants.baseUrl),
         );
     LogWriter.instance.write({
       'timestamp': DateTime.now().toIso8601String(),
-      'level': tokenMatch ? 'info' : 'warning',
+      'level': tokenMatch || !hasWebViewSession ? 'info' : 'warning',
       'type': 'auth',
       'event': 'login_cookie_finalize',
-      'message': tokenMatch ? '登录收口 Cookie 对齐' : '登录收口 Cookie 不一致',
+      'message': tokenMatch
+          ? '登录收口 session Cookie 对齐'
+          : (hasWebViewSession ? '登录收口 session Cookie 不一致' : '登录收口完成（以 Jar/页面态为准）'),
       'currentUrl': currentUrl,
       'username': username,
       'webViewSessionCookieName': webViewSessionCookieName,
       'webViewSessionCookieLen': webViewSessionCookieValue?.length,
-      'jarTokenLen': jarToken?.length,
-      'jarSessionCookieName': jarSessionCookie?.name,
-      'jarSessionCookieLen': jarSessionCookie?.value.length,
+      'jarSessionCookieName': hasJarSession ? _sessionCookieName : null,
+      'jarSessionCookieLen': jarSessionValue?.length,
       'finalTokenLen': finalToken?.length,
       'tokenMatch': tokenMatch,
-      'jarTokenMissing': jarToken == null || jarToken.isEmpty,
+      'jarSessionMissing': !hasJarSession,
       'jarSessionCookies': jarSessionCookies,
     });
-    if (webViewSessionCookieName == '_t' && !tokenMatch) {
+    if (hasWebViewSession && !tokenMatch) {
       debugPrint(
-        '[Login] _t 不一致! WebView=${webViewSessionCookieValue?.length}chars, Jar=${jarToken?.length}chars',
+        '[Login] session Cookie 不一致! WebView=${webViewSessionCookieValue.length}chars, Jar=${jarSessionValue?.length}chars',
       );
     }
 
@@ -836,8 +805,8 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
         await PreloadedDataService().refresh();
       }
 
-      final jarToken = await _cookieJar.getTToken();
-      final tokenMatch = jarToken == token;
+      final jarSessionValue = await _cookieJar.getCookieValue(_sessionCookieName);
+      final tokenMatch = jarSessionValue == token;
       final jarSessionCookies = await _cookieJar
           .getSessionCookieDiagnosticsForRequest(
             uri: Uri.parse(AppConstants.baseUrl),
@@ -848,8 +817,8 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
         'type': 'lifecycle',
         'event': 'login',
         'message': '用户登录成功',
-        'jarTokenLen': jarToken?.length,
-        'webViewTokenLen': token.length,
+        'jarSessionLen': jarSessionValue?.length,
+        'webViewSessionLen': token.length,
         'tokenMatch': tokenMatch,
         'currentUrl': currentUrl,
         'jarSessionCookies': jarSessionCookies,
@@ -869,10 +838,8 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
           try {
             var cfgUser = window.__config__ && window.__config__.user;
             if (cfgUser) {
-              return cfgUser.name || cfgUser.username || cfgUser.member_name || null;
+              return cfgUser.member_name || cfgUser.name || cfgUser.username || null;
             }
-            var meta = document.querySelector('meta[name="current-username"]');
-            if (meta && meta.content) return meta.content;
             return null;
           } catch(e) { return null; }
         })();
@@ -918,55 +885,6 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
     } catch (_) {}
   }
 
-  void _injectFingerprintHook(InAppWebViewController controller) {
-    controller.evaluateJavascript(
-      source: '''
-      (function() {
-        if (window.__fpHooked) return;
-        window.__fpHooked = true;
-        function notify() {
-          try { window.flutter_inappwebview.callHandler('onFingerprintDone'); } catch(e) {}
-        }
-        var _f = window.fetch;
-        window.fetch = function(input, init) {
-          var result = _f.apply(this, arguments);
-          if (init && init.method && init.method.toUpperCase() === 'POST' &&
-              typeof init.body === 'string' && init.body.indexOf('visitor_id=') !== -1) {
-            result.then(notify, notify);
-          }
-          return result;
-        };
-        var _o = XMLHttpRequest.prototype.open, _s = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.open = function(m, u) { this._m = m; return _o.apply(this, arguments); };
-        XMLHttpRequest.prototype.send = function(body) {
-          if (this._m === 'POST' && typeof body === 'string' && body.indexOf('visitor_id=') !== -1) {
-            this.addEventListener('loadend', notify);
-          }
-          return _s.apply(this, arguments);
-        };
-      })();
-    ''',
-    );
-  }
-
-  Future<void> _waitForFingerprintPost() async {
-    if (_fingerprintDone) return;
-    final completer = Completer<void>();
-    _fingerprintCompleter = completer;
-    try {
-      await completer.future.timeout(const Duration(seconds: 15));
-    } on TimeoutException {
-      debugPrint('[Login] 等待指纹上报超时，继续登录流程');
-    }
-  }
-
-  Future<void> _waitForFingerprintPostIfNeeded() {
-    if (Uri.tryParse(AppConstants.baseUrl)?.host == 'www.nodeseek.com') {
-      return Future.value();
-    }
-    return _waitForFingerprintPost();
-  }
-
   Future<void> _handleLoadedResource(
     InAppWebViewController controller,
     LoadedResource resource,
@@ -1007,37 +925,22 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
 
     for (final url in candidates) {
       final cookies = await cookieManager.getCookies(url: WebUri(url));
-
-      for (final name in CookieJarService.sessionCookieNames) {
-        for (final cookie in cookies) {
-          if (cookie.name == name && cookie.value.isNotEmpty) {
-            return _LoginSessionCookie(cookie.name, cookie.value);
-          }
+      for (final cookie in cookies) {
+        if (cookie.name == _sessionCookieName && cookie.value.isNotEmpty) {
+          return _LoginSessionCookie(_sessionCookieName, cookie.value);
         }
       }
     }
 
-    for (final name in CookieJarService.sessionCookieNames) {
-      final value = await _cookieJar.readCookieValueFromController(
-        controller,
-        name,
-        currentUrl: currentUrl,
-      );
-      if (value != null && value.isNotEmpty) {
-        return _LoginSessionCookie(name, value);
-      }
+    final value = await _cookieJar.readCookieValueFromController(
+      controller,
+      _sessionCookieName,
+      currentUrl: currentUrl,
+    );
+    if (value != null && value.isNotEmpty) {
+      return _LoginSessionCookie(_sessionCookieName, value);
     }
 
-    return null;
-  }
-
-  Future<_LoginSessionCookie?> _readStoredSessionCookie() async {
-    for (final name in CookieJarService.sessionCookieNames) {
-      final value = await _cookieJar.getCookieValue(name);
-      if (value != null && value.isNotEmpty) {
-        return _LoginSessionCookie(name, value);
-      }
-    }
     return null;
   }
 
@@ -1087,9 +990,6 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
         ? path.substring(0, path.length - 1)
         : path;
   }
-
-  bool get _isOfficialNodeSeekHost =>
-      Uri.tryParse(AppConstants.baseUrl)?.host == 'www.nodeseek.com';
 }
 
 class _LoginSessionCookie {

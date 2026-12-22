@@ -67,12 +67,44 @@ void main() {
     final item = await service.getByKey('101:0');
     expect(item, isNotNull);
     expect(item!.title, 'Alpha Guide Updated');
+    expect(item.url, 'https://www.nodeseek.com/post-101-1');
     expect(item.viewCount, 500);
     expect(item.category, 'VPS');
     expect(item.tags, ['docker', 'nginx']);
     expect(item.note, 'My personal note');
     expect(item.pinned, isTrue);
     expect(item.excerpt, 'Hello NodeSeek...');
+  });
+
+  test('LocalBookmark.fromTopic always builds NodeSeek /post-<id>-1 URL', () {
+    final withSlug = LocalBookmark.fromTopic(
+      Topic(
+        id: 12345,
+        title: 'NodeSeek Post',
+        slug: 'post-12345',
+        postsCount: 3,
+        replyCount: 2,
+        views: 42,
+        likeCount: 1,
+        categoryId: 'tech',
+      ),
+    );
+    expect(withSlug.url, 'https://www.nodeseek.com/post-12345-1');
+
+    final emptySlug = LocalBookmark.fromTopic(
+      Topic(
+        id: 67890,
+        title: 'No Slug Post',
+        slug: '',
+        postsCount: 1,
+        replyCount: 0,
+        views: 10,
+        likeCount: 0,
+        categoryId: 'daily',
+      ),
+      baseUrl: 'https://www.nodeseek.com/',
+    );
+    expect(emptySlug.url, 'https://www.nodeseek.com/post-67890-1');
   });
 
   test('supports category/tag filter, pin-first ordering, and all 4 sort criteria', () async {

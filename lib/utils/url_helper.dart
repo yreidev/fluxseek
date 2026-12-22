@@ -6,7 +6,7 @@ import '../constants.dart';
 /// - 站内相对路径补全（`/post-123` → `https://www.nodeseek.com/post-123`）
 /// - 协议相对 URL 补全（`//foo/bar.png` → `https://foo/bar.png`）
 ///
-/// 不再支持 Discourse 的子路径部署（`baseUri`）和 CDN 重写。
+/// 不做子路径部署前缀（`baseUri`）或 CDN 域名重写。
 class UrlHelper {
   /// 补全站内相对路径为绝对 URL。
   ///

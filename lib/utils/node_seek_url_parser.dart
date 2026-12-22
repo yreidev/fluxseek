@@ -42,7 +42,7 @@ class NodeSeekUrlParser {
     caseSensitive: false,
   );
 
-  /// 用户链接格式：/u/username、/space/123
+  /// 用户链接格式：/space/123、/member?q=username（兼容 /u/username、/user/username）
   static final _userRegex = RegExp(
     r'/(?:u|user)/([^/?#]+)|/space/(\d+)',
     caseSensitive: false,
@@ -96,17 +96,32 @@ class NodeSeekUrlParser {
   }
 
   /// 解析用户链接，返回 [UserLinkInfo] 或 null
+  ///
+  /// 支持格式：
+  /// - `/space/123` → uid=123
+  /// - `/member?q=username` → username
+  /// - 兼容 `/u/username`、`/user/username`
   static UserLinkInfo? parseUser(String url) {
     final match = _userRegex.firstMatch(url);
     if (match != null) {
       final uid = int.tryParse(match.group(2) ?? '');
       return UserLinkInfo(username: match.group(1) ?? 'user$uid', uid: uid);
     }
+    final uri = Uri.tryParse(url);
+    if (uri != null) {
+      final path = uri.path.toLowerCase();
+      if (path == '/member' || path == '/member/') {
+        final queryUsername = uri.queryParameters['q']?.trim();
+        if (queryUsername != null && queryUsername.isNotEmpty) {
+          return UserLinkInfo(username: queryUsername);
+        }
+      }
+    }
     return null;
   }
 
   /// 是否是用户链接（用于快速判断）
   static bool isUserLink(String url) {
-    return _userRegex.hasMatch(url);
+    return parseUser(url) != null;
   }
 }

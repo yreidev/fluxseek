@@ -62,7 +62,6 @@ class TopicPostList extends StatefulWidget {
   final void Function(Post post) onEdit;
   final void Function(Post post)? onShareAsImage;
   final void Function(int postId) onRefreshPost;
-  final void Function(TopicNotificationLevel)? onNotificationLevelChanged;
   final void Function(int postId, bool accepted)? onSolutionChanged;
   final void Function(String selectedText, Post post)? onQuoteSelection;
 
@@ -116,7 +115,6 @@ class TopicPostList extends StatefulWidget {
     required this.onEdit,
     this.onShareAsImage,
     required this.onRefreshPost,
-    this.onNotificationLevelChanged,
     this.onSolutionChanged,
     this.onQuoteSelection,
     this.onQuoteImage,
@@ -268,8 +266,6 @@ class _TopicPostListState extends State<TopicPostList> {
   void Function(Post post) get onEdit => widget.onEdit;
   void Function(Post post)? get onShareAsImage => widget.onShareAsImage;
   void Function(int postId) get onRefreshPost => widget.onRefreshPost;
-  void Function(TopicNotificationLevel)? get onNotificationLevelChanged =>
-      widget.onNotificationLevelChanged;
   void Function(int postId, bool accepted)? get onSolutionChanged =>
       widget.onSolutionChanged;
   void Function(String selectedText, Post post)? get onQuoteSelection =>
@@ -644,7 +640,6 @@ class _TopicPostListState extends State<TopicPostList> {
                       child: TopicDetailHeader(
                         detail: detail,
                         headerKey: headerKey,
-                        onNotificationLevelChanged: onNotificationLevelChanged,
                         onJumpToPost: onJumpToPost,
                       ),
                     ),
@@ -681,8 +676,6 @@ class _TopicPostListState extends State<TopicPostList> {
                           child: TopicDetailHeader(
                             detail: detail,
                             headerKey: headerKey,
-                            onNotificationLevelChanged:
-                                onNotificationLevelChanged,
                             onJumpToPost: onJumpToPost,
                           ),
                         ),

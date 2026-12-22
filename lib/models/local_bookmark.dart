@@ -116,9 +116,7 @@ class LocalBookmark {
         ? baseUrl.substring(0, baseUrl.length - 1)
         : baseUrl;
     final cleanExcerpt = _stripHtml(topic.excerpt);
-    final url = topic.slug.isNotEmpty
-        ? '$trimmedBase/t/${topic.slug}/${topic.id}'
-        : '$trimmedBase/post-${topic.id}-1';
+    final url = '$trimmedBase/post-${topic.id}-1';
     return LocalBookmark(
       topicId: topic.id,
       postId: topic.bookmarkedPostNumber,

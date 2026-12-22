@@ -61,30 +61,6 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
     _refreshIfHasQuery();
   }
 
-  void _onRemoveTag(String tag) {
-    final notifier = ref.read(
-      userContentSearchProvider(widget.inType).notifier,
-    );
-    notifier.removeTag(tag);
-    _refreshIfHasQuery();
-  }
-
-  void _onClearStatus() {
-    final notifier = ref.read(
-      userContentSearchProvider(widget.inType).notifier,
-    );
-    notifier.setStatus(null);
-    _refreshIfHasQuery();
-  }
-
-  void _onClearDateRange() {
-    final notifier = ref.read(
-      userContentSearchProvider(widget.inType).notifier,
-    );
-    notifier.setDateRange();
-    _refreshIfHasQuery();
-  }
-
   void _onClearAll() {
     final notifier = ref.read(
       userContentSearchProvider(widget.inType).notifier,
@@ -113,9 +89,6 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
       filterBar = ActiveSearchFiltersBar(
         filter: searchState.filter,
         onClearCategory: _onClearCategory,
-        onRemoveTag: _onRemoveTag,
-        onClearStatus: _onClearStatus,
-        onClearDateRange: _onClearDateRange,
         onClearAll: _onClearAll,
       );
     }
@@ -337,7 +310,6 @@ void showSearchFilterPanel(
         filter: searchState.filter,
         onFilterChanged: (newFilter) {
           final notifier = ref.read(userContentSearchProvider(inType).notifier);
-          notifier.setTags(newFilter.tags);
           if (newFilter.categoryId != null) {
             notifier.setCategory(
               categoryId: newFilter.categoryId,
@@ -348,11 +320,6 @@ void showSearchFilterPanel(
           } else {
             notifier.setCategory();
           }
-          notifier.setStatus(newFilter.status);
-          notifier.setDateRange(
-            after: newFilter.afterDate,
-            before: newFilter.beforeDate,
-          );
           // 如果有搜索词，重新搜索
           if (searchState.query.isNotEmpty) {
             notifier.refreshWithCurrentFilters();

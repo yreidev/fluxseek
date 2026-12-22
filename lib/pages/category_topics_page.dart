@@ -9,7 +9,6 @@ import '../utils/pagination_helper.dart';
 import '../widgets/topic/topic_list_skeleton.dart';
 import '../widgets/topic/sort_and_tags_bar.dart';
 import '../widgets/topic/topic_item_builder.dart';
-import '../widgets/topic/topic_notification_button.dart';
 import '../widgets/common/tag_selection_sheet.dart';
 import '../widgets/common/error_view.dart';
 import 'topic_detail_page/topic_detail_page.dart';
@@ -249,42 +248,6 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage> {
     _loadTopics();
   }
 
-  Future<void> _setCategoryNotificationLevel(
-    CategoryNotificationLevel level,
-  ) async {
-    final overrides = ref.read(categoryNotificationOverridesProvider);
-    final oldLevel =
-        overrides[widget.category.id] ?? widget.category.notificationLevel;
-    // 乐观更新
-    ref.read(categoryNotificationOverridesProvider.notifier).state = {
-      ...overrides,
-      widget.category.id: level.value,
-    };
-    try {
-      final service = ref.read(nodeSeekClientProvider);
-      await service.setCategoryNotificationLevel(
-        widget.category.id,
-        level.value,
-      );
-    } catch (_) {
-      // 失败时回退
-      if (mounted) {
-        final current = ref.read(categoryNotificationOverridesProvider);
-        if (oldLevel != null) {
-          ref.read(categoryNotificationOverridesProvider.notifier).state = {
-            ...current,
-            widget.category.id: oldLevel,
-          };
-        } else {
-          ref
-              .read(categoryNotificationOverridesProvider.notifier)
-              .state = Map.from(current)
-            ..remove(widget.category.id);
-        }
-      }
-    }
-  }
-
   Future<void> _openTagSelection() async {
     final tagsAsync = ref.read(tagsProvider);
     final availableTags = tagsAsync.when(
@@ -339,7 +302,7 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage> {
       ),
     );
 
-    // 从话题详情返回后，静默刷新以获取 MessageBus 更新的状态
+    // 从话题详情返回后，静默刷新最新状态
     if (mounted) {
       _silentRefresh();
     }
@@ -389,29 +352,7 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage> {
             onTagRemoved: _removeTag,
             onAddTag: _openTagSelection,
             trailing: isLoggedIn
-                ? Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _CreateTopicButton(onPressed: _createTopic),
-                      const SizedBox(width: 6),
-                      Builder(
-                        builder: (context) {
-                          final overrides = ref.watch(
-                            categoryNotificationOverridesProvider,
-                          );
-                          final effectiveLevel =
-                              overrides[widget.category.id] ??
-                              widget.category.notificationLevel;
-                          return CategoryNotificationButton(
-                            level: CategoryNotificationLevel.fromValue(
-                              effectiveLevel,
-                            ),
-                            onChanged: _setCategoryNotificationLevel,
-                          );
-                        },
-                      ),
-                    ],
-                  )
+                ? _CreateTopicButton(onPressed: _createTopic)
                 : null,
           ),
           // 列表

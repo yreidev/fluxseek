@@ -67,8 +67,6 @@ extension _UserActions on _TopicDetailPageState {
     );
 
     if (newPost != null && mounted) {
-      _updateNestedViewAfterReply(newPost);
-
       final addedToView = ref
           .read(topicDetailProvider(params).notifier)
           .addPost(newPost, wasAtBottom: wasAtBottom);
@@ -257,23 +255,6 @@ extension _UserActions on _TopicDetailPageState {
     ref.read(topicDetailProvider(params).notifier).refreshPost(postId);
   }
 
-  void _handleNotificationLevelChanged(
-    TopicDetailNotifier notifier,
-    TopicNotificationLevel level,
-  ) async {
-    try {
-      await notifier.updateNotificationLevel(level);
-      if (mounted) {
-        ToastService.showSuccess(S.current.topicDetail_setToLevel(level.label));
-      }
-    } on DioException catch (e) {
-      // 网络错误已由 ErrorInterceptor 处理
-      debugPrint('[TopicDetail] 更新订阅级别失败: $e');
-    } catch (e, s) {
-      AppErrorHandler.handleUnexpected(e, s);
-    }
-  }
-
   void _shareTopic() {
     final user = ref.read(currentUserProvider).value;
     final username = user?.username ?? '';
@@ -395,8 +376,6 @@ extension _UserActions on _TopicDetailPageState {
     );
 
     if (newPost != null && mounted) {
-      _updateNestedViewAfterReply(newPost);
-
       final addedToView = ref
           .read(topicDetailProvider(params).notifier)
           .addPost(newPost, wasAtBottom: wasAtBottom);
@@ -490,24 +469,6 @@ extension _UserActions on _TopicDetailPageState {
       anonymousShare: prefs.anonymousShare,
     );
     SharePlus.instance.share(ShareParams(text: url));
-  }
-
-  void _showFlagPostSheet(Post post) {
-    showAppBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      shortcutSurface: const ShortcutSurfaceConfig(
-        id: ShortcutSurfaceIds.postFlag,
-        triggerAction: ShortcutAction.flagPost,
-      ),
-      builder: (context) => PostFlagSheet(
-        postId: post.id,
-        postUsername: post.username,
-        service: NodeSeekClient(),
-        onSuccess: () => ToastService.showSuccess(S.current.post_flagSubmitted),
-      ),
-    );
   }
 
   Future<void> _handleDeletePost(Post post) async {
@@ -702,8 +663,6 @@ extension _UserActions on _TopicDetailPageState {
     );
 
     if (newPost != null && mounted) {
-      _updateNestedViewAfterReply(newPost);
-
       final addedToView = ref
           .read(topicDetailProvider(params).notifier)
           .addPost(newPost, wasAtBottom: wasAtBottom);
@@ -754,8 +713,6 @@ extension _UserActions on _TopicDetailPageState {
     );
 
     if (newPost != null && mounted) {
-      _updateNestedViewAfterReply(newPost);
-
       final addedToView = ref
           .read(topicDetailProvider(params).notifier)
           .addPost(newPost, wasAtBottom: wasAtBottom);
@@ -773,93 +730,5 @@ extension _UserActions on _TopicDetailPageState {
         }
       }
     }
-  }
-
-  /// 回复成功后更新嵌套视图
-  void _updateNestedViewAfterReply(Post newPost) {
-    if (!_isNestedView) return;
-    final nestedParams = NestedTopicParams(topicId: widget.topicId);
-    ref
-        .read(nestedTopicProvider(nestedParams).notifier)
-        .addNewPost(newPost, isOwnPost: true);
-  }
-
-  /// MessageBus created 事件：获取完整帖子数据并更新嵌套视图
-  Future<void> _handleNestedCreated(int postId, int? userId) async {
-    final nestedParams = NestedTopicParams(topicId: widget.topicId);
-    final nestedNotifier = ref.read(nestedTopicProvider(nestedParams).notifier);
-
-    // 去重：如果已存在（自己回复时 _updateNestedViewAfterReply 可能已处理）
-    final current = ref.read(nestedTopicProvider(nestedParams)).value;
-    if (current == null) return;
-    if (current.roots.any((n) => n.post.id == postId)) return;
-
-    try {
-      final post = await NodeSeekClient().getPost(postId);
-      if (!mounted) return;
-
-      final currentUser = ref.read(currentUserProvider).value;
-      final isOwnPost = userId != null && userId == currentUser?.id;
-      nestedNotifier.addNewPost(post, isOwnPost: isOwnPost);
-    } catch (e) {
-      debugPrint('[TopicDetail] _handleNestedCreated 失败: $e');
-    }
-  }
-
-  /// 处理帖子级别的 MessageBus 更新
-  void _handlePostUpdate(TopicDetailNotifier notifier, PostUpdate update) {
-    switch (update.type) {
-      case TopicMessageType.created:
-        notifier.onNewPostCreated(update.postId);
-        if (_isNestedView) {
-          _handleNestedCreated(update.postId, update.userId);
-        }
-        break;
-      case TopicMessageType.revised:
-      case TopicMessageType.rebaked:
-        notifier.refreshPost(update.postId, updatedAt: update.updatedAt);
-        break;
-      case TopicMessageType.acted:
-        // 对齐网页端 官方 triggerChangedPost：acted 也传 updatedAt 做去重
-        notifier.refreshPost(
-          update.postId,
-          preserveCooked: true,
-          updatedAt: update.updatedAt,
-        );
-        break;
-      case TopicMessageType.deleted:
-        notifier.markPostDeleted(update.postId);
-        break;
-      case TopicMessageType.destroyed:
-        notifier.removePost(update.postId);
-        break;
-      case TopicMessageType.recovered:
-        notifier.markPostRecovered(update.postId);
-        break;
-      case TopicMessageType.liked:
-      case TopicMessageType.unliked:
-        notifier.updatePostLikes(update.postId, likesCount: update.likesCount);
-        break;
-      default:
-        break;
-    }
-  }
-
-  /// 处理 reload_topic 消息
-  void _handleReloadTopic(TopicDetailNotifier notifier, bool refreshStream) {
-    final anchor = _controller.getRefreshAnchorPostNumber(
-      _resolvedViewportPostNumber,
-    );
-    if (refreshStream) {
-      notifier.refreshWithPostNumber(anchor);
-    } else {
-      notifier.reloadTopicMetadata();
-    }
-  }
-
-  /// 切换嵌套视图
-  void _toggleNestedView() {
-    setState(() => _isNestedView = !_isNestedView);
-    _scheduleCheckTitleVisibility();
   }
 }

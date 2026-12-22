@@ -429,7 +429,7 @@ class HtmlWidgetFactory extends WidgetFactory {
           );
         }
 
-        // 4. 所有内容图片（含 Discourse a.lightbox 与 NodeSeek 普通 <img>）
+        // 4. 所有内容图片（含 a.lightbox 与 NodeSeek 普通 <img>）
         // 统一路由到 LazyImage + DPR 感知 ResizeImage 解码上限，防止并发全分辨率解码与布局跳动
         final int decodeWidth = _computeDecodeWidth(
           context,

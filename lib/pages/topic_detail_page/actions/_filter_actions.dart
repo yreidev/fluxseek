@@ -111,13 +111,6 @@ extension _FilterActions on _TopicDetailPageState {
   }
 
   Future<void> _handleCancelFilter() async {
-    // 嵌套模式：直接退出，不需要重新加载
-    if (_isNestedView) {
-      setState(() => _isNestedView = false);
-      _scheduleCheckTitleVisibility();
-      return;
-    }
-
     final params = _params;
     final notifier = ref.read(topicDetailProvider(params).notifier);
 
@@ -185,8 +178,7 @@ extension _FilterActions on _TopicDetailPageState {
     final hasActiveFilter =
         notifier.isSummaryMode ||
         notifier.isAuthorOnlyMode ||
-        notifier.isTopLevelMode ||
-        _isNestedView;
+        notifier.isTopLevelMode;
 
     showAppBottomSheet(
       context: context,

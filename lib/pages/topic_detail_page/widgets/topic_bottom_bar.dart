@@ -101,13 +101,11 @@ class TopicBottomBar extends StatefulWidget {
   final bool isSummaryMode;
   final bool isAuthorOnlyMode;
   final bool isTopLevelMode;
-  final bool isNestedMode;
   final bool isLoading;
   final VoidCallback? onShowTopReplies;
   final VoidCallback? onShowAuthorOnly;
   final VoidCallback? onShowTopLevelReplies;
   final VoidCallback? onCancelFilter;
-  final VoidCallback? onShowNestedView;
   final bool isPrivateMessage;
 
   const TopicBottomBar({
@@ -136,18 +134,16 @@ class TopicBottomBar extends StatefulWidget {
     this.isSummaryMode = false,
     this.isAuthorOnlyMode = false,
     this.isTopLevelMode = false,
-    this.isNestedMode = false,
     this.isLoading = false,
     this.isPrivateMessage = false,
     this.onShowTopReplies,
     this.onShowAuthorOnly,
     this.onShowTopLevelReplies,
     this.onCancelFilter,
-    this.onShowNestedView,
   });
 
   bool get _hasActiveFilter =>
-      isSummaryMode || isAuthorOnlyMode || isTopLevelMode || isNestedMode;
+      isSummaryMode || isAuthorOnlyMode || isTopLevelMode;
 
   @override
   State<TopicBottomBar> createState() => _TopicBottomBarState();
@@ -383,12 +379,11 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
                                 const Spacer(),
                               const SizedBox(width: 6),
                               // 楼层与分页计数器（点击打开时间线，左右拖可切楼层）
-                              if (!widget.isNestedMode)
-                                _buildFloorPill(
-                                  context,
-                                  theme,
-                                  compact: isCompact,
-                                ),
+                              _buildFloorPill(
+                                context,
+                                theme,
+                                compact: isCompact,
+                              ),
                               // 筛选按钮/激活状态
                               if (widget._hasActiveFilter)
                                 _buildActiveFilterChip(context, theme)
@@ -709,7 +704,7 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
               ],
             ),
           ),
-        if (!widget.isNestedMode && widget.onProgressTap != null)
+        if (widget.onProgressTap != null)
           PopupMenuItem(
             value: 'timeline',
             child: Row(

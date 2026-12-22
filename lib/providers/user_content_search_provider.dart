@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/legacy.dart';
 import '../models/search_filter.dart';
 import '../models/search_result.dart';
 import 'core_providers.dart';
-import 'search_settings_provider.dart';
 
 /// 用户内容页面搜索状态
 class UserContentSearchState {
@@ -107,49 +106,6 @@ class UserContentSearchNotifier extends StateNotifier<UserContentSearchState> {
     );
   }
 
-  /// 设置标签过滤
-  void setTags(List<String> tags) {
-    state = state.copyWith(filter: state.filter.copyWith(tags: tags));
-  }
-
-  /// 切换标签选中状态
-  void toggleTag(String tag) {
-    final currentTags = List<String>.from(state.filter.tags);
-    if (currentTags.contains(tag)) {
-      currentTags.remove(tag);
-    } else {
-      currentTags.add(tag);
-    }
-    state = state.copyWith(filter: state.filter.copyWith(tags: currentTags));
-  }
-
-  /// 移除标签
-  void removeTag(String tag) {
-    final newTags = state.filter.tags.where((t) => t != tag).toList();
-    state = state.copyWith(filter: state.filter.copyWith(tags: newTags));
-  }
-
-  /// 设置状态过滤
-  void setStatus(SearchStatus? status) {
-    state = state.copyWith(
-      filter: state.filter.copyWith(
-        status: status,
-        clearStatus: status == null,
-      ),
-    );
-  }
-
-  /// 设置时间范围
-  void setDateRange({DateTime? after, DateTime? before}) {
-    state = state.copyWith(
-      filter: state.filter.copyWith(
-        afterDate: after,
-        beforeDate: before,
-        clearDateRange: after == null && before == null,
-      ),
-    );
-  }
-
   /// 清除所有过滤条件
   void clearFilters() {
     state = state.copyWith(filter: state.filter.clear());
@@ -175,17 +131,12 @@ class UserContentSearchNotifier extends StateNotifier<UserContentSearchState> {
 
     try {
       final service = _ref.read(nodeSeekClientProvider);
-      final sortOrder = _ref.read(searchSettingsProvider).sortOrder;
 
       // 构建完整的搜索查询
       final filterQuery = state.filter.toQueryString();
-      String fullQuery = trimmedQuery;
-      if (filterQuery.isNotEmpty) {
-        fullQuery = '$trimmedQuery $filterQuery';
-      }
-      if (sortOrder.value != null) {
-        fullQuery = '$fullQuery order:${sortOrder.value}';
-      }
+      final fullQuery = filterQuery.isNotEmpty
+          ? '$trimmedQuery $filterQuery'
+          : trimmedQuery;
 
       final result = await service.search(
         query: fullQuery,
@@ -217,17 +168,12 @@ class UserContentSearchNotifier extends StateNotifier<UserContentSearchState> {
 
     try {
       final service = _ref.read(nodeSeekClientProvider);
-      final sortOrder = _ref.read(searchSettingsProvider).sortOrder;
 
       // 构建完整的搜索查询
       final filterQuery = state.filter.toQueryString();
-      String fullQuery = state.query;
-      if (filterQuery.isNotEmpty) {
-        fullQuery = '${state.query} $filterQuery';
-      }
-      if (sortOrder.value != null) {
-        fullQuery = '$fullQuery order:${sortOrder.value}';
-      }
+      final fullQuery = filterQuery.isNotEmpty
+          ? '${state.query} $filterQuery'
+          : state.query;
 
       final result = await service.search(
         query: fullQuery,

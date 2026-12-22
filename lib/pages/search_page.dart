@@ -12,10 +12,7 @@ import '../widgets/search/search_preview_dialog.dart';
 import '../providers/preferences_provider.dart';
 import '../providers/shortcut_provider.dart';
 import 'topic_detail_page/topic_detail_page.dart';
-import 'package:dio/dio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../services/app_error_handler.dart';
-import '../services/nodeseek/node_seek_service.dart';
 import '../l10n/s.dart';
 import 'user_profile_page.dart';
 import '../utils/dialog_utils.dart';
@@ -134,47 +131,26 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     navigator.popUntil((candidate) => identical(candidate, route));
   }
 
-  /// 加载最近搜索记录（NodeSeek 官方站走本地 SharedPreferences 存储）
+  /// 加载最近搜索记录（本地 SharedPreferences 存储）
   Future<void> _loadRecentSearches() async {
-    if (NodeSeekService.isOfficialHost) {
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        final list =
-            prefs.getStringList(_localRecentSearchesKey) ?? const <String>[];
-        if (mounted) {
-          setState(() {
-            _recentSearches = List<String>.from(list);
-            _isLoadingRecentSearches = false;
-          });
-        }
-      } catch (_) {
-        if (mounted) {
-          setState(() => _isLoadingRecentSearches = false);
-        }
-      }
-      return;
-    }
-
     try {
-      final service = ref.read(nodeSeekClientProvider);
-      final searches = await service.getRecentSearches();
+      final prefs = await SharedPreferences.getInstance();
+      final list =
+          prefs.getStringList(_localRecentSearchesKey) ?? const <String>[];
       if (mounted) {
         setState(() {
-          _recentSearches = searches;
+          _recentSearches = List<String>.from(list);
           _isLoadingRecentSearches = false;
         });
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
-        setState(() {
-          _isLoadingRecentSearches = false;
-        });
+        setState(() => _isLoadingRecentSearches = false);
       }
     }
   }
 
   Future<void> _saveLocalRecentSearch(String query) async {
-    if (!NodeSeekService.isOfficialHost) return;
     final clean = query.trim();
     if (clean.isEmpty) return;
     try {
@@ -193,50 +169,25 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   Future<void> _removeRecentSearch(String query) async {
     final next = _recentSearches.where((item) => item != query).toList();
     setState(() => _recentSearches = next);
-    if (NodeSeekService.isOfficialHost) {
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setStringList(_localRecentSearchesKey, next);
-      } catch (_) {}
-    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_localRecentSearchesKey, next);
+    } catch (_) {}
   }
 
   /// 清空最近搜索记录
   Future<void> _clearRecentSearches() async {
     if (_isClearingRecentSearches) return;
     setState(() => _isClearingRecentSearches = true);
-    if (NodeSeekService.isOfficialHost) {
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.remove(_localRecentSearchesKey);
-      } catch (_) {}
-      if (mounted) {
-        setState(() {
-          _recentSearches = [];
-          _isClearingRecentSearches = false;
-        });
-      }
-      return;
-    }
     try {
-      final service = ref.read(nodeSeekClientProvider);
-      await service.clearRecentSearches();
-      if (mounted) {
-        setState(() {
-          _recentSearches = [];
-          _isClearingRecentSearches = false;
-        });
-      }
-    } on DioException catch (_) {
-      // 网络错误已由 ErrorInterceptor 处理
-      if (mounted) {
-        setState(() => _isClearingRecentSearches = false);
-      }
-    } catch (e, s) {
-      AppErrorHandler.handleUnexpected(e, s);
-      if (mounted) {
-        setState(() => _isClearingRecentSearches = false);
-      }
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_localRecentSearchesKey);
+    } catch (_) {}
+    if (mounted) {
+      setState(() {
+        _recentSearches = [];
+        _isClearingRecentSearches = false;
+      });
     }
   }
 
@@ -280,20 +231,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     }
   }
 
-  void _onSortChanged(SearchSortOrder? order) {
-    final currentOrder = ref.read(searchSettingsProvider).sortOrder;
-    if (order != null && order != currentOrder) {
-      ref.read(searchSettingsProvider.notifier).setSortOrder(order);
-      setState(() {
-        _currentPage = 1;
-        _standardPosts = [];
-        _allPosts = [];
-        _allUsers = [];
-      });
-      _performSearch();
-    }
-  }
-
   void _onFilterChanged(SearchFilter newFilter) {
     setState(() {
       _filter = newFilter;
@@ -326,29 +263,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     );
   }
 
-  /// 从查询字符串中移除 order:xxx 部分，返回纯净的查询
-  String _stripOrderFromQuery(String query) {
-    return query
-        .replaceAll(
-          RegExp(r'\s*order:(relevance|latest|likes|views|latest_topic)\s*'),
-          ' ',
-        )
-        .trim();
-  }
-
-  /// 从查询字符串中提取排序方式
-  SearchSortOrder? _extractOrderFromQuery(String query) {
-    final match = RegExp(
-      r'order:(relevance|latest|likes|views|latest_topic)',
-    ).firstMatch(query);
-    if (match == null) return null;
-    final orderValue = match.group(1);
-    return SearchSortOrder.values.firstWhere(
-      (e) => e.value == orderValue,
-      orElse: () => SearchSortOrder.relevance,
-    );
-  }
-
   /// 根据当前结果重新构建展示列表
   void _rebuildDisplayPosts() {
     _allPosts = List.of(_standardPosts);
@@ -369,21 +283,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
     try {
       final service = ref.read(nodeSeekClientProvider);
-      final sortOrder = ref.read(searchSettingsProvider).sortOrder;
 
-      // 构建查询字符串
-      final cleanQuery = _stripOrderFromQuery(_currentQuery);
-      String searchQuery = cleanQuery;
-
-      // 添加过滤条件
+      // 构建查询字符串（NodeSeek 仅支持关键词 + #category）
+      var searchQuery = _currentQuery.trim();
       final filterQuery = _filter.toQueryString();
       if (filterQuery.isNotEmpty) {
         searchQuery = '$searchQuery $filterQuery';
-      }
-
-      // 添加排序
-      if (sortOrder.value != null) {
-        searchQuery = '$searchQuery order:${sortOrder.value}';
       }
 
       final result = await service.search(
@@ -448,47 +353,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   void _clearCategory() {
     setState(() {
       _filter = _filter.copyWith(clearCategory: true);
-      _currentPage = 1;
-      _standardPosts = [];
-      _allPosts = [];
-      _allUsers = [];
-    });
-    if (_currentQuery.isNotEmpty) {
-      _performSearch();
-    }
-  }
-
-  void _removeTag(String tag) {
-    setState(() {
-      _filter = _filter.copyWith(
-        tags: _filter.tags.where((t) => t != tag).toList(),
-      );
-      _currentPage = 1;
-      _standardPosts = [];
-      _allPosts = [];
-      _allUsers = [];
-    });
-    if (_currentQuery.isNotEmpty) {
-      _performSearch();
-    }
-  }
-
-  void _clearStatus() {
-    setState(() {
-      _filter = _filter.copyWith(clearStatus: true);
-      _currentPage = 1;
-      _standardPosts = [];
-      _allPosts = [];
-      _allUsers = [];
-    });
-    if (_currentQuery.isNotEmpty) {
-      _performSearch();
-    }
-  }
-
-  void _clearDateRange() {
-    setState(() {
-      _filter = _filter.copyWith(clearDateRange: true);
       _currentPage = 1;
       _standardPosts = [];
       _allPosts = [];
@@ -584,9 +448,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             ActiveSearchFiltersBar(
               filter: _filter,
               onClearCategory: _clearCategory,
-              onRemoveTag: _removeTag,
-              onClearStatus: _clearStatus,
-              onClearDateRange: _clearDateRange,
               onClearAll: _clearAllFilters,
             ),
           Expanded(
@@ -674,20 +535,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   /// 构建最近搜索项
   Widget _buildRecentSearchItem(String query, ThemeData theme) {
-    // 提取纯净查询
-    final cleanQuery = _stripOrderFromQuery(query);
-
     return InkWell(
       onTap: () {
-        // 如果历史记录中有排序设置，恢复它
-        final extractedOrder = _extractOrderFromQuery(query);
-        if (extractedOrder != null) {
-          ref
-              .read(searchSettingsProvider.notifier)
-              .setSortOrder(extractedOrder);
-        }
-        _searchController.text = cleanQuery;
-        _onSearch(cleanQuery);
+        _searchController.text = query;
+        _onSearch(query);
       },
       borderRadius: BorderRadius.circular(8),
       child: Padding(
@@ -710,23 +561,16 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            if (NodeSeekService.isOfficialHost)
-              IconButton(
-                icon: Icon(
-                  Icons.close_rounded,
-                  size: 16,
-                  color: theme.colorScheme.outline,
-                ),
-                tooltip: context.l10n.feedSocialUx_removeRecentSearch,
-                visualDensity: VisualDensity.compact,
-                onPressed: () => _removeRecentSearch(query),
-              )
-            else
-              Icon(
-                Icons.north_west,
+            IconButton(
+              icon: Icon(
+                Icons.close_rounded,
                 size: 16,
                 color: theme.colorScheme.outline,
               ),
+              tooltip: context.l10n.feedSocialUx_removeRecentSearch,
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _removeRecentSearch(query),
+            ),
           ],
         ),
       ),
@@ -747,32 +591,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
     return Column(
       children: [
-        // 排序选项
+        // 结果统计
         if (_allPosts.isNotEmpty || _allUsers.isNotEmpty)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Row(
               children: [
-                Text(
-                  context.l10n.search_sortLabel,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                DropdownButton<SearchSortOrder>(
-                  value: ref.watch(searchSettingsProvider).sortOrder,
-                  isDense: true,
-                  underline: const SizedBox(),
-                  items: SearchSortOrder.values.map((order) {
-                    return DropdownMenuItem(
-                      value: order,
-                      child: Text(order.label),
-                    );
-                  }).toList(),
-                  onChanged: _onSortChanged,
-                ),
-                const Spacer(),
                 Text(
                   context.l10n.search_resultCount(
                     _allPosts.length,

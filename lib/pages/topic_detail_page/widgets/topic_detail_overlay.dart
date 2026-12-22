@@ -45,13 +45,11 @@ class TopicDetailOverlay extends StatelessWidget {
   final bool isSummaryMode;
   final bool isAuthorOnlyMode;
   final bool isTopLevelMode;
-  final bool isNestedMode;
   final bool isLoading;
   final VoidCallback? onShowTopReplies;
   final VoidCallback? onShowAuthorOnly;
   final VoidCallback? onShowTopLevelReplies;
   final VoidCallback? onCancelFilter;
-  final VoidCallback? onShowNestedView;
   final TopicJumpHistory? jumpHistory;
   final VoidCallback? onReturnFromJump;
   final VoidCallback? onClearJumpHistory;
@@ -85,13 +83,11 @@ class TopicDetailOverlay extends StatelessWidget {
     this.isSummaryMode = false,
     this.isAuthorOnlyMode = false,
     this.isTopLevelMode = false,
-    this.isNestedMode = false,
     this.isLoading = false,
     this.onShowTopReplies,
     this.onShowAuthorOnly,
     this.onShowTopLevelReplies,
     this.onCancelFilter,
-    this.onShowNestedView,
     this.jumpHistory,
     this.onReturnFromJump,
     this.onClearJumpHistory,
@@ -124,7 +120,7 @@ class TopicDetailOverlay extends StatelessWidget {
           )
         : null;
     final showSideTimeline =
-        !isNestedMode && screenWidth >= sideTimelineBreakpoint && totalCount > 1;
+        screenWidth >= sideTimelineBreakpoint && totalCount > 1;
     final occupiedHeight = TopicBottomBarMetrics.occupiedHeight(context);
     final returnVisibleBottom = occupiedHeight + 10;
     final returnHiddenBottom = TopicBottomBarMetrics.collapsedBase(context) + 14;
@@ -207,36 +203,34 @@ class TopicDetailOverlay extends StatelessWidget {
           ),
 
         // 隐藏态贴底极细进度线（纯绘制层 AnimatedSlide / FractionalTranslation，零逐帧 Layout）
-        if (!isNestedMode)
-          Positioned(
-            key: const ValueKey('collapsed_progress_line'),
-            left: 0,
-            right: 0,
-            bottom: bottomPadding,
-            child: AnimatedSlide(
-              duration: TopicBottomBarMetrics.motionDuration,
-              curve: TopicBottomBarMetrics.motionCurve,
-              offset: effectiveShowBar
-                  ? Offset(
-                      0,
-                      (bottomPadding /
-                              TopicBottomBarMetrics.progressLineHeight) +
-                          2.0,
-                    )
-                  : Offset.zero,
-              child: IgnorePointer(
-                child: RepaintBoundary(
-                  child: TopicProgressHairline(
-                    progress: progress,
-                    lastReadProgress: lastReadProgress,
-                    activeColor: theme.colorScheme.primary,
-                    trackColor: theme.colorScheme.surfaceContainerHighest,
-                    markerColor: theme.colorScheme.tertiary,
-                  ),
+        Positioned(
+          key: const ValueKey('collapsed_progress_line'),
+          left: 0,
+          right: 0,
+          bottom: bottomPadding,
+          child: AnimatedSlide(
+            duration: TopicBottomBarMetrics.motionDuration,
+            curve: TopicBottomBarMetrics.motionCurve,
+            offset: effectiveShowBar
+                ? Offset(
+                    0,
+                    (bottomPadding / TopicBottomBarMetrics.progressLineHeight) +
+                        2.0,
+                  )
+                : Offset.zero,
+            child: IgnorePointer(
+              child: RepaintBoundary(
+                child: TopicProgressHairline(
+                  progress: progress,
+                  lastReadProgress: lastReadProgress,
+                  activeColor: theme.colorScheme.primary,
+                  trackColor: theme.colorScheme.surfaceContainerHighest,
+                  markerColor: theme.colorScheme.tertiary,
                 ),
               ),
             ),
           ),
+        ),
 
         // 底部操作栏（纯绘制层 AnimatedSlide / FractionalTranslation + RepaintBoundary，零逐帧 Layout）
         Positioned(
@@ -278,14 +272,12 @@ class TopicDetailOverlay extends StatelessWidget {
                     isSummaryMode: isSummaryMode,
                     isAuthorOnlyMode: isAuthorOnlyMode,
                     isTopLevelMode: isTopLevelMode,
-                    isNestedMode: isNestedMode,
                     isLoading: isLoading,
                     isPrivateMessage: detail.isPrivateMessage,
                     onShowTopReplies: onShowTopReplies,
                     onShowAuthorOnly: onShowAuthorOnly,
                     onShowTopLevelReplies: onShowTopLevelReplies,
                     onCancelFilter: onCancelFilter,
-                    onShowNestedView: onShowNestedView,
                   ),
                 ),
               ),

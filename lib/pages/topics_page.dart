@@ -12,7 +12,6 @@ import 'package:extended_nested_scroll_view/extended_nested_scroll_view.dart';
 import '../models/topic.dart';
 import '../models/category.dart';
 import '../providers/nodeseek_providers.dart';
-import '../providers/message_bus_providers.dart';
 import '../providers/selected_topic_provider.dart';
 import '../providers/pinned_categories_provider.dart';
 import 'webview_login_page.dart';
@@ -23,7 +22,6 @@ import '../widgets/common/notification_icon_button.dart';
 import '../widgets/topic/topic_list_skeleton.dart';
 import '../widgets/topic/sort_and_tags_bar.dart';
 import '../widgets/topic/filter_dropdown.dart';
-import '../widgets/topic/topic_notification_button.dart';
 import '../widgets/topic/category_drawer.dart';
 import '../widgets/topic/category_tab_manager_sheet.dart';
 import '../widgets/topic/pinned_topics_header.dart';
@@ -460,9 +458,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
 
   /// 构建排序栏右侧的按钮
   /// - 新/未读排序且已登录时：显示忽略按钮
-  /// - 分类 Tab 且已登录时：显示分类通知按钮
   Widget? _buildTrailing(
-    Category? category,
     bool isLoggedIn,
     TopicListFilter currentFilter,
   ) {
@@ -474,46 +470,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
         onPressed: () => _showDismissConfirmDialog(currentFilter),
       );
     }
-
-    if (category == null || !isLoggedIn) return null;
-    // 优先使用共享覆盖值，否则取服务端返回值
-    final overrides = ref.watch(categoryNotificationOverridesProvider);
-    final effectiveLevel = overrides[category.id] ?? category.notificationLevel;
-    final level = CategoryNotificationLevel.fromValue(effectiveLevel);
-    return CategoryNotificationButton(
-      level: level,
-      onChanged: (newLevel) async {
-        final oldLevel = effectiveLevel;
-        // 乐观更新
-        ref.read(categoryNotificationOverridesProvider.notifier).state = {
-          ...ref.read(categoryNotificationOverridesProvider),
-          category.id: newLevel.value,
-        };
-        try {
-          final service = ref.read(nodeSeekClientProvider);
-          await service.setCategoryNotificationLevel(
-            category.id,
-            newLevel.value,
-          );
-        } catch (_) {
-          // 失败时回退
-          if (mounted) {
-            final current = ref.read(categoryNotificationOverridesProvider);
-            if (oldLevel != null) {
-              ref.read(categoryNotificationOverridesProvider.notifier).state = {
-                ...current,
-                category.id: oldLevel,
-              };
-            } else {
-              ref
-                  .read(categoryNotificationOverridesProvider.notifier)
-                  .state = Map.from(current)
-                ..remove(category.id);
-            }
-          }
-        }
-      },
-    );
+    return null;
   }
 
   void _showDismissConfirmDialog(TopicListFilter currentFilter) {
@@ -763,7 +720,6 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
                     },
                     onDebugTopicId: () => _showTopicIdDialog(context),
                     trailing: _buildTrailing(
-                      currentCategory,
                       isLoggedIn,
                       currentFilter,
                     ),
@@ -1297,10 +1253,6 @@ class _TopicListState extends ConsumerState<_TopicList>
     ref: ref,
     scope: ShortcutScope.master,
   );
-  bool _isLoadingNewTopics = false;
-
-  /// 需要高亮的话题 IDs（loadBefore 插入后设置，渐变消失后清除）
-  final Set<int> _highlightedTopicIds = {};
 
   /// 本地缓存的话题数据，非当前 tab 时使用此缓存渲染，不订阅 provider
   AsyncValue<List<Topic>>? _cachedTopicsAsync;
@@ -1336,14 +1288,6 @@ class _TopicListState extends ConsumerState<_TopicList>
       duration: const Duration(milliseconds: 300),
       curve: Curves.easeOut,
     );
-  }
-
-  /// 清除当前 tab 的高亮和"新话题"计数
-  void _clearIncomingState() {
-    _highlightedTopicIds.clear();
-    ref
-        .read(latestChannelProvider.notifier)
-        .clearNewTopicsForCategory(widget.categoryId);
   }
 
   /// J/K 键盘导航：移动焦点（含 150ms 防抖）
@@ -1488,11 +1432,7 @@ class _TopicListState extends ConsumerState<_TopicList>
       ref.listen(tabTagsProvider(widget.categoryId), (prev, next) {
         if (prev != next) {
           ref.read(topicListProvider(widget.categoryId).notifier).refresh();
-          _clearIncomingState();
         }
-      });
-      ref.listen(topicListGlobalParamsSignal, (_, _) {
-        _clearIncomingState();
       });
     } else {
       // stale 时直接显示 loading，滑动动画中就能看到骨架屏
@@ -1559,15 +1499,6 @@ class _TopicListState extends ConsumerState<_TopicList>
           );
         }
 
-        final currentFilter = ref.read(topicFilterProvider);
-        final newTopicCount = currentFilter == TopicListFilter.latest
-            ? ref.watch(
-                latestChannelProvider.select(
-                  (s) => s.incomingCountForCategory(widget.categoryId),
-                ),
-              )
-            : 0;
-        final hasNewTopics = newTopicCount > 0;
         if (!identical(_lastSplitTopics, topics)) {
           _lastSplitTopics = topics;
           _cachedPinnedTopics = [
@@ -1582,7 +1513,6 @@ class _TopicListState extends ConsumerState<_TopicList>
         final pinnedTopics = _cachedPinnedTopics;
         final regularTopics = _cachedRegularTopics;
         final hasPinnedGroup = pinnedTopics.isNotEmpty;
-        final newTopicOffset = hasNewTopics ? 1 : 0;
         final pinnedGroupOffset = hasPinnedGroup ? 1 : 0;
         final enableLongPress = ref.watch(
           preferencesProvider.select((p) => p.longPressPreview),
@@ -1598,11 +1528,6 @@ class _TopicListState extends ConsumerState<_TopicList>
               // ignore: unused_result
               await ref.refresh(topicListProvider(providerKey).future);
             } catch (_) {}
-            if (ref.read(topicFilterProvider) == TopicListFilter.latest) {
-              ref
-                  .read(latestChannelProvider.notifier)
-                  .clearNewTopicsForCategory(widget.categoryId);
-            }
           },
           child: ClipRRect(
             borderRadius: _topBorderRadius,
@@ -1620,19 +1545,9 @@ class _TopicListState extends ConsumerState<_TopicList>
                 padding: const EdgeInsets.only(top: 8, bottom: 12),
                 scrollCacheExtent: const ScrollCacheExtent.pixels(500),
                 addAutomaticKeepAlives: false,
-                itemCount:
-                    regularTopics.length + newTopicOffset + pinnedGroupOffset + 1,
+                itemCount: regularTopics.length + pinnedGroupOffset + 1,
                 itemBuilder: (context, index) {
-                  if (hasNewTopics && index == 0) {
-                    return _buildNewTopicIndicator(
-                      context,
-                      newTopicCount,
-                      providerKey,
-                    );
-                  }
-
-                  final afterBannerIndex = index - newTopicOffset;
-                  if (hasPinnedGroup && afterBannerIndex == 0) {
+                  if (hasPinnedGroup && index == 0) {
                     final pinnedUnread = pinnedTopics.fold<int>(
                       0,
                       (sum, t) => sum + t.unread,
@@ -1667,7 +1582,7 @@ class _TopicListState extends ConsumerState<_TopicList>
                     return group;
                   }
 
-                  final topicIndex = afterBannerIndex - pinnedGroupOffset;
+                  final topicIndex = index - pinnedGroupOffset;
                   if (topicIndex >= regularTopics.length) {
                     final notifier = ref.watch(
                       topicListProvider(providerKey).notifier,
@@ -1712,43 +1627,6 @@ class _TopicListState extends ConsumerState<_TopicList>
                   }
 
                   final topic = regularTopics[topicIndex];
-                  final shouldHighlight = _highlightedTopicIds.contains(
-                    topic.id,
-                  );
-
-                  if (shouldHighlight) {
-                    final theme = Theme.of(context);
-                    final normalColor =
-                        theme.cardTheme.color ??
-                        theme.colorScheme.surfaceContainerHighest;
-                    final highlightColor = theme.colorScheme.primaryContainer
-                        .withValues(alpha: 0.3);
-                    return TweenAnimationBuilder<Color?>(
-                      key: ValueKey('highlight_${topic.id}'),
-                      tween: ColorTween(
-                        begin: highlightColor,
-                        end: normalColor,
-                      ),
-                      duration: const Duration(milliseconds: 2000),
-                      curve: const Interval(0.2, 1.0, curve: Curves.easeOut),
-                      onEnd: () => _highlightedTopicIds.remove(topic.id),
-                      builder: (context, color, _) {
-                        return _buildFeedTopicItem(
-                          context: context,
-                          topic: topic,
-                          isSelected: topic.id == selectedTopicId,
-                          onTap: () {
-                            _syncKeyboardFocusToIndex(topicIndex);
-                            _openTopic(topic);
-                          },
-                          enableLongPress: enableLongPress,
-                          displayConfig: displayConfig,
-                          categoryMap: categoryMap,
-                          highlightColor: color,
-                        );
-                      },
-                    );
-                  }
 
                   return _buildFeedTopicItem(
                     context: context,
@@ -1872,110 +1750,9 @@ class _TopicListState extends ConsumerState<_TopicList>
     }
     return card;
   }
-
-  Widget _buildNewTopicIndicator(
-    BuildContext context,
-    int count,
-    int? providerKey,
-  ) {
-    final scrollController = PrimaryScrollController.maybeOf(context);
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: Material(
-        color: Theme.of(
-          context,
-        ).colorScheme.primaryContainer.withValues(alpha: 0.2),
-        borderRadius: BorderRadius.circular(8),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: _isLoadingNewTopics
-              ? null
-              : () async {
-                  setState(() {
-                    _isLoadingNewTopics = true;
-                  });
-                  try {
-                    // 对齐网页版 showInserted：按 topic_ids 增量加载并插入顶部
-                    final incomingState = ref.read(latestChannelProvider);
-                    final topicIds = incomingState.incomingTopicIdsForCategory(
-                      providerKey,
-                    );
-                    final insertedIds = await ref
-                        .read(topicListProvider(providerKey).notifier)
-                        .loadBefore(topicIds);
-                    ref
-                        .read(latestChannelProvider.notifier)
-                        .clearIncoming(topicIds);
-
-                    if (mounted && insertedIds.isNotEmpty) {
-                      // 标记插入的话题以显示高亮动画
-                      _highlightedTopicIds.addAll(insertedIds);
-                      // 定时清除高亮，避免不可见卡片的动画无法触发 onEnd
-                      final idsToRemove = insertedIds.toSet();
-                      Future.delayed(const Duration(milliseconds: 2500), () {
-                        if (!mounted) return;
-                        final hadHighlights = _highlightedTopicIds
-                            .intersection(idsToRemove)
-                            .isNotEmpty;
-                        _highlightedTopicIds.removeAll(idsToRemove);
-                        if (hadHighlights) setState(() {});
-                      });
-                      scrollController?.animateTo(
-                        0,
-                        duration: const Duration(milliseconds: 300),
-                        curve: Curves.easeOut,
-                      );
-                    }
-                  } finally {
-                    if (mounted) {
-                      setState(() {
-                        _isLoadingNewTopics = false;
-                      });
-                    }
-                  }
-                },
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Center(
-              child: _isLoadingNewTopics
-                  ? SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                    )
-                  : Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.arrow_upward,
-                          size: 14,
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          context.l10n.topics_viewNewTopics(count),
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.primary,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
-/// 忽略按钮（紧凑 chip 样式，参考 CategoryNotificationButton）
+/// 忽略按钮（紧凑 chip 样式）
 class _DismissButton extends StatelessWidget {
   final VoidCallback onPressed;
 

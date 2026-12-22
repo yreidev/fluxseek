@@ -27,7 +27,6 @@ import '../../providers/web_history_provider.dart';
 import '../reading_settings_page.dart';
 import '../../providers/selected_topic_provider.dart';
 import '../../providers/nodeseek_providers.dart';
-import '../../providers/message_bus_providers.dart';
 import '../../providers/pinned_categories_provider.dart';
 import '../../services/nodeseek/node_seek_client.dart';
 import '../../services/screen_track.dart';
@@ -36,20 +35,16 @@ import '../../services/log/log_writer.dart';
 import '../../services/navigation/app_route_observer.dart';
 import '../../widgets/content/lazy_load_scope.dart';
 import '../../widgets/post/post_item_skeleton.dart';
-import '../../widgets/post/post_item/widgets/post_flag_sheet.dart';
 import '../../widgets/post/post_replies_sheet.dart';
 import '../../widgets/post/reply_sheet.dart';
 import '../../widgets/topic/topic_progress.dart';
-import '../../widgets/topic/topic_notification_button.dart';
 import '../../widgets/common/dismissible_popup_menu.dart';
 import '../../widgets/common/emoji_text.dart';
 import '../../widgets/common/error_view.dart';
 import '../../widgets/content/html_content/chunked/chunked_html_content.dart';
 import '../../widgets/content/html_content/html_content_widget.dart';
-import '../../providers/nested_topic_provider.dart';
 import 'controllers/topic_detail_controller.dart';
 import 'widgets/inline_quick_reply_sheet.dart';
-import 'widgets/nested_post_list.dart';
 import 'widgets/pure_reading_page.dart';
 import 'widgets/topic_bottom_bar.dart';
 import 'widgets/topic_detail_overlay.dart';
@@ -155,7 +150,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     false,
   );
   bool _isSwitchingMode = false; // 切换热门回复模式
-  bool _isNestedView = false; // 嵌套视图模式
   // 搜索相关
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
@@ -357,12 +351,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
         final post = _currentShortcutPost();
         if (post == null || !post.canEdit) return;
         unawaited(_handleEdit(post));
-      },
-      ShortcutAction.flagPost: () {
-        if (!mounted) return;
-        final post = _currentShortcutPost();
-        if (post == null) return;
-        _showFlagPostSheet(post);
       },
       ShortcutAction.deletePost: () {
         if (!mounted) return;
@@ -857,12 +845,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
               _handleBookmark(notifier);
             case 'read_later':
               _handleReadLater();
-            case 'subscribe':
-              showNotificationLevelSheet(
-                context,
-                detail.notificationLevel,
-                (level) => _handleNotificationLevelChanged(notifier, level),
-              );
             case 'share_link':
               _shareTopic();
             case 'share_image':
@@ -948,21 +930,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                   ],
                 );
               },
-            ),
-          ),
-          PopupMenuItem(
-            value: 'subscribe',
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  TopicNotificationButton.getIcon(detail.notificationLevel),
-                  size: 20,
-                  color: Theme.of(context).colorScheme.onSurface,
-                ),
-                const SizedBox(width: 12),
-                Text(context.l10n.topic_notificationSettings),
-              ],
             ),
           ),
           const PopupMenuDivider(),
@@ -1067,8 +1034,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 final hasFilter =
                     notifier.isSummaryMode ||
                     notifier.isAuthorOnlyMode ||
-                    notifier.isTopLevelMode ||
-                    _isNestedView;
+                    notifier.isTopLevelMode;
                 return Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -1172,7 +1138,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       replyToPostNumber: replyToPost?.postNumber,
     );
     if (!mounted) return newPost;
-    _updateNestedViewAfterReply(newPost);
     final addedToView = notifier.addPost(newPost, wasAtBottom: wasAtBottom);
     if (addedToView) {
       _scrollAfterKeyboardDismiss(newPost.postNumber);
@@ -1212,7 +1177,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
 
     if (newPost != null && mounted) {
       await _quickReplySession.clearDraft();
-      _updateNestedViewAfterReply(newPost);
       final addedToView = notifier.addPost(newPost, wasAtBottom: wasAtBottom);
       if (addedToView) {
         _scrollAfterKeyboardDismiss(newPost.postNumber);
@@ -1299,51 +1263,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     }
 
     _maybeSwitchToMasterDetail(canShowDetailPane, detail);
-
-    // 监听 MessageBus 事件
-    ref.listen(topicChannelProvider(widget.topicId), (previous, next) {
-      if (!mounted) return;
-      // 1. reload_topic（话题状态变更：关闭/打开/固定等）
-      if (next.reloadRequested && !(previous?.reloadRequested ?? false)) {
-        ref
-            .read(topicChannelProvider(widget.topicId).notifier)
-            .clearReloadRequest();
-        _handleReloadTopic(notifier, next.refreshStreamRequested);
-        return;
-      }
-
-      // 2. notification_level_change（通知级别变更）
-      if (next.notificationLevelChange != null &&
-          previous?.notificationLevelChange != next.notificationLevelChange) {
-        final level = TopicNotificationLevel.fromValue(
-          next.notificationLevelChange!,
-        );
-        ref
-            .read(topicChannelProvider(widget.topicId).notifier)
-            .clearNotificationLevelChange();
-        notifier.updateNotificationLevelLocally(level);
-        return;
-      }
-
-      // 3. stats 更新
-      if (next.statsUpdate != null &&
-          previous?.statsUpdate != next.statsUpdate) {
-        notifier.applyStatsUpdate(next.statsUpdate!);
-        ref
-            .read(topicChannelProvider(widget.topicId).notifier)
-            .clearStatsUpdate();
-      }
-
-      // 4. 帖子级别更新（created/revised/deleted/liked 等）
-      final prevLen = previous?.postUpdates.length ?? 0;
-      final nextLen = next.postUpdates.length;
-      if (nextLen > prevLen) {
-        final newUpdates = next.postUpdates.sublist(prevLen);
-        for (final update in newUpdates) {
-          _handlePostUpdate(notifier, update);
-        }
-      }
-    });
 
     // 增量预解析新到达的帖子 HTML（延后至首帧后执行，避免与首帧 parseSync 竞态重复做功）
     ref.listen(topicDetailProvider(params), (previous, next) {
@@ -1724,13 +1643,11 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 isSummaryMode: notifier.isSummaryMode,
                 isAuthorOnlyMode: notifier.isAuthorOnlyMode,
                 isTopLevelMode: notifier.isTopLevelMode,
-                isNestedMode: _isNestedView,
                 isLoading: _isSwitchingMode,
                 onShowTopReplies: _handleShowTopReplies,
                 onShowAuthorOnly: _handleShowAuthorOnly,
                 onShowTopLevelReplies: _handleShowTopLevelReplies,
                 onCancelFilter: _handleCancelFilter,
-                onShowNestedView: _toggleNestedView,
               );
             },
           ),
@@ -1778,11 +1695,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                               child: TopicDetailHeader(
                                 detail: detail,
                                 headerKey: null,
-                                onNotificationLevelChanged: (level) =>
-                                    _handleNotificationLevelChanged(
-                                      notifier,
-                                      level,
-                                    ),
                                 onJumpToPost: _jumpToPostWithHistory,
                                 onOpenPureReading: () =>
                                     _openPureReading(detail),
@@ -1844,37 +1756,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
 
     final centerPostIndex = _controller.findCenterPostIndex(posts);
 
-    // 嵌套视图模式
-    if (_isNestedView) {
-      final nestedParams = NestedTopicParams(topicId: widget.topicId);
-      final nestedAsync = ref.watch(nestedTopicProvider(nestedParams));
-
-      Widget nestedView = nestedAsync.when(
-        loading: () => PostListSkeleton(withHeader: true),
-        error: (e, s) => Center(child: Text('$e')),
-        data: (nestedState) => NestedPostList(
-          nestedState: nestedState,
-          params: nestedParams,
-          detail: detail,
-          topicId: widget.topicId,
-          scrollController: _controller.scrollController,
-          headerKey: _headerKey,
-          isLoggedIn: isLoggedIn,
-          onReply: _handleReply,
-          onEdit: _handleEdit,
-          onRefreshPost: _handleRefreshPost,
-          onJumpToPost: _jumpToPostWithHistory,
-          onNotificationLevelChanged: (level) =>
-              _handleNotificationLevelChanged(notifier, level),
-          onSolutionChanged: _handleSolutionChanged,
-          onScrollNotification: _controller.handleScrollNotification,
-          onVisiblePostsChanged: _updateVisiblePosts,
-        ),
-      );
-
-      return _wrapWithConstraint(nestedView);
-    }
-
     // 将 selectedPostNumber / highlightPostNumber 监听下沉至单个帖子段，避免触发整表 rebuild
     Widget scrollView = TopicPostList(
       detail: detail,
@@ -1907,8 +1788,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       onEdit: _handleEdit,
       onShareAsImage: _sharePostAsImage,
       onRefreshPost: _handleRefreshPost,
-      onNotificationLevelChanged: (level) =>
-          _handleNotificationLevelChanged(notifier, level),
       onSolutionChanged: _handleSolutionChanged,
       onQuoteSelection: isLoggedIn ? _handleQuoteSelection : null,
       onQuoteImage: isLoggedIn ? _handleImageQuote : null,

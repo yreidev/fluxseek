@@ -9,7 +9,6 @@ import '../../../widgets/common/emoji_text.dart';
 import '../../../utils/time_utils.dart';
 import '../../../widgets/common/relative_time_text.dart';
 import '../../../utils/number_utils.dart';
-import '../../../widgets/topic/topic_notification_button.dart';
 import '../../../widgets/common/topic_badges.dart';
 import '../../category_topics_page.dart';
 import '../../tag_topics_page.dart';
@@ -18,7 +17,6 @@ import '../../tag_topics_page.dart';
 class TopicDetailHeader extends ConsumerWidget {
   final TopicDetail detail;
   final GlobalKey? headerKey;
-  final void Function(TopicNotificationLevel)? onNotificationLevelChanged;
 
   /// 跳转到当前话题的指定帖子
   final void Function(int postNumber)? onJumpToPost;
@@ -30,7 +28,6 @@ class TopicDetailHeader extends ConsumerWidget {
     super.key,
     required this.detail,
     this.headerKey,
-    this.onNotificationLevelChanged,
     this.onJumpToPost,
     this.onOpenPureReading,
   });
@@ -244,18 +241,15 @@ class TopicDetailHeader extends ConsumerWidget {
             ],
           ),
 
-          // AI 摘要 & 订阅按钮
-          const SizedBox(height: 16),
-          CollapsibleTopicSummary(
-            topicId: detail.id,
-            topicDetail: detail,
-            onJumpToPost: onJumpToPost,
-            headerExtra: TopicNotificationButton(
-              level: detail.notificationLevel,
-              onChanged: onNotificationLevelChanged,
-              style: TopicNotificationButtonStyle.chip,
+          // AI 摘要
+          if (detail.summarizable) ...[
+            const SizedBox(height: 16),
+            CollapsibleTopicSummary(
+              topicId: detail.id,
+              topicDetail: detail,
+              onJumpToPost: onJumpToPost,
             ),
-          ),
+          ],
         ],
       ),
     );

@@ -135,25 +135,28 @@ class ClipboardTopicLinkService {
     return null;
   }
 
-  /// 归一化话题 URL，用于去重与比较。
+  /// 归一化话题 URL，统一输出 NodeSeek `/post-<id>-<page>` 格式用于去重与展示。
   static String normalizeTopicUrl(Uri uri, TopicLinkInfo info) {
     final host = uri.host.toLowerCase();
     final canonicalHost = host == 'nodeseek.com' ? 'www.nodeseek.com' : host;
     final path = uri.path.replaceAll(RegExp(r'/+$'), '');
     final lowerPath = path.toLowerCase();
+
+    var page = 1;
     if (lowerPath.startsWith('/post-')) {
       final pageMatch = RegExp(
         r'^/post-\d+(?:-(\d+))?',
         caseSensitive: false,
       ).firstMatch(lowerPath);
-      final page = pageMatch?.group(1);
-      final normalizedPath = page != null && page != '1'
-          ? '/post-${info.topicId}-$page'
-          : '/post-${info.topicId}-1';
-      return 'https://$canonicalHost$normalizedPath';
+      final parsedPage = int.tryParse(pageMatch?.group(1) ?? '');
+      if (parsedPage != null && parsedPage > 1) {
+        page = parsedPage;
+      }
+    } else if (info.postNumber != null && info.postNumber! > 1) {
+      page = ((info.postNumber! - 1) ~/ 10) + 1;
     }
-    final postSuffix = info.postNumber != null ? '/${info.postNumber}' : '';
-    return 'https://$canonicalHost/t/${info.topicId}$postSuffix';
+
+    return 'https://$canonicalHost/post-${info.topicId}-$page';
   }
 
   /// 检查并消费剪贴板中的新话题链接（已提示过的 hash 返回 null）。

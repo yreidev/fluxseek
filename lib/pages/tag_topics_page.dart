@@ -11,7 +11,6 @@ import '../widgets/topic/topic_item_builder.dart';
 import '../widgets/common/error_view.dart';
 import 'topic_detail_page/topic_detail_page.dart';
 import 'search_page.dart';
-import '../models/search_filter.dart';
 import 'package:dio/dio.dart';
 import '../services/app_error_handler.dart';
 import '../l10n/s.dart';
@@ -250,9 +249,7 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage> {
             onPressed: () => Navigator.push(
               context,
               MaterialPageRoute(
-                builder: (_) => SearchPage(
-                  initialFilter: SearchFilter(tags: [widget.tagName]),
-                ),
+                builder: (_) => SearchPage(initialQuery: widget.tagName),
               ),
             ),
             tooltip: context.l10n.common_search,

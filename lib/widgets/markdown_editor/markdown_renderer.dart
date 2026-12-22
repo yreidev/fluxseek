@@ -331,8 +331,9 @@ class MarkdownBody extends StatelessWidget {
 
     return text.replaceAllMapped(mentionRegex, (match) {
       final username = match.group(1)!;
-      // 生成与网页端一致的 mention 链接格式
-      return '<a class="mention" href="${AppConstants.baseUrl}/u/$username">@$username</a>';
+      final encodedUsername = Uri.encodeQueryComponent(username);
+      // 使用 NodeSeek 用户搜索/定位路由（无 uid 时的规范用户名路径）
+      return '<a class="mention" href="${AppConstants.baseUrl}/member?q=$encodedUsername">@$username</a>';
     });
   }
 }

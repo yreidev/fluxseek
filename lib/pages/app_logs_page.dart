@@ -1,22 +1,19 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:cross_file/cross_file.dart';
-import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../l10n/s.dart';
 import '../services/app_error_handler.dart';
 import '../services/log/log_writer.dart';
 import '../services/log/logger_utils.dart';
 import '../services/network/adapters/platform_adapter.dart';
-import '../services/nodeseek/node_seek_client.dart';
 import '../services/toast_service.dart';
 import '../utils/dialog_utils.dart';
 import '../utils/share_utils.dart';
 import '../widgets/common/dismissible_popup_menu.dart';
-import '../widgets/post/reply_sheet.dart';
 
 /// 日志筛选类型
 enum _LogFilter { all, error, request, lifecycle }
@@ -166,65 +163,15 @@ class _AppLogsPageState extends State<AppLogsPage> {
     }
   }
 
-  Future<void> _sendFeedback() async {
+  static final Uri _issuesUri = Uri.parse(
+    'https://github.com/yreidev/fluxseek/issues',
+  );
+
+  Future<void> _openFeedbackIssues() async {
     try {
-      final deviceInfoFuture = LoggerUtils.getDeviceInfoText();
-      final logContentFuture = LoggerUtils.readLogContent();
-      final uploadFuture = _uploadLogFile();
-      final deviceInfo = await deviceInfoFuture;
-      final logContent = await logContentFuture;
-      final attachmentMarkdown = await uploadFuture;
-
-      if (!mounted) return;
-
-      final buf = StringBuffer()
-        ..writeln('## 设备信息')
-        ..writeln('```')
-        ..writeln(deviceInfo)
-        ..writeln('```')
-        ..writeln();
-
-      if (attachmentMarkdown != null) {
-        buf
-          ..writeln('## 完整日志')
-          ..writeln(attachmentMarkdown)
-          ..writeln();
-      }
-
-      buf.writeln('## 日志摘要');
-      buf.writeln('```');
-      const maxLogLength = 30000;
-      if (logContent.length > maxLogLength) {
-        buf.writeln('... (已截断，仅保留最近日志)');
-        buf.writeln(logContent.substring(logContent.length - maxLogLength));
-      } else {
-        buf.writeln(logContent.isEmpty ? '(无日志)' : logContent);
-      }
-      buf.writeln('```');
-
-      showReplySheet(
-        context: context,
-        targetUsername: 'pyteng',
-        initialTitle: S.current.appLogs_feedbackTitle,
-        initialContent: buf.toString(),
-      );
-    } on DioException catch (_) {
-      // 网络错误已由 ErrorInterceptor 处理
+      await launchUrl(_issuesUri, mode: LaunchMode.externalApplication);
     } catch (e, s) {
       AppErrorHandler.handleUnexpected(e, s);
-    }
-  }
-
-  Future<String?> _uploadLogFile() async {
-    try {
-      final jsonlPath = await LoggerUtils.getShareFilePath();
-      final txtPath = jsonlPath.replaceAll('.jsonl', '.txt');
-      await File(jsonlPath).copy(txtPath);
-      final result = await NodeSeekClient().uploadFile(txtPath);
-      return result.toAutoMarkdown();
-    } catch (e) {
-      debugPrint('[AppLogsPage] 上传日志文件失败: $e');
-      return null;
     }
   }
 
@@ -648,7 +595,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
                 case 'share':
                   _shareLog();
                 case 'feedback':
-                  _sendFeedback();
+                  _openFeedbackIssues();
                 case 'clear':
                   _clearLogs();
               }
@@ -693,8 +640,8 @@ class _AppLogsPageState extends State<AppLogsPage> {
               PopupMenuItem(
                 value: 'feedback',
                 child: ListTile(
-                  leading: const Icon(Icons.mail_outline),
-                  title: Text(context.l10n.appLogs_sendFeedback),
+                  leading: const Icon(Icons.bug_report_outlined),
+                  title: Text(context.l10n.about_feedback),
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                 ),

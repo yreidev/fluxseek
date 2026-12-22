@@ -18,13 +18,10 @@ import 'web_history_page.dart';
 import 'my_topics_page.dart';
 import 'user_profile_page.dart';
 import 'settings_page.dart';
-import '../providers/message_bus/notification_providers.dart';
-import '../providers/message_bus/topic_tracking_providers.dart';
 import '../providers/pinned_categories_provider.dart';
 import '../widgets/common/loading_spinner.dart';
 import '../widgets/common/loading_dialog.dart';
 import '../widgets/common/notification_icon_button.dart';
-import '../widgets/common/flair_badge.dart';
 import '../widgets/common/smart_avatar.dart';
 import '../providers/app_state_refresher.dart';
 import 'package:ai_model_manager/ai_model_manager.dart';
@@ -238,8 +235,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
 
     container.invalidate(currentUserProvider);
     container.invalidate(categoriesProvider);
-    container.invalidate(topicTrackingStateMetaProvider);
-    container.invalidate(topicTrackingStateProvider);
     container.invalidate(userSummaryProvider);
     container.invalidate(notificationListProvider);
     container.invalidate(tagsProvider);
@@ -252,10 +247,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     container.invalidate(bookmarksProvider);
     container.invalidate(myTopicsProvider);
     container.invalidate(notificationCountStateProvider);
-    container.invalidate(notificationChannelProvider);
-    container.invalidate(notificationAlertChannelProvider);
-    container.invalidate(latestChannelProvider);
-    container.invalidate(messageBusInitProvider);
 
     container
         .read(topicFilterProvider.notifier)
@@ -277,25 +268,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     if (username != null && username.isNotEmpty) {
       await WebViewPage.open(
         context,
-        '${AppConstants.baseUrl}/u/$username/preferences/account',
+        '${AppConstants.baseUrl}/setting',
         title: context.l10n.profile_editProfile,
-        injectCss: '''
-          .new-user-content-wrapper {
-            position: fixed !important;
-            top: 0 !important;
-            left: 0 !important;
-            width: 100% !important;
-            height: 100% !important;
-            z-index: 100 !important;
-            background: var(--d-content-background, var(--secondary)) !important;
-            overflow-y: auto !important;
-            padding: 20px !important;
-            box-sizing: border-box !important;
-          }
-          .d-header {
-            display: none !important;
-          }
-        ''',
       );
 
       // 返回后静默刷新数据
@@ -431,7 +405,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   Widget _buildMobileBody(ThemeData theme) {
     final userState = ref.watch(currentUserProvider);
     final isLoggedIn = userState.value != null;
-    final user = userState.value;
     final isLoadingInitial = userState.isLoading && !userState.hasValue;
     final hasError = userState.hasError && !userState.hasValue;
     final errorMessage = userState.error?.toString() ?? '';
@@ -459,15 +432,10 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           else if (isLoggedIn)
             _buildStatsCardWithGuide(),
 
-          _buildBalanceCards(),
-
           if (isLoggedIn) ...[
             _buildContentCard(theme),
             const SizedBox(height: 20),
-            _buildCommunityCard(
-              theme,
-              canAccessInviteLinks: (user?.trustLevel ?? 0) >= 3,
-            ),
+            _buildCommunityCard(theme),
             const SizedBox(height: 20),
           ],
 
@@ -495,7 +463,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     );
   }
 
-  /// 左面板：资料卡 + 统计 + 余额卡片 + 登录/退出按钮固定底部
+  /// 左面板：资料卡 + 统计 + 登录/退出按钮固定底部
   Widget _buildLeftPanel(ThemeData theme) {
     final userState = ref.watch(currentUserProvider);
     final isLoggedIn = userState.value != null;
@@ -525,8 +493,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                 else if (isLoggedIn)
                   _buildStatsCardWithGuide(),
 
-                _buildBalanceCards(),
-
                 if (isLoggedIn) ...[
                   _buildContentCard(theme),
                   const SizedBox(height: 24),
@@ -547,7 +513,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   Widget _buildRightPanel(ThemeData theme) {
     final userState = ref.watch(currentUserProvider);
     final isLoggedIn = userState.value != null;
-    final user = userState.value;
 
     return DesktopRefreshIndicator(
       refreshNotifier: masterRefreshNotifier,
@@ -558,10 +523,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         children: [
           if (isLoggedIn) ...[
-            _buildCommunityCard(
-              theme,
-              canAccessInviteLinks: (user?.trustLevel ?? 0) >= 3,
-            ),
+            _buildCommunityCard(theme),
             const SizedBox(height: 20),
           ],
           _buildSystemAndToolsCard(theme),
@@ -569,14 +531,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         ],
       ),
     );
-  }
-
-  /// LDC/CDK 余额卡片（共用组件）
-  Widget _buildBalanceCards() {
-    if (!AppConstants.siteFeatures.nodeSeekRewards) {
-      return const SizedBox.shrink();
-    }
-    return const SizedBox.shrink();
   }
 
   Widget _buildError(ThemeData theme, String error) {
@@ -741,14 +695,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     );
   }
 
-  Widget _buildCommunityCard(
-    ThemeData theme, {
-    required bool canAccessInviteLinks,
-  }) {
-    if (!canAccessInviteLinks) {
-      return const SizedBox.shrink();
-    }
-
+  Widget _buildCommunityCard(ThemeData theme) {
     return Card(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       clipBehavior: Clip.antiAlias,
@@ -758,6 +705,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             icon: Icons.link_rounded,
             iconColor: Colors.cyan,
             title: context.l10n.profile_inviteLinks,
+            showDivider: false,
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (_) => const InviteLinksPage()),
@@ -1021,28 +969,11 @@ class _ProfileAvatarSection extends ConsumerWidget {
     final avatarUrl = ref.watch(
       currentUserProvider.select((value) => value.value?.getAvatarUrl() ?? ''),
     );
-    final flairUrl = ref.watch(
-      currentUserProvider.select((value) => value.value?.flairUrl),
-    );
-    final flairName = ref.watch(
-      currentUserProvider.select((value) => value.value?.flairName),
-    );
-    final flairBgColor = ref.watch(
-      currentUserProvider.select((value) => value.value?.flairBgColor),
-    );
-    final flairColor = ref.watch(
-      currentUserProvider.select((value) => value.value?.flairColor),
-    );
 
     return _ProfileAvatar(
       key: ValueKey('profile-avatar-$userId'),
-      userId: userId,
       avatarUrl: avatarUrl,
       isLoggedIn: isLoggedIn,
-      flairUrl: flairUrl,
-      flairName: flairName,
-      flairBgColor: flairBgColor,
-      flairColor: flairColor,
     );
   }
 }
@@ -1113,23 +1044,13 @@ class _ProfileInfoSection extends ConsumerWidget {
 
 /// 独立的头像组件，使用 AutomaticKeepAliveClientMixin 避免重建
 class _ProfileAvatar extends StatefulWidget {
-  final int? userId;
   final String avatarUrl;
   final bool isLoggedIn;
-  final String? flairUrl;
-  final String? flairName;
-  final String? flairBgColor;
-  final String? flairColor;
 
   const _ProfileAvatar({
     super.key,
-    required this.userId,
     required this.avatarUrl,
     required this.isLoggedIn,
-    this.flairUrl,
-    this.flairName,
-    this.flairBgColor,
-    this.flairColor,
   });
 
   @override
@@ -1138,22 +1059,20 @@ class _ProfileAvatar extends StatefulWidget {
 
 class _ProfileAvatarState extends State<_ProfileAvatar>
     with AutomaticKeepAliveClientMixin {
-  Widget? _cachedAvatarWithFlair;
+  Widget? _cachedAvatar;
   String _cachedSignature = '';
 
   @override
   bool get wantKeepAlive => true;
 
-  String _buildCacheSignature() {
-    return '${widget.avatarUrl}_${widget.flairUrl}_${widget.flairName}_${widget.flairBgColor}_${widget.flairColor}';
-  }
+  String _buildCacheSignature() => '${widget.avatarUrl}_${widget.isLoggedIn}';
 
   @override
   void didUpdateWidget(_ProfileAvatar oldWidget) {
     super.didUpdateWidget(oldWidget);
     final newSignature = _buildCacheSignature();
     if (newSignature != _cachedSignature) {
-      _cachedAvatarWithFlair = null;
+      _cachedAvatar = null;
     }
   }
 
@@ -1162,35 +1081,25 @@ class _ProfileAvatarState extends State<_ProfileAvatar>
     super.build(context); // 必须调用以支持 AutomaticKeepAliveClientMixin
 
     final signature = _buildCacheSignature();
-    if (_cachedAvatarWithFlair != null && signature == _cachedSignature) {
-      return _cachedAvatarWithFlair!;
+    if (_cachedAvatar != null && signature == _cachedSignature) {
+      return _cachedAvatar!;
     }
     _cachedSignature = signature;
 
     final theme = Theme.of(context);
 
-    _cachedAvatarWithFlair = AvatarWithFlair(
-      key: ValueKey('profile-avatar-flair-${widget.userId}-${widget.flairUrl}'),
-      flairSize: 24,
-      flairRight: -2,
-      flairBottom: -2,
-      flairUrl: widget.flairUrl,
-      flairName: widget.flairName,
-      flairBgColor: widget.flairBgColor,
-      flairColor: widget.flairColor,
-      avatar: SmartAvatar(
-        imageUrl: widget.avatarUrl.isNotEmpty ? widget.avatarUrl : null,
-        radius: 36,
-        fallbackText: widget.isLoggedIn ? null : '',
-        backgroundColor: theme.colorScheme.surfaceContainerHighest,
-        border: Border.all(
-          color: theme.colorScheme.surfaceContainerHighest,
-          width: 1,
-        ),
+    _cachedAvatar = SmartAvatar(
+      imageUrl: widget.avatarUrl.isNotEmpty ? widget.avatarUrl : null,
+      radius: 36,
+      fallbackText: widget.isLoggedIn ? null : '',
+      backgroundColor: theme.colorScheme.surfaceContainerHighest,
+      border: Border.all(
+        color: theme.colorScheme.surfaceContainerHighest,
+        width: 1,
       ),
     );
 
-    return _cachedAvatarWithFlair!;
+    return _cachedAvatar!;
   }
 }
 

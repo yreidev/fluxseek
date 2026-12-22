@@ -43,6 +43,38 @@ void main() {
       expect(match.normalizedUrl, 'https://www.nodeseek.com/post-45678-3');
     });
 
+    test('normalizes legacy /t/ links to NodeSeek /post-<id>-<page> URLs', () {
+      final legacyRoot = ClipboardTopicLinkService.extractTopicLink(
+        'https://www.nodeseek.com/t/12345',
+      );
+      final legacyWithSlug = ClipboardTopicLinkService.extractTopicLink(
+        'https://www.nodeseek.com/t/post-12345/12345',
+      );
+      final legacyWithFloor = ClipboardTopicLinkService.extractTopicLink(
+        'https://www.nodeseek.com/t/12345/15',
+      );
+      final canonical = ClipboardTopicLinkService.extractTopicLink(
+        'https://www.nodeseek.com/post-12345-1',
+      );
+
+      expect(legacyRoot, isNotNull);
+      expect(legacyWithSlug, isNotNull);
+      expect(legacyWithFloor, isNotNull);
+      expect(canonical, isNotNull);
+
+      expect(legacyRoot!.normalizedUrl, 'https://www.nodeseek.com/post-12345-1');
+      expect(
+        legacyWithSlug!.normalizedUrl,
+        'https://www.nodeseek.com/post-12345-1',
+      );
+      expect(
+        legacyWithFloor!.normalizedUrl,
+        'https://www.nodeseek.com/post-12345-2',
+      );
+      expect(legacyRoot.hash, canonical!.hash);
+      expect(legacyWithSlug.hash, canonical.hash);
+    });
+
     test('ignores non-NodeSeek hosts and embedded query links', () {
       expect(
         ClipboardTopicLinkService.extractTopicLink(

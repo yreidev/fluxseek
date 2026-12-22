@@ -54,12 +54,6 @@ final visibleCategoryIdsProvider = Provider<Set<int>?>((ref) {
   return PreloadedDataService().categoryIdsSync;
 });
 
-/// 分类通知级别本地覆盖（categoryId -> level）
-/// 用于在 API 成功后立即同步各页面的显示状态
-final categoryNotificationOverridesProvider = StateProvider<Map<int, int>>(
-  (ref) => {},
-);
-
 /// 侧边栏当前激活的分类 ID（仅用于桌面/平板导航高亮）
 final activeSidebarCategoryIdProvider = StateProvider<int?>((ref) => null);
 
