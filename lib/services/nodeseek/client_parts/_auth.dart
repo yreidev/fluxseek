@@ -1052,6 +1052,7 @@ mixin _AuthMixin on _NodeSeekClientBase {
     _invalidateSessionSnapshotCache();
     NodeSeekService(_dio).clearTopicCache();
     NodeSeekService.resetSortByCache();
+    NodeSeekService.resetNativeSsrFallback();
 
     // ===== 第五步：清除 Cookie（保留 cf_clearance）=====
     await _cookieSync.reset();

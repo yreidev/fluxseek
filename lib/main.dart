@@ -32,6 +32,7 @@ import 'widgets/markdown_editor/image_privacy_mask_page.dart';
 import 'services/display_mode_service.dart';
 import 'utils/image_decode_gate.dart';
 import 'utils/scroll_busy_signal.dart';
+import 'utils/startup_perf_tracker.dart';
 import 'services/network/cookie/android_cdp_feature.dart';
 import 'services/network/cookie/csrf_token_service.dart';
 import 'services/network/cookie/cookie_jar_service.dart';
@@ -103,6 +104,7 @@ import 'widgets/keyboard_shortcut_handler.dart';
 import 'utils/platform_utils.dart';
 
 Future<void> main() async {
+  StartupPerfTracker.start();
   FluxSeekWidgetsBinding.ensureInitialized();
   PaintingBinding.instance.imageCache
     ..maximumSizeBytes = 256 << 20 // 256 MiB
@@ -132,11 +134,11 @@ Future<void> main() async {
       WindowsWebViewEnvironmentService.instance.initialize(),
     CookieJarService().initialize(),
     CsrfTokenService().init(prefs: prefs),
+    AuthIssueNoticeService.instance.initialize(prefs),
     // 桌面平台初始化 flutter_acrylic（window_manager 0.7+ 基于 nativeapi 无需初始化）
     if (Platform.isMacOS || Platform.isWindows || Platform.isLinux)
       acrylic.Window.initialize(),
   ]);
-  await AuthIssueNoticeService.instance.initialize(prefs);
 
   // 桌面平台：恢复窗口状态后再显示，避免默认位置闪烁
   if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
@@ -168,31 +170,32 @@ Future<void> main() async {
   // 数据迁移：在所有依赖 prefs 的网络相关服务启动之前执行
   await MigrationService.runAll(prefs);
 
-  // 阶段 2：依赖 prefs 的轻量步骤并行
+  // 阶段 2：将全部依赖 prefs 的轻量配置/语言初始化合并为单批并行，压平启动瀑布
   final crashlyticsEnabled = prefs.getBool('pref_crashlytics') ?? true;
-  await Future.wait([
+  final savedLocale = prefs.getString('pref_locale');
+  Future<void> initLocale() {
+    if (savedLocale != null && savedLocale != 'system') {
+      final parts = savedLocale.split('_');
+      AiL10n.configureLocale(
+        Locale(parts[0], parts.length > 1 ? parts[1] : null),
+      );
+      return LocaleSettings.setLocaleRaw(savedLocale);
+    }
+    return LocaleSettings.useDeviceLocale();
+  }
+
+  await Future.wait<void>([
     CfChallengeLogger.setEnabled(prefs.getBool('developer_mode') ?? false),
     CronetFallbackService.instance.initialize(prefs),
     ProxySettingsService.instance.initialize(prefs),
     if (Platform.isAndroid) AndroidCdpFeature.initialize(prefs),
+    WebViewAdapterSettingsService.instance.initialize(prefs),
+    NetworkSettingsService.instance.initialize(prefs),
+    CfChallengeService().ensurePrefsLoaded(),
+    FontDownloadService.instance.init(prefs: prefs),
+    initLocale(),
   ]);
-  // WebView 适配器设置
-  await WebViewAdapterSettingsService.instance.initialize(prefs);
-  unawaited(
-    WebViewHttpAdapter().runStartupSessionCookieSelfCheckOnce().catchError((
-      Object e,
-      StackTrace _,
-    ) {
-      debugPrint('[Main] WebView session cookie 自检失败: $e');
-    }),
-  );
-  await NetworkSettingsService.instance.initialize(prefs);
-  await CfChallengeService().ensurePrefsLoaded();
-  await FontDownloadService.instance.init(prefs: prefs);
   CfClearanceRefreshService().initialize(prefs);
-
-  // 初始化下载服务（依赖网络栈已就绪）
-  DownloadService().initialize();
 
   // 冷启动自动清除图片缓存（如果用户开启了该选项）
   if (prefs.getBool('pref_clear_cache_on_exit') == true) {
@@ -213,8 +216,7 @@ Future<void> main() async {
     }
   }
 
-  // NodeSeek 首页 SSR 读取走 WebView；启动期不做全局预热，
-  // 由话题列表首屏请求接管，避免重复初始化 WebView。
+  // 首页首屏由本地 SWR 缓存即时渲染，网络刷新优先走共享 Cronet HTTP/3 并按需降级 WebView。
 
   // 记录应用启动日志
   LogWriter.instance.write({
@@ -242,17 +244,7 @@ Future<void> main() async {
     return LoadingSpinner(color: color, size: size);
   });
 
-  // 根据当前语言配置 AI 模型管理包的语言
-  final savedLocale = prefs.getString('pref_locale');
-  if (savedLocale != null && savedLocale != 'system') {
-    final parts = savedLocale.split('_');
-    AiL10n.configureLocale(
-      Locale(parts[0], parts.length > 1 ? parts[1] : null),
-    );
-    await LocaleSettings.setLocaleRaw(savedLocale);
-  } else {
-    await LocaleSettings.useDeviceLocale();
-  }
+  StartupPerfTracker.mark('run_app');
 
   // 过滤 Flutter 框架已知 bug（https://github.com/flutter/flutter/issues/115787）
   // SelectionArea + CustomScrollView 拖选时触发的断言错误，仅 debug 模式出现
@@ -314,6 +306,16 @@ Future<void> main() async {
 
   // 首帧渲染后再执行非关键/高开销后台初始化，避免与冷启动首屏争抢 CPU 与主线程
   WidgetsBinding.instance.addPostFrameCallback((_) {
+    StartupPerfTracker.mark('first_frame');
+    DownloadService().initialize();
+    unawaited(
+      WebViewHttpAdapter().runStartupSessionCookieSelfCheckOnce().catchError((
+        Object e,
+        StackTrace _,
+      ) {
+        debugPrint('[Main] WebView session cookie 自检失败: $e');
+      }),
+    );
     unawaited(HighlighterService.instance.initialize());
     unawaited(AppConstants.refreshUserAgentInBackground(prefs: prefs));
     unawaited(FontDownloadService.instance.loadActiveFonts());

@@ -1,10 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ignore: depend_on_referenced_packages
 import 'package:flutter_riverpod/legacy.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/category.dart';
 import '../models/topic.dart';
+import '../services/home_feed_cache.dart';
+import '../services/nodeseek/node_seek_service.dart';
 import '../services/preloaded_data_service.dart';
 import 'core_providers.dart';
+import 'theme_provider.dart' show sharedPreferencesProvider;
 
 class ActiveCategorySlugsNotifier extends Notifier<Set<String>> {
   @override
@@ -26,12 +32,83 @@ final activeCategorySlugsProvider =
       () => ActiveCategorySlugsNotifier(),
     );
 
+/// 分类列表 Notifier（已过滤系统默认的"未分类"）。
+///
+/// 冷启第 1 帧优先同步返回内存预加载 / 本地缓存 / 静态分类兜底，
+/// 避免分类 chips、抽屉与帖子卡片分类徽章干等网络；随后在后台静默同步最新服务端分类。
+class CategoriesNotifier extends AsyncNotifier<List<Category>> {
+  SharedPreferences? _tryReadPrefs() {
+    try {
+      return ref.read(sharedPreferencesProvider);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  FutureOr<List<Category>> build() {
+    final preloaded = PreloadedDataService();
+    final preloadedSync = preloaded.categoriesSync;
+    if (preloadedSync != null && preloadedSync.isNotEmpty) {
+      final filtered = preloadedSync.where((c) => c.id != 1).toList();
+      final prefs = _tryReadPrefs();
+      if (prefs != null) {
+        unawaited(HomeFeedCache.writeCategories(prefs, filtered));
+      }
+      return filtered;
+    }
+
+    final prefs = _tryReadPrefs();
+    final cached = prefs == null ? null : HomeFeedCache.readCategories(prefs);
+    final initial = (cached != null && cached.isNotEmpty)
+        ? cached.where((c) => c.id != 1).toList()
+        : NodeSeekService.staticCategories().where((c) => c.id != 1).toList();
+
+    Future.microtask(() => _refreshSilently(initial, prefs));
+    return initial;
+  }
+
+  Future<void> _refreshSilently(
+    List<Category> current,
+    SharedPreferences? prefs,
+  ) async {
+    if (!ref.mounted) return;
+    try {
+      final service = ref.read(nodeSeekClientProvider);
+      final fresh = (await service.getCategories())
+          .where((c) => c.id != 1)
+          .toList();
+      if (!ref.mounted || fresh.isEmpty) return;
+      if (prefs != null) {
+        unawaited(HomeFeedCache.writeCategories(prefs, fresh));
+      }
+      if (!_sameCategoryList(current, fresh)) {
+        state = AsyncValue.data(fresh);
+      }
+    } catch (_) {
+      // 网络失败保持本地缓存/静态兜底，不破坏首屏展示
+    }
+  }
+
+  static bool _sameCategoryList(List<Category> a, List<Category> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].id != b[i].id ||
+          a[i].slug != b[i].slug ||
+          a[i].name != b[i].name ||
+          a[i].readRestricted != b[i].readRestricted) {
+        return false;
+      }
+    }
+    return true;
+  }
+}
+
 /// 分类列表 Provider（已过滤系统默认的"未分类"）
-final categoriesProvider = FutureProvider<List<Category>>((ref) async {
-  final service = ref.watch(nodeSeekClientProvider);
-  final categories = await service.getCategories();
-  return categories.where((c) => c.id != 1).toList();
-});
+final categoriesProvider =
+    AsyncNotifierProvider<CategoriesNotifier, List<Category>>(
+      CategoriesNotifier.new,
+    );
 
 /// 分类 Map Provider (ID -> Category)
 /// 用于快速查找

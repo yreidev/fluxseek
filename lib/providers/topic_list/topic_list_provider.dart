@@ -1,16 +1,22 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../models/topic.dart';
+import '../../services/home_feed_cache.dart';
 import '../../services/preloaded_data_service.dart';
 import '../../services/nodeseek/node_seek_client.dart';
 import '../../utils/pagination_helper.dart';
+import '../../utils/startup_perf_tracker.dart';
 import '../core_providers.dart';
 import '../category_provider.dart';
+import '../theme_provider.dart' show sharedPreferencesProvider;
 import 'filter_provider.dart';
 import 'sort_provider.dart';
 import 'tab_state_provider.dart';
 
-/// 话题列表 Notifier (支持分页、静默刷新和筛选)
+/// 话题列表 Notifier (支持分页、静默刷新、冷启 SWR 快照和筛选)
 class TopicListNotifier extends AsyncNotifier<List<Topic>> {
   TopicListNotifier(this._categoryId);
 
@@ -22,13 +28,47 @@ class TopicListNotifier extends AsyncNotifier<List<Topic>> {
   bool get hasMore => _hasMore;
   bool get isLoadMoreFailed => _isLoadMoreFailed;
 
+  /// 单次进程生命周期内只用磁盘 SWR 缓存兜底一次冷启首屏；
+  /// 之后的手动刷新、下拉刷新或显式 invalidate 一律走实时网络。
+  static bool _coldStartDiskCacheConsumed = false;
+
+  static void resetColdStartCacheState() {
+    _coldStartDiskCacheConsumed = false;
+  }
+
   /// 分页助手
   static final _paginationHelper = PaginationHelpers.forTopics<Topic>(
     keyExtractor: (topic) => topic.id,
   );
 
+  SharedPreferences? _tryReadPrefs() {
+    try {
+      return ref.read(sharedPreferencesProvider);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _persistHomeSnapshotIfApplicable(
+    TopicListResponse response, {
+    required TopicListFilter filter,
+    required TopicFilterParams filterParams,
+    required String? orderParam,
+  }) {
+    if (_categoryId != null ||
+        filter != TopicListFilter.latest ||
+        filterParams.isNotEmpty ||
+        orderParam != null ||
+        response.topics.isEmpty) {
+      return;
+    }
+    final prefs = _tryReadPrefs();
+    if (prefs == null) return;
+    unawaited(HomeFeedCache.writeTopics(prefs, response));
+  }
+
   @override
-  Future<List<Topic>> build() async {
+  FutureOr<List<Topic>> build() {
     // 所有参数使用 ref.read（不建立依赖），
     // 由 UI 层在参数变化时主动 invalidate provider
     final currentFilter = ref.read(topicFilterProvider);
@@ -45,11 +85,14 @@ class TopicListNotifier extends AsyncNotifier<List<Topic>> {
     final orderParam = sortOrder.apiValue;
     final ascendingParam = orderParam != null ? sortAscending : null;
 
-    // 优化：如果是 latest 列表且没有筛选条件且没有自定义排序，优先同步使用预加载数据
-    // 这样可以避免显示 loading 状态
-    if (currentFilter == TopicListFilter.latest &&
+    final isDefaultHomeFeed =
+        _categoryId == null &&
+        currentFilter == TopicListFilter.latest &&
         filter.isEmpty &&
-        orderParam == null) {
+        orderParam == null;
+
+    // 1. 优先同步使用已就绪的内存预加载数据
+    if (isDefaultHomeFeed) {
       final preloadedService = PreloadedDataService();
       final preloadedData = preloadedService.getInitialTopicListSync();
       if (preloadedData != null) {
@@ -60,11 +103,104 @@ class TopicListNotifier extends AsyncNotifier<List<Topic>> {
           ),
         );
         _hasMore = result.hasMore;
+        _coldStartDiskCacheConsumed = true;
+        _persistHomeSnapshotIfApplicable(
+          preloadedData,
+          filter: currentFilter,
+          filterParams: filter,
+          orderParam: orderParam,
+        );
+        StartupPerfTracker.mark('home_fresh_painted');
         return result.items;
       }
-      if (preloadedService.hasInitialTopicList) {
+
+      // 2. 冷启 SWR 快照：从内存化 SharedPreferences 同步读出上次首页列表，
+      //    第 1 帧直接上屏真实帖子，同时后台静默刷新最新列表无感替换。
+      if (!_coldStartDiskCacheConsumed) {
+        final prefs = _tryReadPrefs();
+        final cached = prefs == null ? null : HomeFeedCache.readTopics(prefs);
+        if (cached != null && cached.topics.isNotEmpty) {
+          _coldStartDiskCacheConsumed = true;
+          final result = _paginationHelper.processRefresh(
+            PaginationResult(
+              items: cached.topics,
+              moreUrl: cached.moreTopicsUrl,
+            ),
+          );
+          _hasMore = result.hasMore;
+          StartupPerfTracker.mark('home_swr_painted');
+          Future.microtask(_silentRefreshColdStartCache);
+          return result.items;
+        }
+      }
+    }
+
+    return _buildFromNetwork(
+      currentFilter: currentFilter,
+      filter: filter,
+      orderParam: orderParam,
+      ascendingParam: ascendingParam,
+      isDefaultHomeFeed: isDefaultHomeFeed,
+    );
+  }
+
+  Future<void> _silentRefreshColdStartCache() async {
+    if (!ref.mounted) return;
+    final service = ref.read(nodeSeekClientProvider);
+    final filterParams = _currentFilterParams();
+    final (order, ascending) = _currentSortParams();
+    final filter = _currentFilter;
+    try {
+      StartupPerfTracker.mark('home_network_start');
+      final response = await _fetchTopics(
+        service,
+        filter,
+        0,
+        filterParams,
+        order: order,
+        ascending: ascending,
+      );
+      if (!ref.mounted) return;
+      // 如果用户在后台刷新期间切换了筛选/排序，忽略过期冷启结果
+      if (_currentFilter != filter ||
+          _currentFilterParams().isNotEmpty != filterParams.isNotEmpty) {
+        return;
+      }
+      _page = 0;
+      _isLoadMoreFailed = false;
+      final result = _paginationHelper.processRefresh(
+        PaginationResult(
+          items: response.topics,
+          moreUrl: response.moreTopicsUrl,
+        ),
+      );
+      _hasMore = result.hasMore;
+      _persistHomeSnapshotIfApplicable(
+        response,
+        filter: filter,
+        filterParams: filterParams,
+        orderParam: order,
+      );
+      state = AsyncValue.data(result.items);
+      StartupPerfTracker.mark('home_fresh_painted');
+    } catch (e) {
+      debugPrint('[TopicList] 冷启静默刷新失败（保留本地缓存展示）: $e');
+    }
+  }
+
+  Future<List<Topic>> _buildFromNetwork({
+    required TopicListFilter currentFilter,
+    required TopicFilterParams filter,
+    required String? orderParam,
+    required bool? ascendingParam,
+    required bool isDefaultHomeFeed,
+  }) async {
+    if (isDefaultHomeFeed) {
+      StartupPerfTracker.mark('home_network_start');
+      final preloadedService = PreloadedDataService();
+      if (preloadedService.hasInitialTopicList || preloadedService.isLoading) {
         final asyncPreloaded = await preloadedService.getInitialTopicList();
-        if (asyncPreloaded != null) {
+        if (asyncPreloaded != null && asyncPreloaded.topics.isNotEmpty) {
           final result = _paginationHelper.processRefresh(
             PaginationResult(
               items: asyncPreloaded.topics,
@@ -72,12 +208,20 @@ class TopicListNotifier extends AsyncNotifier<List<Topic>> {
             ),
           );
           _hasMore = result.hasMore;
+          _coldStartDiskCacheConsumed = true;
+          _persistHomeSnapshotIfApplicable(
+            asyncPreloaded,
+            filter: currentFilter,
+            filterParams: filter,
+            orderParam: orderParam,
+          );
+          StartupPerfTracker.mark('home_fresh_painted');
           return result.items;
         }
       }
     }
 
-    // 如果没有预加载数据，走正常的异步流程
+    // 走正常异步网络流程
     final service = ref.read(nodeSeekClientProvider);
     final response = await _fetchTopics(
       service,
@@ -92,6 +236,16 @@ class TopicListNotifier extends AsyncNotifier<List<Topic>> {
       PaginationResult(items: response.topics, moreUrl: response.moreTopicsUrl),
     );
     _hasMore = result.hasMore;
+    if (isDefaultHomeFeed) {
+      _coldStartDiskCacheConsumed = true;
+      _persistHomeSnapshotIfApplicable(
+        response,
+        filter: currentFilter,
+        filterParams: filter,
+        orderParam: orderParam,
+      );
+      StartupPerfTracker.mark('home_fresh_painted');
+    }
     return result.items;
   }
 
@@ -225,6 +379,12 @@ class TopicListNotifier extends AsyncNotifier<List<Topic>> {
         ),
       );
       _hasMore = result.hasMore;
+      _persistHomeSnapshotIfApplicable(
+        response,
+        filter: _currentFilter,
+        filterParams: filterParams,
+        orderParam: order,
+      );
       return result.items;
     });
   }
@@ -234,10 +394,11 @@ class TopicListNotifier extends AsyncNotifier<List<Topic>> {
     final service = ref.read(nodeSeekClientProvider);
     final filterParams = _currentFilterParams();
     final (order, ascending) = _currentSortParams();
+    final filter = _currentFilter;
     try {
       final response = await _fetchTopics(
         service,
-        _currentFilter,
+        filter,
         0,
         filterParams,
         order: order,
@@ -253,7 +414,15 @@ class TopicListNotifier extends AsyncNotifier<List<Topic>> {
         ),
       );
       _hasMore = result.hasMore;
-      state = AsyncValue.data(result.items);
+      _persistHomeSnapshotIfApplicable(
+        response,
+        filter: filter,
+        filterParams: filterParams,
+        orderParam: order,
+      );
+      if (ref.mounted) {
+        state = AsyncValue.data(result.items);
+      }
     } catch (e) {
       debugPrint('Silent refresh failed: $e');
     }

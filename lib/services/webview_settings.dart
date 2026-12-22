@@ -71,9 +71,9 @@ class WebViewSettings {
     cacheEnabled: true,
     cacheMode: CacheMode.LOAD_CACHE_ELSE_NETWORK,
 
-    // 禁用不需要的回调以减少开销
+    // Android 无头适配器启用轻量资源拦截，跳过 CSS/字体/图片/统计脚本下载，显著缩短冷启耗时
     useShouldOverrideUrlLoading: false,
-    useShouldInterceptRequest: false,
+    useShouldInterceptRequest: Platform.isAndroid,
     useOnLoadResource: false,
     useOnDownloadStart: false,
 

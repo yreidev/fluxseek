@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection' show UnmodifiableListView;
 import 'dart:convert';
 import 'dart:io' show Platform;
 import 'dart:typed_data';
@@ -124,6 +125,88 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     return requestUri.query == loadedUri.query;
   }
 
+  static const Set<String> _blockedSubresourceExtensions = {
+    '.css',
+    '.woff',
+    '.woff2',
+    '.ttf',
+    '.otf',
+    '.eot',
+    '.png',
+    '.jpg',
+    '.jpeg',
+    '.gif',
+    '.webp',
+    '.avif',
+    '.ico',
+    '.svg',
+    '.mp4',
+    '.webm',
+    '.mp3',
+    '.wav',
+    '.map',
+  };
+
+  static const Set<String> _blockedAnalyticsHosts = {
+    'www.google-analytics.com',
+    'ssl.google-analytics.com',
+    'www.googletagmanager.com',
+    'hm.baidu.com',
+    'static.cloudflareinsights.com',
+    'pagead2.googlesyndication.com',
+    'googleads.g.doubleclick.net',
+  };
+
+  static final UserScript _initialDomReadyScript = UserScript(
+    source: '''
+(function() {
+  if (window.__fluxseekDomReadySent) return;
+  var hasSsr = !!(document.getElementById('temp-script') || document.querySelector('.post-list'));
+  if (!hasSsr) return;
+  window.__fluxseekDomReadySent = true;
+  if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
+    window.flutter_inappwebview.callHandler('initialDomReady', {
+      url: location.href,
+      ready: true
+    });
+  }
+})();
+''',
+    injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
+    forMainFrameOnly: true,
+  );
+
+  /// 判断无头 WebView 是否应拦截跳过指定子资源，以加速初始化与首页复用。
+  ///
+  /// 严格保护：
+  /// - 永不拦截主文档（`isMainFrame == true`）；
+  /// - 永不拦截 Cloudflare 挑战路径（`/cdn-cgi/`、`challenges.cloudflare.com`）与 `/api/`；
+  /// - 仅拦截样式表、字体、图片、音视频及常见统计脚本。
+  @visibleForTesting
+  static bool shouldBlockHeadlessSubresource(
+    Uri uri, {
+    required bool isMainFrame,
+  }) {
+    if (isMainFrame) return false;
+    final host = uri.host.toLowerCase();
+    final path = uri.path.toLowerCase();
+    if (host == 'challenges.cloudflare.com' ||
+        host.endsWith('.challenges.cloudflare.com') ||
+        path.startsWith('/cdn-cgi/') ||
+        path.startsWith('/api/')) {
+      return false;
+    }
+    if (_blockedAnalyticsHosts.contains(host)) {
+      return true;
+    }
+    for (final ext in _blockedSubresourceExtensions) {
+      if (path.endsWith(ext)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   @visibleForTesting
   static bool isReusableInitialHtml(String html) {
     if (html.length < 64) return false;
@@ -207,10 +290,51 @@ class WebViewHttpAdapter implements HttpClientAdapter {
         // 加载主站页面（而非 about:blank），确保 cookie store 已初始化
         initialUrlRequest: URLRequest(url: WebUri(AppConstants.baseUrl)),
         initialSettings: WebViewSettings.headless,
+        initialUserScripts: UnmodifiableListView([_initialDomReadyScript]),
         onReceivedServerTrustAuthRequest: (_, challenge) =>
             WebViewSettings.handleServerTrustAuthRequest(challenge),
+        shouldInterceptRequest: Platform.isAndroid
+            ? (controller, request) async {
+                final uri = Uri.tryParse(request.url.toString());
+                if (uri != null &&
+                    shouldBlockHeadlessSubresource(
+                      uri,
+                      isMainFrame: request.isForMainFrame == true,
+                    )) {
+                  return WebResourceResponse(
+                    contentType: 'text/plain',
+                    statusCode: 200,
+                    reasonPhrase: 'OK',
+                    data: Uint8List(0),
+                  );
+                }
+                return null;
+              }
+            : null,
         onWebViewCreated: (controller) {
           _controller = controller;
+
+          controller.addJavaScriptHandler(
+            handlerName: 'initialDomReady',
+            callback: (args) {
+              if (initCompleter.isCompleted) return;
+              if (args.isNotEmpty && args[0] is Map) {
+                final data = args[0] as Map;
+                if (data['ready'] == true) {
+                  final loadedUri =
+                      Uri.tryParse(data['url']?.toString() ?? '') ??
+                      Uri.tryParse(AppConstants.baseUrl);
+                  _initialPageUri = loadedUri;
+                  _initialPageLoadedAt = DateTime.now();
+                  _initialPageAvailable = loadedUri != null;
+                  debugPrint(
+                    '[WebViewAdapter] Initial DOM ready (early complete): $loadedUri',
+                  );
+                  initCompleter.complete();
+                }
+              }
+            },
+          );
 
           controller.addJavaScriptHandler(
             handlerName: 'fetchResult',

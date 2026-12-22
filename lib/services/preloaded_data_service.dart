@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:isolate';
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import '../constants.dart';
@@ -8,6 +9,7 @@ import 'network/node_seek_dio.dart';
 import 'network/cookie/cookie_jar_service.dart';
 import 'cf_challenge_service.dart';
 import 'cf_clearance_refresh_service.dart';
+import 'nodeseek/node_seek_service.dart';
 import 'nodeseek/ssr_parser.dart';
 
 /// 预加载数据服务
@@ -32,7 +34,7 @@ class PreloadedDataService {
   List<Map<String, dynamic>>? _customEmoji; // 自定义 emoji
   bool _hasNodeSeekSsrBootstrap = false; // 是否提取到 NodeSeek Vue SSR 引导数据
   bool _loaded = false;
-  bool _loading = false;
+  Future<void>? _inFlightLoad;
 
   PreloadedDataService._internal()
     : _dio = NodeSeekDio.create(
@@ -45,8 +47,22 @@ class PreloadedDataService {
 
   /// 是否已加载数据
   bool get isLoaded => _loaded;
+  bool get isLoading => _inFlightLoad != null;
   Map<String, dynamic>? get currentUserSync => _currentUser;
   Map<String, dynamic>? get siteSettingsSync => _siteSettings;
+
+  /// 同步获取已预加载的分类列表（未加载时返回 null）
+  List<Category>? get categoriesSync {
+    final categoriesJson = _site?['categories'] as List?;
+    if (categoriesJson == null || categoriesJson.isEmpty) return null;
+    try {
+      return categoriesJson
+          .map((c) => Category.fromJson(c as Map<String, dynamic>))
+          .toList();
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// 设置导航 context（用于弹出 CF 验证页面）
   void setNavigatorContext(BuildContext context) {
@@ -325,43 +341,64 @@ class PreloadedDataService {
     _clearCachedData();
   }
 
-  /// 确保数据已加载
+  /// 确保数据已加载（Single-Flight 合并并发调用，杜绝 50ms 轮询与重复 GET /）
   Future<void> _ensureLoaded() async {
     if (_loaded) return;
-    if (_loading) {
-      // 等待正在进行的加载完成
-      while (_loading) {
-        await Future.delayed(const Duration(milliseconds: 50));
-      }
-      if (_loaded) return; // 上次成功了才跳过
+    final inFlight = _inFlightLoad;
+    if (inFlight != null) {
+      await inFlight;
+      if (_loaded) return;
     }
     await _loadPreloadedData();
   }
 
+  /// 供 `NodeSeekService.getSsrTopics('/')` 直接回填已解析的首页 SSR 数据，
+  /// 避免冷启阶段重复发出第二次 `GET /` 请求。
+  void hydrateFromSsrData(
+    NodeSeekSsrData ssr, {
+    String? rawHtml,
+    bool storeInitialTopicList = false,
+  }) {
+    if (rawHtml != null && rawHtml.isNotEmpty) {
+      _extractTurnstileSitekeyFromHtml(rawHtml);
+    }
+    _applyNodeSeekSsrData(ssr, storeInitialTopicList: storeInitialTopicList);
+    _loaded = true;
+    if (_currentUser != null) {
+      CfClearanceRefreshService().start();
+    }
+  }
+
   /// 加载预加载数据
   Future<void> _loadPreloadedData() async {
-    if (_loading) return;
-    _loading = true;
+    final existing = _inFlightLoad;
+    if (existing != null) {
+      await existing;
+      return;
+    }
 
+    final future = _runLoadPreloadedData();
+    _inFlightLoad = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_inFlightLoad, future)) {
+        _inFlightLoad = null;
+      }
+    }
+  }
+
+  Future<void> _runLoadPreloadedData() async {
     try {
       // 设置 sortBy=postTime cookie，让 SSR 首页按发帖时间从新到旧排序
       await _ensureSortByPostTime();
 
-      // 发起 HTTP 请求获取数据
-      debugPrint('[PreloadedData] 发起 HTTP 请求');
-      final response = await _dio.get(
-        AppConstants.baseUrl,
-        options: Options(
-          headers: {'Accept': 'text/html'},
-          extra: {
-            if (AppConstants.skipCsrfForHomeRequest) 'skipCsrf': true,
-            'forceWebViewAdapter': true,
-            'isSilent': true,
-          },
-        ),
-      );
+      // 走 NodeSeekService 统一 SSR 通道（Cronet HTTP/3 优先 + WebView 自动降级）
+      debugPrint('[PreloadedData] 发起首页 SSR 请求');
+      final response = await NodeSeekService(_dio).getSsrResponse('/');
 
-      final html = response.data as String;
+      final raw = response.data;
+      final html = raw is String ? raw : raw?.toString() ?? '';
       await _parsePreloadedDataFromHtml(html);
       debugPrint('[PreloadedData] 数据加载成功');
       _loaded = true;
@@ -373,8 +410,6 @@ class PreloadedDataService {
     } catch (e) {
       debugPrint('[PreloadedData] 加载失败: $e');
       rethrow;
-    } finally {
-      _loading = false;
     }
   }
 
@@ -399,15 +434,24 @@ class PreloadedDataService {
     }
   }
 
-  /// 从 HTML 中解析 NodeSeek SSR 引导数据
+  /// 从 HTML 中解析 NodeSeek SSR 引导数据（大页面卸载至后台 Isolate 避免卡顿主线程）
   Future<bool> _parsePreloadedDataFromHtml(String html) async {
     _extractTurnstileSitekeyFromHtml(html);
-    return _parseNodeSeekSsrDataFromHtml(html);
+    final NodeSeekSsrData? ssr;
+    if (html.length <= NodeSeekService.isolateParseThreshold) {
+      ssr = parseNodeSeekSsrHtml(html);
+    } else {
+      ssr = await Isolate.run(() => parseNodeSeekSsrHtml(html));
+    }
+    if (ssr == null) return false;
+    _applyNodeSeekSsrData(ssr, storeInitialTopicList: true);
+    return true;
   }
 
-  bool _parseNodeSeekSsrDataFromHtml(String html) {
-    final ssr = parseNodeSeekSsrHtml(html);
-    if (ssr == null) return false;
+  void _applyNodeSeekSsrData(
+    NodeSeekSsrData ssr, {
+    required bool storeInitialTopicList,
+  }) {
     _hasNodeSeekSsrBootstrap = true;
 
     final user = ssr.config['user'];
@@ -470,15 +514,16 @@ class PreloadedDataService {
       'top_tags': <String>[],
       'can_tag_topics': false,
     };
-    _topicListData = ssr.topicListData;
-    _cachedTopicListResponse = ssr.topicListResponse;
-    _topicListResponseCompleter = null;
+    if (storeInitialTopicList) {
+      _topicListData = ssr.topicListData;
+      _cachedTopicListResponse = ssr.topicListResponse;
+      _topicListResponseCompleter = null;
+    }
     debugPrint(
       '[PreloadedData] NodeSeek SSR 解析成功, '
       'categories=${ssr.categories.length}, '
       'topics=${ssr.topicListResponse.topics.length}',
     );
-    return true;
   }
 
   Map<String, dynamic> _normalizeNodeSeekCurrentUser(Map<String, dynamic> raw) {

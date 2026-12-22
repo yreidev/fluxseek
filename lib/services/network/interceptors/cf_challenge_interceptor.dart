@@ -10,6 +10,7 @@ import '../../cf_challenge_service.dart';
 import '../../cf_clearance_authority.dart';
 import '../../cf_clearance_refresh_service.dart';
 import '../adapters/webview_http_adapter.dart';
+import '../../nodeseek/node_seek_service.dart';
 import '../cookie/boundary_sync_service.dart';
 import '../cookie/cookie_jar_service.dart';
 import '../exceptions/api_exception.dart';
@@ -79,7 +80,6 @@ class CfChallengeInterceptor extends Interceptor {
   }
 
   /// 综合状态码、响应头 + 响应体判断是否是 CF 挑战响应。
-  @visibleForTesting
   static bool isCfChallengeResponse(Response? response) {
     if (response == null) return false;
 
@@ -210,6 +210,8 @@ class CfChallengeInterceptor extends Interceptor {
             ),
           );
         }
+        // 新 cf_clearance 已同步，允许后续 SSR 请求重新尝试高速原生通道
+        NodeSeekService.resetNativeSsrFallback();
 
         final retryOptions = err.requestOptions;
         try {

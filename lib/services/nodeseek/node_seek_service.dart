@@ -13,8 +13,12 @@ import '../../models/search_result.dart';
 import '../../models/topic.dart';
 import '../../models/user.dart';
 import '../../models/user_action.dart';
+import '../cf_challenge_service.dart';
 import '../network/cookie/cookie_jar_service.dart';
+import '../network/interceptors/cf_challenge_interceptor.dart';
+import '../network/webview/webview_adapter_settings_service.dart';
 import '../preloaded_data_service.dart';
+import '../../utils/startup_perf_tracker.dart';
 import 'ssr_parser.dart';
 
 class NodeSeekTopicPaging {
@@ -56,9 +60,20 @@ class NodeSeekService {
   _topicDetailPageCache = LinkedHashMap();
   final Map<(int, int), Future<NodeSeekTopicDetailSsrData?>>
   _inFlightTopicDetailPage = {};
+  Future<TopicListResponse?>? _inFlightHomeTopics;
 
   static final Expando<NodeSeekService> _instances = Expando<NodeSeekService>();
   static bool _sortByVerified = false;
+  static bool _nativeSsrBlocked = false;
+
+  /// 当前会话是否因原生通道触发 Cloudflare / 403 而切换到 WebView 兜底。
+  @visibleForTesting
+  static bool get isNativeSsrBlocked => _nativeSsrBlocked;
+
+  /// 重置原生 SSR 降级标记（登录/登出/手动过盾后重新尝试高速 Cronet 通道）。
+  static void resetNativeSsrFallback() {
+    _nativeSsrBlocked = false;
+  }
 
   /// SSR 页面长度超过阈值时切到后台 Isolate 解析，避免阻塞 UI 帧。
   static const int isolateParseThreshold = 8192;
@@ -209,9 +224,41 @@ class NodeSeekService {
     ];
   }
 
-  Future<Response<dynamic>> getSsrResponse(
-    String path, {
+  /// 判断原生直连（Cronet/IO）返回的 SSR 响应是否可直接采用，
+  /// 若触发 Cloudflare 挑战、403/429/503 或缺少 NodeSeek SSR 标记则交由 WebView 兜底。
+  @visibleForTesting
+  static bool isUsableNativeSsrResponse(
+    Response<dynamic> response, {
     bool acceptNotFound = false,
+  }) {
+    final status = response.statusCode ?? 0;
+    if (acceptNotFound && status == 404) {
+      return !CfChallengeInterceptor.isCfChallengeResponse(response);
+    }
+    if (status < 200 || status >= 400) return false;
+    if (CfChallengeInterceptor.isCfChallengeResponse(response)) return false;
+
+    final raw = response.data;
+    final html = raw is String ? raw : raw?.toString() ?? '';
+    if (html.length < 64) return false;
+    if (CfChallengeService.isCfChallenge(html)) return false;
+    if (status >= 200 && status < 300) {
+      return html.contains('temp-script') ||
+          html.contains('post-list') ||
+          html.contains('__config__') ||
+          html.contains('nodeseek');
+    }
+    return true;
+  }
+
+  static bool _isHomeSsrPath(String path) =>
+      path == '/' || path.isEmpty || path == AppConstants.baseUrl;
+
+  Future<Response<dynamic>> _requestSsr(
+    String path, {
+    required bool acceptNotFound,
+    required bool forceWebView,
+    required bool skipWebView,
   }) {
     return _dio.get(
       path,
@@ -231,19 +278,110 @@ class NodeSeekService {
         extra: {
           if (AppConstants.skipCsrfForHomeRequest) 'skipCsrf': true,
           'skipCfChallenge': true,
-          'forceWebViewAdapter': true,
+          if (forceWebView) 'forceWebViewAdapter': true,
+          if (skipWebView) 'skipWebViewAdapter': true,
+          if (skipWebView) 'isSilent': true,
         },
       ),
     );
   }
 
+  Future<Response<dynamic>> getSsrResponse(
+    String path, {
+    bool acceptNotFound = false,
+  }) async {
+    final isHome = _isHomeSsrPath(path);
+    final preferWebViewDirectly =
+        _nativeSsrBlocked || WebViewAdapterSettingsService.instance.enabled;
+
+    if (!preferWebViewDirectly) {
+      try {
+        final nativeResp = await _requestSsr(
+          path,
+          acceptNotFound: acceptNotFound,
+          forceWebView: false,
+          skipWebView: true,
+        );
+        if (isUsableNativeSsrResponse(
+          nativeResp,
+          acceptNotFound: acceptNotFound,
+        )) {
+          if (isHome) {
+            StartupPerfTracker.mark('home_html_received', tag: 'native');
+          }
+          return nativeResp;
+        }
+        debugPrint(
+          '[NodeSeek] Native SSR response unusable (status=${nativeResp.statusCode}), falling back to WebView for $path',
+        );
+        _nativeSsrBlocked = true;
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        final isBlockOrChallenge =
+            status == 403 ||
+            status == 429 ||
+            status == 503 ||
+            CfChallengeInterceptor.isCfChallengeResponse(e.response) ||
+            CfChallengeService.isCfChallenge(e.response?.data);
+        if (!isBlockOrChallenge) {
+          // 非风控类错误（如离线超时/DNS 失败）不误标为 native 被盾，直接抛给上层
+          rethrow;
+        }
+        debugPrint(
+          '[NodeSeek] Native SSR blocked (status=$status), switching to WebView fallback for $path',
+        );
+        _nativeSsrBlocked = true;
+      }
+    }
+
+    final webViewResp = await _requestSsr(
+      path,
+      acceptNotFound: acceptNotFound,
+      forceWebView: true,
+      skipWebView: false,
+    );
+    if (isHome) {
+      StartupPerfTracker.mark('home_html_received', tag: 'webview');
+    }
+    return webViewResp;
+  }
+
   Future<TopicListResponse?> getSsrTopics(String path) async {
+    if (_isHomeSsrPath(path)) {
+      final inFlight = _inFlightHomeTopics;
+      if (inFlight != null) {
+        return inFlight;
+      }
+      final future = _fetchSsrTopics(path, hydratePreloaded: true);
+      _inFlightHomeTopics = future;
+      try {
+        return await future;
+      } finally {
+        if (identical(_inFlightHomeTopics, future)) {
+          _inFlightHomeTopics = null;
+        }
+      }
+    }
+    return _fetchSsrTopics(path, hydratePreloaded: false);
+  }
+
+  Future<TopicListResponse?> _fetchSsrTopics(
+    String path, {
+    required bool hydratePreloaded,
+  }) async {
     // 确保每次拉取列表前 sortBy cookie 为 postTime（按发帖时间排序，从新到旧）
     await _ensureSortByPostTime();
     final response = await getSsrResponse(path);
     final data = response.data;
     final html = data is String ? data : data?.toString() ?? '';
     final ssr = await _parseSsrHtmlAsync(html);
+    if (hydratePreloaded && ssr != null) {
+      PreloadedDataService().hydrateFromSsrData(
+        ssr,
+        rawHtml: html,
+        storeInitialTopicList: false,
+      );
+    }
     return ssr?.topicListResponse;
   }
 

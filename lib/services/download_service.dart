@@ -12,15 +12,18 @@ class DownloadService {
   static final DownloadService instance = DownloadService._();
   factory DownloadService() => instance;
 
-  late final Dio _dio;
+  Dio? _dioInstance;
 
-  /// 初始化下载专用 Dio 实例
+  Dio get _dio => _dioInstance ??= NodeSeekDio.create(
+    receiveTimeout: const Duration(minutes: 30),
+    maxConcurrent: null, // 下载不受并发限制
+    enableCfChallenge: false, // 下载不需要 CF 验证
+  );
+
+  /// 初始化下载专用 Dio 实例（幂等；即使未提前调用也会在首次使用时懒初始化）
   void initialize() {
-    _dio = NodeSeekDio.create(
-      receiveTimeout: const Duration(minutes: 30),
-      maxConcurrent: null, // 下载不受并发限制
-      enableCfChallenge: false, // 下载不需要 CF 验证
-    );
+    if (_dioInstance != null) return;
+    final _ = _dio;
     debugPrint('[DownloadService] 初始化完成');
   }
 

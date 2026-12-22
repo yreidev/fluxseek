@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/user.dart';
 import '../services/nodeseek/node_seek_client.dart';
 import '../services/preloaded_data_service.dart';
+import 'theme_provider.dart' show sharedPreferencesProvider;
 
 /// NodeSeek 客户端 Provider
 final nodeSeekClientProvider = Provider((ref) => NodeSeekClient());
@@ -31,6 +32,26 @@ class CurrentUserNotifier extends AsyncNotifier<User?> {
   static const Duration _refreshCooldown = Duration(minutes: 2);
   DateTime? _lastRefreshTime;
 
+  SharedPreferences? _tryReadPrefs() {
+    try {
+      return ref.read(sharedPreferencesProvider);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  User? _readCachedUserSync(SharedPreferences? prefs) {
+    if (prefs == null) return null;
+    final cached = prefs.getString(_cacheKey);
+    if (cached == null || cached.isEmpty) return null;
+    try {
+      final json = jsonDecode(cached) as Map<String, dynamic>;
+      return User.fromCacheJson(json);
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
   FutureOr<User?> build() {
     final service = ref.read(nodeSeekClientProvider);
@@ -41,40 +62,73 @@ class CurrentUserNotifier extends AsyncNotifier<User?> {
       _refreshUser(service, preloadedUser);
       return preloadedUser;
     }
+
+    // 冷启 SWR：如果本地有已缓存用户，第 1 帧先同步返回缓存，避免前 2~3 秒
+    // 按未登录态渲染导致头像/铃铛闪烁与整树重建；后台立刻校验登录态并静默刷新。
+    final prefs = _tryReadPrefs();
+    final cachedUser = _readCachedUserSync(prefs);
+    if (cachedUser != null) {
+      service.currentUserNotifier.value = cachedUser;
+      Future.microtask(
+        () => _verifyAndRefreshCachedUser(service, prefs!, cachedUser),
+      );
+      return cachedUser;
+    }
+
     return _loadUserWithCache(service);
+  }
+
+  Future<void> _verifyAndRefreshCachedUser(
+    NodeSeekClient service,
+    SharedPreferences prefs,
+    User cachedUser,
+  ) async {
+    try {
+      final hasToken = await service.isLoggedIn();
+      if (!ref.mounted) return;
+      if (!hasToken) {
+        await prefs.remove(_cacheKey);
+        await prefs.remove(_cacheUserKey);
+        service.currentUserNotifier.value = null;
+        if (ref.mounted) {
+          state = const AsyncValue.data(null);
+        }
+        return;
+      }
+
+      final freshUser = await _loadUser(service, preferSsrOnly: true);
+      if (!ref.mounted) return;
+      if (freshUser != null) {
+        _saveCache(prefs, freshUser);
+        service.currentUserNotifier.value = freshUser;
+        state = AsyncValue.data(freshUser);
+      }
+    } catch (_) {
+      // 网络失败时保留缓存态，避免误判已登出
+    }
   }
 
   Future<User?> _loadUserWithCache(NodeSeekClient service) async {
     final hasToken = await service.isLoggedIn();
     if (!hasToken) {
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = _tryReadPrefs() ?? await SharedPreferences.getInstance();
       await prefs.remove(_cacheKey);
       await prefs.remove(_cacheUserKey);
       return null;
     }
 
     // 先尝试从 SP 读取缓存
-    final prefs = await SharedPreferences.getInstance();
-    final cached = prefs.getString(_cacheKey);
-    User? cachedUser;
-    if (cached != null) {
-      try {
-        final json = jsonDecode(cached) as Map<String, dynamic>;
-        cachedUser = User.fromCacheJson(json);
-      } catch (_) {
-        // 缓存损坏，忽略
-      }
-    }
+    final prefs = _tryReadPrefs() ?? await SharedPreferences.getInstance();
+    final cachedUser = _readCachedUserSync(prefs);
 
     try {
-      final user = await _loadUser(service);
+      final user = await _loadUser(service, preferSsrOnly: true);
       if (user != null) {
         _saveCache(prefs, user);
         return user;
       }
       // 网络返回 null 但本地有缓存时，保守处理：保留缓存返回，
       // 避免短暂鉴权抖动把 UI 误判成已登出。
-      // 只有在已确认没有 token 的分支（第 48-53 行）才清理缓存。
       if (cachedUser != null) return cachedUser;
       return null;
     } catch (e) {
@@ -84,8 +138,18 @@ class CurrentUserNotifier extends AsyncNotifier<User?> {
     }
   }
 
-  Future<User?> _loadUser(NodeSeekClient service) async {
+  /// 首屏冷启阶段 [preferSsrOnly]=true：直接复用首页 SSR 里的 `currentUser`
+  ///（已包含 uid/username/avatar/rank/coin/unViewedCount），不额外占并发槽位发 `getUserByUid`。
+  Future<User?> _loadUser(
+    NodeSeekClient service, {
+    bool preferSsrOnly = false,
+  }) async {
     final preloadedUser = await service.getPreloadedCurrentUser();
+    if (preferSsrOnly &&
+        preloadedUser != null &&
+        preloadedUser.username.isNotEmpty) {
+      return preloadedUser;
+    }
     final user = await service.getCurrentUser();
     if (user == null) return preloadedUser;
     if (preloadedUser == null) return user;
