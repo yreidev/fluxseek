@@ -1,14 +1,14 @@
-import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
-import 'package:app_icons/app_icons.dart';
 import 'dart:io';
-import 'dart:ui';
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../constants.dart';
 import '../l10n/s.dart';
 import '../services/credential_store_service.dart';
 import '../services/toast_service.dart';
+import '../utils/blur_config.dart';
 import '../utils/dialog_utils.dart';
 import '../widgets/auth/login_form.dart';
 import '../widgets/auth/manual_cookie_login_dialog.dart';
@@ -16,10 +16,9 @@ import '../widgets/common/ambient_background.dart';
 import '../widgets/common/floating_logo.dart';
 import 'webview_login_page.dart';
 
-/// 品牌统一登录页。
+/// 品牌统一登录页（对齐 FluxDO 极光氛围 + 磨砂玻璃超椭圆卡片 + 阶梯入场节奏）。
 ///
-/// 复用引导页的 [AmbientBackground] 与 [FloatingLogo]，
-/// 主路径保持可靠的 [WebViewLoginPage]，同时提供可选的原生账号/邮箱登录
+/// 主路径保持可靠的 [WebViewLoginPage]，同时提供可选的 NodeSeek 原生账号/邮箱登录
 /// 与 Linux 浏览器 Cookie 导入入口。
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -151,27 +150,36 @@ class _LoginPageState extends State<LoginPage>
               children: [
                 if (canPop)
                   Positioned(
-                    top: 12,
-                    left: 12,
-                    child: AmbientIconButton(
-                      icon: const Icon(Symbols.arrow_back_rounded),
-                      tooltip: l10n.authCf_backTooltip,
-                      onPressed: () => Navigator.of(context).pop(false),
+                    top: 4,
+                    left: 4,
+                    child: _stagger(
+                      0,
+                      AmbientIconButton(
+                        icon: const Icon(Symbols.arrow_back_rounded),
+                        tooltip: l10n.authCf_backTooltip,
+                        onPressed: () => Navigator.of(context).pop(false),
+                      ),
                     ),
                   ),
                 if (_hasSavedCredentials)
                   Positioned(
-                    top: 12,
-                    right: 12,
-                    child: AmbientIconButton(
-                      icon: const Icon(Symbols.delete_sweep_rounded),
-                      tooltip: l10n.authCf_clearSavedCredentials,
-                      onPressed: _clearSavedCredentials,
+                    top: 4,
+                    right: 4,
+                    child: _stagger(
+                      0,
+                      AmbientIconButton(
+                        icon: const Icon(Symbols.delete_sweep_rounded),
+                        tooltip: l10n.authCf_clearSavedCredentials,
+                        onPressed: _clearSavedCredentials,
+                      ),
                     ),
                   ),
                 Center(
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(24, 68, 24, 32),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 28,
+                      vertical: 32,
+                    ),
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 440),
                       child: Column(
@@ -184,199 +192,38 @@ class _LoginPageState extends State<LoginPage>
                               child: FloatingLogo(size: 88, glowSize: 80),
                             ),
                           ),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: 28),
                           _stagger(
                             1,
                             Text(
                               AppConstants.siteName,
                               textAlign: TextAlign.center,
                               style: theme.textTheme.headlineMedium?.copyWith(
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.5,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 1.5,
+                                color: scheme.onSurface,
                               ),
                             ),
                           ),
-                          const SizedBox(height: 6),
+                          const SizedBox(height: 8),
                           _stagger(
                             2,
                             Text(
                               l10n.login_slogan,
                               textAlign: TextAlign.center,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: scheme.onSurfaceVariant,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                color: scheme.onSurfaceVariant.withValues(
+                                  alpha: 0.85,
+                                ),
+                                letterSpacing: 2,
+                                fontWeight: FontWeight.w400,
                               ),
                             ),
                           ),
-                          const SizedBox(height: 28),
-                          _stagger(
-                            3,
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(24),
-                              child: BackdropFilter(
-                                filter: ImageFilter.blur(
-                                  sigmaX: 16,
-                                  sigmaY: 16,
-                                ),
-                                child: Material(
-                                  color: scheme.surfaceContainer.withValues(
-                                    alpha: 0.72,
-                                  ),
-                                  shape: RoundedSuperellipseBorder(
-                                    borderRadius: const BorderRadius.all(
-                                      Radius.circular(24),
-                                    ),
-                                    side: BorderSide(
-                                      color: scheme.outlineVariant.withValues(
-                                        alpha: 0.35,
-                                      ),
-                                    ),
-                                  ),
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(20),
-                                    child: AnimatedSize(
-                                      duration:
-                                          MediaQuery.disableAnimationsOf(
-                                                context,
-                                              ) ||
-                                              MediaQuery.reduceMotionOf(context)
-                                          ? Duration.zero
-                                          : const Duration(milliseconds: 240),
-                                      curve: Curves.easeOutCubic,
-                                      child: _showNativeForm
-                                          ? LoginForm(
-                                              onSuccess: () {
-                                                if (mounted) {
-                                                  Navigator.of(context)
-                                                      .pop(true);
-                                                }
-                                              },
-                                              onFallbackToWebView:
-                                                  _loginWithWebView,
-                                            )
-                                          : Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.stretch,
-                                              children: [
-                                                FilledButton.icon(
-                                                  key: const ValueKey(
-                                                    'login-webview-primary',
-                                                  ),
-                                                  onPressed: _loginWithWebView,
-                                                  icon: const Icon(
-                                                    Symbols.login_rounded,
-                                                  ),
-                                                  label: Text(
-                                                    l10n.authCf_webViewLogin,
-                                                  ),
-                                                  style: FilledButton.styleFrom(
-                                                    minimumSize: const Size(
-                                                      double.infinity,
-                                                      52,
-                                                    ),
-                                                  ),
-                                                ),
-                                                const SizedBox(height: 12),
-                                                Text(
-                                                  l10n.login_browserHint,
-                                                  textAlign: TextAlign.center,
-                                                  style: theme
-                                                      .textTheme
-                                                      .bodySmall
-                                                      ?.copyWith(
-                                                        color: scheme
-                                                            .onSurfaceVariant,
-                                                      ),
-                                                ),
-                                              ],
-                                            ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 20),
-                          _stagger(
-                            4,
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Divider(
-                                        color: scheme.outlineVariant.withValues(
-                                          alpha: 0.4,
-                                        ),
-                                      ),
-                                    ),
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                      ),
-                                      child: Text(
-                                        l10n.authCf_orDivider,
-                                        style: theme.textTheme.labelSmall
-                                            ?.copyWith(
-                                              color: scheme.onSurfaceVariant,
-                                            ),
-                                      ),
-                                    ),
-                                    Expanded(
-                                      child: Divider(
-                                        color: scheme.outlineVariant.withValues(
-                                          alpha: 0.4,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 12),
-                                if (!_showNativeForm)
-                                  OutlinedButton.icon(
-                                    key: const ValueKey('login-native-toggle'),
-                                    onPressed: () =>
-                                        setState(() => _showNativeForm = true),
-                                    icon: const Icon(Symbols.password_rounded),
-                                    label: Text(l10n.authCf_nativeLogin),
-                                    style: OutlinedButton.styleFrom(
-                                      minimumSize: const Size(
-                                        double.infinity,
-                                        48,
-                                      ),
-                                    ),
-                                  )
-                                else
-                                  OutlinedButton.icon(
-                                    onPressed: () =>
-                                        setState(() => _showNativeForm = false),
-                                    icon: const Icon(Symbols.language_rounded),
-                                    label: Text(l10n.authCf_webViewLogin),
-                                    style: OutlinedButton.styleFrom(
-                                      minimumSize: const Size(
-                                        double.infinity,
-                                        48,
-                                      ),
-                                    ),
-                                  ),
-                                if (Platform.isLinux) ...[
-                                  const SizedBox(height: 10),
-                                  OutlinedButton.icon(
-                                    key: const ValueKey('login-cookie-import'),
-                                    onPressed: _loginWithCookie,
-                                    icon: const Icon(Symbols.cookie_rounded),
-                                    label: Text(l10n.authCf_cookieImport),
-                                    style: OutlinedButton.styleFrom(
-                                      minimumSize: const Size(
-                                        double.infinity,
-                                        48,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
+                          const SizedBox(height: 32),
+                          _stagger(3, _buildFormCard(theme, scheme)),
+                          const SizedBox(height: 24),
+                          _stagger(4, _buildAltLogin(context, scheme)),
                         ],
                       ),
                     ),
@@ -390,10 +237,164 @@ class _LoginPageState extends State<LoginPage>
     );
   }
 
+  /// 磨砂玻璃超椭圆表单卡片（与 FluxDO 卡片材质、圆角与阴影严格对齐）
+  Widget _buildFormCard(ThemeData theme, ColorScheme scheme) {
+    final l10n = context.l10n;
+    final radius = context.shapes.borderRadius(24);
+    final reduceMotion =
+        MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.reduceMotionOf(context);
+
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        shadows: [
+          BoxShadow(
+            color: Colors.black.withValues(
+              alpha: theme.brightness == Brightness.dark ? 0.4 : 0.1,
+            ),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
+          ),
+        ],
+        shape: RoundedSuperellipseBorder(borderRadius: radius),
+      ),
+      child: ClipRSuperellipse(
+        borderRadius: radius,
+        child: BackdropFilter(
+          filter: createBlurFilter(blurSigma),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
+            decoration: ShapeDecoration(
+              color: scheme.surfaceContainer.withValues(alpha: 0.72),
+              shape: RoundedSuperellipseBorder(
+                borderRadius: radius,
+                side: BorderSide(
+                  color: scheme.outlineVariant.withValues(alpha: 0.4),
+                ),
+              ),
+            ),
+            child: AnimatedSize(
+              duration: reduceMotion
+                  ? Duration.zero
+                  : const Duration(milliseconds: 240),
+              curve: Curves.easeOutCubic,
+              child: _showNativeForm
+                  ? LoginForm(
+                      onSuccess: () {
+                        if (mounted) {
+                          Navigator.of(context).pop(true);
+                        }
+                      },
+                      onFallbackToWebView: _loginWithWebView,
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        FilledButton.icon(
+                          key: const ValueKey('login-webview-primary'),
+                          onPressed: _loginWithWebView,
+                          icon: const Icon(Symbols.login_rounded, size: 20),
+                          label: Text(l10n.authCf_webViewLogin),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(double.infinity, 52),
+                            shape: RoundedSuperellipseBorder(
+                              borderRadius: context.shapes.borderRadius(28),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          l10n.login_browserHint,
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant.withValues(
+                              alpha: 0.8,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 分割线 + NodeSeek 备选登录方式（原生密码/邮箱验证码 + Linux Cookie 导入）
+  Widget _buildAltLogin(BuildContext context, ColorScheme scheme) {
+    final l10n = context.l10n;
+    final buttonStyle = OutlinedButton.styleFrom(
+      minimumSize: const Size(double.infinity, 52),
+      shape: RoundedSuperellipseBorder(
+        borderRadius: context.shapes.borderRadius(28),
+      ),
+      side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.6)),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _DividerWithLabel(label: l10n.authCf_orDivider),
+        const SizedBox(height: 16),
+        if (!_showNativeForm)
+          OutlinedButton.icon(
+            key: const ValueKey('login-native-toggle'),
+            onPressed: () => setState(() => _showNativeForm = true),
+            icon: const Icon(Symbols.password_rounded, size: 20),
+            label: Text(l10n.authCf_nativeLogin),
+            style: buttonStyle,
+          )
+        else
+          OutlinedButton.icon(
+            onPressed: () => setState(() => _showNativeForm = false),
+            icon: const Icon(Symbols.language_rounded, size: 20),
+            label: Text(l10n.authCf_webViewLogin),
+            style: buttonStyle,
+          ),
+        if (Platform.isLinux) ...[
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            key: const ValueKey('login-cookie-import'),
+            onPressed: _loginWithCookie,
+            icon: const Icon(Symbols.cookie_rounded, size: 20),
+            label: Text(l10n.authCf_cookieImport),
+            style: buttonStyle,
+          ),
+        ],
+      ],
+    );
+  }
+
   Widget _stagger(int index, Widget child) {
     return FadeTransition(
       opacity: _fades[index],
       child: SlideTransition(position: _slides[index], child: child),
+    );
+  }
+}
+
+class _DividerWithLabel extends StatelessWidget {
+  const _DividerWithLabel({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        const Expanded(child: Divider()),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Text(
+            label,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        const Expanded(child: Divider()),
+      ],
     );
   }
 }

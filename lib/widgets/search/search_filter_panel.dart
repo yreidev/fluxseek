@@ -1,11 +1,15 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:m3e_ui/m3e_ui.dart';
+import 'package:material_ui/material_ui.dart';
+
 import '../../l10n/s.dart';
 import '../../models/category.dart';
 import '../../models/search_filter.dart';
 import '../../providers/category_provider.dart';
+import '../../theme/app_colors.dart';
 import '../../utils/font_awesome_helper.dart';
+import '../common/category_tags_line.dart' show CategoryColorUtils;
 import '../common/topic_badges.dart';
 
 /// 搜索高级过滤器面板
@@ -57,7 +61,6 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
     if (category == null) {
       _updateFilter(_localFilter.copyWith(clearCategory: true));
     } else {
-      // 查找父分类 slug
       String? parentSlug;
       if (category.parentCategoryId != null) {
         final categoryMap = ref.read(categoryMapProvider).value;
@@ -88,9 +91,11 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
     final categoriesAsync = ref.watch(categoriesProvider);
 
     return Container(
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: colorScheme.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.vertical(top: context.shapes.radius(20)),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -101,9 +106,11 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
               margin: const EdgeInsets.only(top: 12),
               width: 32,
               height: 4,
-              decoration: BoxDecoration(
+              decoration: ShapeDecoration(
                 color: colorScheme.outlineVariant.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(2),
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: context.shapes.borderRadius(2),
+                ),
               ),
             ),
           ),
@@ -117,10 +124,9 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
                 Text(
                   context.l10n.search_advancedSearch,
                   style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.bold,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                // 重置按钮
                 Visibility(
                   visible: _localFilter.isNotEmpty,
                   maintainSize: true,
@@ -140,17 +146,16 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
           ),
           const Divider(height: 1),
 
-          // 内容区域
+          // 内容区域（纯 NodeSeek 分类过滤）
           Expanded(
             child: ListView(
               controller: _scrollController,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
               children: [
-                // 分类选择
                 Text(
                   context.l10n.search_category,
                   style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -163,7 +168,7 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
                   loading: () => const Center(
                     child: Padding(
                       padding: EdgeInsets.all(24),
-                      child: CircularProgressIndicator(),
+                      child: LoadingSpinner(),
                     ),
                   ),
                   error: (e, _) => Center(
@@ -187,8 +192,8 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
                   },
                   style: FilledButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: context.shapes.borderRadius(12),
                     ),
                   ),
                   child: Text(
@@ -209,12 +214,10 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
     List<Category> categories,
     int? selectedId,
   ) {
-    // 顶级分类
     final topCategories = categories
         .where((c) => c.parentCategoryId == null)
         .toList();
 
-    // 父类ID -> 子类列表 映射
     final Map<int, List<Category>> subcategoryMap = {};
     for (final category in categories) {
       if (category.parentCategoryId != null) {
@@ -223,7 +226,6 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
       }
     }
 
-    // 分离孤立父类和组合父类
     final List<Category> isolatedParents = [];
     final List<Category> groupParents = [];
 
@@ -236,25 +238,30 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
       }
     }
 
+    final theme = Theme.of(context);
+    final greyFallback = context.appColors.grey;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 顶部区域："全部" + 孤立父类
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: [
-            // "全部" 选项
             _CategoryFilterItem(
               name: S.current.common_all,
-              color: Colors.grey,
+              color: greyFallback,
               isSelected: selectedId == null,
               onTap: () => _setCategory(null),
               isAll: true,
             ),
             ...isolatedParents.map((category) {
               final isSelected = selectedId == category.id;
-              final categoryColor = _parseColor(category.color);
+              final categoryColor = CategoryColorUtils.category(
+                category.color,
+                theme,
+                fallback: greyFallback,
+              );
               return _CategoryFilterItem(
                 name: category.name,
                 color: categoryColor,
@@ -268,18 +275,20 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
 
         if (groupParents.isNotEmpty) const SizedBox(height: 16),
 
-        // 分组区域
         ...groupParents.map((parent) {
           final subcategories = subcategoryMap[parent.id]!;
           final isParentSelected = selectedId == parent.id;
-          final parentColor = _parseColor(parent.color);
+          final parentColor = CategoryColorUtils.category(
+            parent.color,
+            theme,
+            fallback: greyFallback,
+          );
 
           return Padding(
             padding: const EdgeInsets.only(bottom: 16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // 父分类标题
                 _CategoryFilterItem(
                   name: parent.name,
                   color: parentColor,
@@ -288,12 +297,9 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
                   onTap: () => _setCategory(isParentSelected ? null : parent),
                 ),
                 const SizedBox(height: 8),
-
-                // 子分类列表
                 IntrinsicHeight(
                   child: Row(
                     children: [
-                      // 左侧引导线
                       Container(
                         width: 2,
                         margin: const EdgeInsets.only(
@@ -302,19 +308,24 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
                           top: 4,
                           bottom: 4,
                         ),
-                        decoration: BoxDecoration(
+                        decoration: ShapeDecoration(
                           color: parentColor.withValues(alpha: 0.3),
-                          borderRadius: BorderRadius.circular(1),
+                          shape: RoundedSuperellipseBorder(
+                            borderRadius: context.shapes.borderRadius(1),
+                          ),
                         ),
                       ),
-                      // 子分类 Wrap
                       Expanded(
                         child: Wrap(
                           spacing: 8,
                           runSpacing: 8,
                           children: subcategories.map((sub) {
                             final isSubSelected = selectedId == sub.id;
-                            final subColor = _parseColor(sub.color);
+                            final subColor = CategoryColorUtils.category(
+                              sub.color,
+                              theme,
+                              fallback: greyFallback,
+                            );
                             return _CategoryFilterItem(
                               name: sub.name,
                               color: subColor,
@@ -336,14 +347,6 @@ class _SearchFilterPanelState extends ConsumerState<SearchFilterPanel> {
         }),
       ],
     );
-  }
-
-  Color _parseColor(String hex) {
-    try {
-      return Color(int.parse('FF$hex', radix: 16));
-    } catch (e) {
-      return Colors.grey;
-    }
   }
 }
 
@@ -370,19 +373,17 @@ class _CategoryFilterItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-
-    // 图标逻辑
-    IconData? faIcon;
-
-    if (category != null) {
-      faIcon = FontAwesomeHelper.getIcon(category!.icon);
-    }
+    final IconData? faIcon = category != null
+        ? FontAwesomeHelper.getIcon(category!.icon)
+        : null;
 
     return Material(
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(6),
+        customBorder: RoundedSuperellipseBorder(
+          borderRadius: context.shapes.borderRadius(6),
+        ),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           padding: EdgeInsets.only(
@@ -391,14 +392,16 @@ class _CategoryFilterItem extends StatelessWidget {
             top: 6,
             bottom: 6,
           ),
-          decoration: BoxDecoration(
+          decoration: ShapeDecoration(
             color: isSelected
                 ? color.withValues(alpha: 0.15)
                 : color.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(
-              color: isSelected ? color : color.withValues(alpha: 0.2),
-              width: 1,
+            shape: RoundedSuperellipseBorder(
+              borderRadius: context.shapes.borderRadius(6),
+              side: BorderSide(
+                color: isSelected ? color : color.withValues(alpha: 0.2),
+                width: 1,
+              ),
             ),
           ),
           child: Row(
@@ -433,7 +436,7 @@ class _CategoryFilterItem extends StatelessWidget {
               Text(
                 name,
                 style: theme.textTheme.labelMedium?.copyWith(
-                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
                   color: theme.colorScheme.onSurface,
                   fontSize: isSubcategory ? 12 : null,
                 ),
@@ -499,15 +502,15 @@ class ActiveSearchFiltersBar extends StatelessWidget {
                       Icon(
                         Symbols.filter_list_rounded,
                         size: 14,
-                        color: colorScheme.primary,
+                        color: context.emphasis.accent,
                       ),
                       const SizedBox(width: 8),
                       Text(
                         context.l10n.search_currentFilter,
                         style: TextStyle(
                           fontSize: 12,
-                          color: colorScheme.primary,
-                          fontWeight: FontWeight.bold,
+                          color: context.emphasis.accent,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                       const Spacer(),
@@ -532,7 +535,6 @@ class ActiveSearchFiltersBar extends StatelessWidget {
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: [
-                        // 分类
                         if (filter.categoryId != null &&
                             onClearCategory != null)
                           Padding(

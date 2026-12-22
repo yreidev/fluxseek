@@ -22,12 +22,12 @@ import '../services/log/log_writer.dart';
 import '../theme/app_colors.dart';
 import '../utils/dialog_utils.dart';
 import '../utils/number_utils.dart';
+import '../utils/platform_utils.dart';
 import '../utils/responsive.dart';
 import '../widgets/common/loading_dialog.dart';
 import '../widgets/common/notification_icon_button.dart';
 import '../widgets/common/smart_avatar.dart';
 import '../widgets/common/spotlight_overlay.dart';
-import '../widgets/desktop_refresh_indicator.dart';
 import '../widgets/layout/master_detail_layout.dart';
 import '../widgets/profile_stats_card.dart';
 import 'bookmarks_page.dart';
@@ -60,6 +60,11 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   bool _showTitle = false;
   bool _isRefreshing = false;
 
+  final GlobalKey<M3eRefreshIndicatorState> _mobileRefreshKey =
+      GlobalKey<M3eRefreshIndicatorState>();
+  final GlobalKey<M3eRefreshIndicatorState> _rightRefreshKey =
+      GlobalKey<M3eRefreshIndicatorState>();
+
   // 统计卡片引导
   static const String _guideKey = 'profile_stats_card_guide_shown';
   final GlobalKey _statsCardKey = GlobalKey();
@@ -71,6 +76,15 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     _scrollController = ScrollController();
     _scrollController.addListener(_onScroll);
     _rightScrollController = ScrollController();
+    if (PlatformUtils.isDesktop) {
+      masterRefreshNotifier.addListener(_onDesktopRefreshSignal);
+    }
+  }
+
+  void _onDesktopRefreshSignal() {
+    if (!mounted || !widget.isActive) return;
+    _mobileRefreshKey.currentState?.show();
+    _rightRefreshKey.currentState?.show();
   }
 
   @override
@@ -104,6 +118,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
 
   @override
   void dispose() {
+    if (PlatformUtils.isDesktop) {
+      masterRefreshNotifier.removeListener(_onDesktopRefreshSignal);
+    }
     SpotlightOverlay.dismiss();
     _scrollController.dispose();
     _rightScrollController.dispose();
@@ -364,48 +381,43 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
               )
             : null,
         centerTitle: false,
-        actions: [
-          if (isLoggedIn) ...[
-            // 状态指示（固定占位，避免后方图标闪烁）
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 200),
-              child: _isRefreshing
-                  ? const SizedBox(
-                      key: ValueKey('refreshing'),
-                      width: 48,
-                      height: 48,
-                      child: Center(child: LoadingSpinner(size: 18)),
-                    )
-                  : isOffline
-                  ? SizedBox(
-                      key: const ValueKey('offline'),
-                      width: 48,
-                      height: 48,
-                      child: Icon(
-                        Symbols.cloud_off_rounded,
-                        color: theme.colorScheme.outline,
-                      ),
-                    )
-                  : const SizedBox(key: ValueKey('idle'), width: 0),
-            ),
-            IconButton(
-              icon: const Icon(Symbols.manage_accounts_rounded),
-              tooltip: context.l10n.profile_editProfile,
-              onPressed: _openProfileEdit,
-            ),
-            // 侧栏模式下通知角标已在侧栏头像上显示
-            if (!Responsive.showNavigationRail(context))
-              const NotificationIconButton(),
-          ],
-          Padding(
-            padding: const EdgeInsets.only(right: 4),
-            child: IconButton(
-              icon: const Icon(Symbols.settings_rounded),
-              tooltip: context.l10n.profile_settings,
-              onPressed: _openSettings,
-            ),
-          ),
-        ],
+        actions: isLoggedIn
+            ? [
+                // 状态指示（固定占位，避免后方图标闪烁）
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 200),
+                  child: _isRefreshing
+                      ? const SizedBox(
+                          key: ValueKey('refreshing'),
+                          width: 48,
+                          height: 48,
+                          child: Center(child: LoadingSpinner(size: 18)),
+                        )
+                      : isOffline
+                      ? SizedBox(
+                          key: ValueKey('offline'),
+                          width: 48,
+                          height: 48,
+                          child: Icon(
+                            Symbols.cloud_off_rounded,
+                            color: theme.colorScheme.outline,
+                          ),
+                        )
+                      : const SizedBox(key: ValueKey('idle'), width: 0),
+                ),
+                IconButton(
+                  icon: const Icon(Symbols.manage_accounts_rounded),
+                  tooltip: context.l10n.profile_editProfile,
+                  onPressed: _openProfileEdit,
+                ),
+                // 侧栏模式下通知角标已在侧栏头像上显示
+                if (!Responsive.showNavigationRail(context))
+                  const Padding(
+                    padding: EdgeInsets.only(right: 8.0),
+                    child: NotificationIconButton(),
+                  ),
+              ]
+            : null,
       ),
       body: showWideLayout
           ? MasterDetailLayout(
@@ -425,9 +437,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     final hasError = userState.hasError && !userState.hasValue;
     final errorMessage = userState.error?.toString() ?? '';
 
-    return DesktopRefreshIndicator(
-      refreshNotifier: masterRefreshNotifier,
-      shouldRefresh: () => widget.isActive,
+    return M3eRefreshIndicator(
+      key: _mobileRefreshKey,
       onRefresh: () => _refreshData(showAppBarIndicator: false),
       child: ListView(
         controller: _scrollController,
@@ -456,9 +467,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
 
           if (isLoggedIn) ...[
             _buildContentCard(theme),
-            const SizedBox(height: 20),
+            const SizedBox(height: 24),
             _buildCommunityCard(theme),
-            const SizedBox(height: 20),
+            const SizedBox(height: 24),
           ],
 
           _buildSystemAndToolsCard(theme),
@@ -521,9 +532,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     final userState = ref.watch(currentUserProvider);
     final isLoggedIn = userState.value != null;
 
-    return DesktopRefreshIndicator(
-      refreshNotifier: masterRefreshNotifier,
-      shouldRefresh: () => widget.isActive,
+    return M3eRefreshIndicator(
+      key: _rightRefreshKey,
       onRefresh: () => _refreshData(showAppBarIndicator: false),
       child: ListView(
         controller: _rightScrollController,
@@ -531,7 +541,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         children: [
           if (isLoggedIn) ...[
             _buildCommunityCard(theme),
-            const SizedBox(height: 20),
+            const SizedBox(height: 24),
           ],
           _buildSystemAndToolsCard(theme),
           const SizedBox(height: 48),
@@ -868,14 +878,17 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
               ),
             ),
             if (status != null)
-              Padding(
-                padding: const EdgeInsetsDirectional.only(end: 8),
-                child: Text(
-                  status,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: context.emphasis.accent,
+              Flexible(
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 8),
+                  child: Text(
+                    status,
+                    textAlign: TextAlign.end,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: context.emphasis.accent,
+                    ),
                   ),
                 ),
               ),
@@ -978,7 +991,7 @@ class _ProfileHeader extends ConsumerWidget {
             const SizedBox(width: 4),
             Icon(
               Symbols.chevron_right_rounded,
-              size: 18,
+              size: 16,
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ],
@@ -1070,7 +1083,7 @@ class _ProfileInfoSection extends ConsumerWidget {
             if (isLoggedIn && rank > 0) ...[
               const SizedBox(width: 8),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
                 decoration: ShapeDecoration(
                   color: theme.colorScheme.secondaryContainer,
                   shape: RoundedSuperellipseBorder(

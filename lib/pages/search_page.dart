@@ -12,12 +12,17 @@ import '../models/shortcut_binding.dart';
 import '../providers/nodeseek_providers.dart';
 import '../providers/preferences_provider.dart';
 import '../providers/shortcut_provider.dart';
+import '../theme/app_colors.dart';
+import '../utils/blocked_user_filter.dart';
 import '../utils/dialog_utils.dart';
+import '../utils/responsive.dart';
+import '../widgets/common/error_view.dart';
 import '../widgets/common/search_capsule.dart';
 import '../widgets/common/smart_avatar.dart';
 import '../widgets/search/search_filter_panel.dart';
 import '../widgets/search/search_post_card.dart';
 import '../widgets/search/search_preview_dialog.dart';
+import '../widgets/topic/topic_list_skeleton.dart';
 import 'topic_detail_page/topic_detail_page.dart';
 import 'user_profile_page.dart';
 
@@ -65,6 +70,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   String _currentQuery = '';
   int _currentPage = 1;
+  int _searchGeneration = 0;
   bool _isLoadingMore = false;
   bool _isSearching = false;
   List<SearchPost> _standardPosts = [];
@@ -73,8 +79,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   bool _hasMorePosts = false;
   bool _hasMoreUsers = false;
   bool _hasError = false;
+  Object? _searchError;
+  StackTrace? _searchErrorStack;
   bool _isLoadMoreFailed = false;
-  String _errorMessage = '';
 
   static const String _localRecentSearchesKey = 'local_recent_searches';
   static const int _maxLocalRecentSearches = 20;
@@ -299,6 +306,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         _hasMorePosts = false;
         _hasMoreUsers = false;
         _hasError = false;
+        _searchError = null;
+        _searchErrorStack = null;
         _isLoadMoreFailed = false;
       });
       _performSearch();
@@ -309,9 +318,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     setState(() {
       _filter = newFilter;
       _currentPage = 1;
-      _standardPosts = [];
-      _allPosts = [];
-      _allUsers = [];
+      if (_currentQuery.isEmpty) {
+        _standardPosts = [];
+        _allPosts = [];
+        _allUsers = [];
+      }
     });
     if (_currentQuery.isNotEmpty) {
       _performSearch();
@@ -345,6 +356,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     if (_currentQuery.isEmpty) return;
 
     final isLoadMore = _currentPage > 1;
+    if (!isLoadMore) {
+      _searchGeneration++;
+    }
+    final generation = _searchGeneration;
 
     setState(() {
       _hasError = false;
@@ -370,22 +385,22 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         typeFilter: 'topic',
       );
 
-      if (!mounted) return;
+      if (!mounted || generation != _searchGeneration) return;
       setState(() {
-        if (_currentPage == 1) {
+        if (!isLoadMore) {
           _standardPosts = result.posts;
           _allUsers = result.users;
         } else {
           _standardPosts.addAll(result.posts);
         }
-        _hasMorePosts = result.hasMorePosts;
+        _hasMorePosts = result.hasMorePosts && result.posts.isNotEmpty;
         _hasMoreUsers = result.hasMoreUsers;
         _isLoadingMore = false;
         _isSearching = false;
         _rebuildDisplayPosts();
       });
-    } catch (e) {
-      if (!mounted) return;
+    } catch (e, s) {
+      if (!mounted || generation != _searchGeneration) return;
       setState(() {
         _isLoadingMore = false;
         if (isLoadMore) {
@@ -393,8 +408,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           _isLoadMoreFailed = true;
         } else {
           _isSearching = false;
+          _standardPosts = [];
+          _allPosts = [];
+          _allUsers = [];
           _hasError = true;
-          _errorMessage = e.toString();
+          _searchError = e;
+          _searchErrorStack = s;
         }
       });
     }
@@ -413,6 +432,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   void _clearSearch() {
     _searchController.clear();
+    _searchGeneration++;
     setState(() {
       _currentQuery = '';
       _standardPosts = [];
@@ -421,6 +441,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _isSearching = false;
       _hasMorePosts = false;
       _hasMoreUsers = false;
+      _hasError = false;
+      _searchError = null;
+      _searchErrorStack = null;
+      _isLoadMoreFailed = false;
       _currentPage = 1;
     });
     _focusNode.requestFocus();
@@ -430,9 +454,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     setState(() {
       _filter = _filter.copyWith(clearCategory: true);
       _currentPage = 1;
-      _standardPosts = [];
-      _allPosts = [];
-      _allUsers = [];
+      if (_currentQuery.isEmpty) {
+        _standardPosts = [];
+        _allPosts = [];
+        _allUsers = [];
+      }
     });
     if (_currentQuery.isNotEmpty) {
       _performSearch();
@@ -443,9 +469,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     setState(() {
       _filter = _filter.clear();
       _currentPage = 1;
-      _standardPosts = [];
-      _allPosts = [];
-      _allUsers = [];
+      if (_currentQuery.isEmpty) {
+        _standardPosts = [];
+        _allPosts = [];
+        _allUsers = [];
+      }
     });
     if (_currentQuery.isNotEmpty) {
       _performSearch();
@@ -624,7 +652,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                           child: Text(
                             context.l10n.common_clear,
                             style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.primary,
+                              color: context.emphasis.accent,
                             ),
                           ),
                         ),
@@ -658,7 +686,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         borderRadius: context.shapes.borderRadius(8),
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
         child: Row(
           children: [
             Icon(
@@ -695,71 +723,95 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   Widget _buildSearchResults(ThemeData theme) {
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
-    if (_hasError && _allPosts.isEmpty) {
-      return _buildError(_errorMessage);
+    final blockedUsernames = BlockedUserFilter.normalizedUsernames(
+      ref.watch(preferencesProvider.select((p) => p.blockedUsernames)),
+    );
+    final posts = _allPosts
+        .where(
+          (post) => !BlockedUserFilter.isBlockedUsername(
+            post.username,
+            blockedUsernames,
+          ),
+        )
+        .toList(growable: false);
+    final users = _allUsers
+        .where(
+          (user) => !BlockedUserFilter.isBlockedUsername(
+            user.username,
+            blockedUsernames,
+          ),
+        )
+        .toList(growable: false);
+
+    if (_hasError && posts.isEmpty && users.isEmpty) {
+      return Padding(
+        padding: EdgeInsets.only(bottom: keyboardInset),
+        child: ErrorView(
+          error: _searchError ?? Exception(context.l10n.search_error),
+          stackTrace: _searchErrorStack,
+          onRetry: _performSearch,
+        ),
+      );
     }
 
-    if (_allPosts.isEmpty && _allUsers.isEmpty && !_isLoadingMore) {
+    if (posts.isEmpty && users.isEmpty && !_isLoadingMore) {
       if (_isSearching) {
-        return const Center(child: LoadingSpinner());
+        return TopicListSkeleton(
+          padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + keyboardInset),
+        );
       }
       return _buildNoResults(keyboardInset);
     }
 
     return Column(
       children: [
-        if (_allPosts.isNotEmpty || _allUsers.isNotEmpty)
+        if (posts.isNotEmpty || users.isNotEmpty)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Row(
               children: [
-                Text(
-                  context.l10n.search_resultCount(
-                    _allPosts.length,
-                    _hasMorePosts ? '+' : '',
+                if (!_isSearching)
+                  Text(
+                    context.l10n.search_resultCount(
+                      posts.length,
+                      _hasMorePosts ? '+' : '',
+                    ),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.outline,
+                    ),
                   ),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.outline,
-                  ),
-                ),
               ],
             ),
           ),
         Expanded(
-          child: ListView.builder(
-            controller: _scrollController,
-            padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + keyboardInset),
-            itemCount:
-                _allPosts.length +
-                (_allUsers.isNotEmpty ? _allUsers.length + 1 : 0) +
-                (_isLoadingMore || _isLoadMoreFailed ? 1 : 0),
-            itemBuilder: (context, index) {
-              if (index < _allPosts.length) {
-                final searchPost = _allPosts[index];
-                final enableLongPress = ref
-                    .watch(preferencesProvider)
-                    .longPressPreview;
-                return SearchPostCard(
-                  post: searchPost,
-                  onTap: () {
-                    final topic = searchPost.topic;
-                    if (topic != null) {
-                      Navigator.push(
-                        context,
-                        InteractionPageRoute(
-                          builder: (_) => TopicDetailPage(
-                            topicId: topic.id,
-                            scrollToPostNumber: searchPost.postNumber,
-                          ),
-                        ),
-                      );
-                    }
-                  },
-                  onLongPress: enableLongPress
-                      ? () => SearchPreviewDialog.show(
-                          context,
+          child: _isSearching
+              ? TopicListSkeleton(
+                  padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + keyboardInset),
+                )
+              : _FadeInSection(
+                  animate: true,
+                  child: ListView.builder(
+                    controller: _scrollController,
+                    addAutomaticKeepAlives: false,
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      16,
+                      16,
+                      16 + keyboardInset,
+                    ),
+                    itemCount:
+                        posts.length +
+                        (users.isNotEmpty ? users.length + 1 : 0) +
+                        1,
+                    itemBuilder: (context, index) {
+                      if (index < posts.length) {
+                        final searchPost = posts[index];
+                        final enableLongPress = ref
+                            .watch(preferencesProvider)
+                            .longPressPreview;
+                        return SearchPostCard(
                           post: searchPost,
-                          onOpen: () {
+                          onTap: () {
                             final topic = searchPost.topic;
                             if (topic != null) {
                               Navigator.push(
@@ -773,109 +825,107 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                               );
                             }
                           },
-                        )
-                      : null,
-                );
-              }
+                          onLongPress: enableLongPress
+                              ? () => SearchPreviewDialog.show(
+                                  context,
+                                  post: searchPost,
+                                  onOpen: () {
+                                    final topic = searchPost.topic;
+                                    if (topic != null) {
+                                      Navigator.push(
+                                        context,
+                                        InteractionPageRoute(
+                                          builder: (_) => TopicDetailPage(
+                                            topicId: topic.id,
+                                            scrollToPostNumber:
+                                                searchPost.postNumber,
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  },
+                                )
+                              : null,
+                        );
+                      }
 
-              final userStartIndex = _allPosts.length;
-              if (_allUsers.isNotEmpty && index == userStartIndex) {
-                return Padding(
-                  padding: const EdgeInsets.only(top: 16, bottom: 8),
-                  child: _buildSectionHeader(
-                    context.l10n.search_users,
-                    _allUsers.length,
-                    _hasMoreUsers,
-                  ),
-                );
-              }
-
-              if (_allUsers.isNotEmpty && index > userStartIndex) {
-                final userIndex = index - userStartIndex - 1;
-                if (userIndex < _allUsers.length) {
-                  return _SearchUserCard(
-                    user: _allUsers[userIndex],
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        InteractionPageRoute(
-                          builder: (_) => UserProfilePage(
-                            username: _allUsers[userIndex].username,
-                            uid: _allUsers[userIndex].id,
+                      final userStartIndex = posts.length;
+                      if (users.isNotEmpty && index == userStartIndex) {
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 16, bottom: 8),
+                          child: _buildSectionHeader(
+                            context.l10n.search_users,
+                            users.length,
+                            _hasMoreUsers,
                           ),
+                        );
+                      }
+
+                      if (users.isNotEmpty && index > userStartIndex) {
+                        final userIndex = index - userStartIndex - 1;
+                        if (userIndex < users.length) {
+                          return _SearchUserCard(
+                            user: users[userIndex],
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                InteractionPageRoute(
+                                  builder: (_) => UserProfilePage(
+                                    username: users[userIndex].username,
+                                    uid: users[userIndex].id,
+                                  ),
+                                ),
+                              );
+                            },
+                          );
+                        }
+                      }
+
+                      return Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Center(
+                          child: _isLoadMoreFailed
+                              ? GestureDetector(
+                                  onTap: () {
+                                    setState(() => _isLoadMoreFailed = false);
+                                    _loadMore();
+                                  },
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Symbols.refresh_rounded,
+                                        size: 16,
+                                        color: context.emphasis.accent,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        context.l10n.common_loadFailedTapRetry,
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          color: context.emphasis.accent,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              : _isLoadingMore
+                              ? const LoadingSpinner.standard()
+                              : !_hasMorePosts
+                              ? Text(
+                                  context.l10n.common_noMore,
+                                  style: TextStyle(
+                                    color: context.appColors.grey,
+                                  ),
+                                )
+                              : const SizedBox(height: 16),
                         ),
                       );
                     },
-                  );
-                }
-              }
-
-              if (_isLoadMoreFailed) {
-                return Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Center(
-                    child: GestureDetector(
-                      onTap: () {
-                        setState(() => _isLoadMoreFailed = false);
-                        _loadMore();
-                      },
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Symbols.refresh_rounded,
-                            size: 16,
-                            color: Theme.of(context).colorScheme.primary,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            context.l10n.common_loadFailedTapRetry,
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
                   ),
-                );
-              }
-
-              if (_isLoadingMore) {
-                return const Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Center(child: LoadingSpinner()),
-                );
-              }
-
-              return const SizedBox.shrink();
-            },
-          ),
+                ),
         ),
       ],
-    );
-  }
-
-  Widget _buildError(String error) {
-    final theme = Theme.of(context);
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Symbols.error_rounded, size: 48, color: theme.colorScheme.error),
-          const SizedBox(height: 16),
-          Text(context.l10n.search_error, style: theme.textTheme.titleMedium),
-          const SizedBox(height: 8),
-          Text(
-            error,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-            textAlign: TextAlign.center,
-          ),
-        ],
-      ),
     );
   }
 
@@ -912,6 +962,30 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 }
 
+/// 首次显现的轻柔淡入包装（尊重系统减弱动效偏好）
+class _FadeInSection extends StatelessWidget {
+  const _FadeInSection({required this.animate, required this.child});
+
+  final bool animate;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!animate ||
+        MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.reduceMotionOf(context)) {
+      return child;
+    }
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, child) => Opacity(opacity: value, child: child),
+      child: child,
+    );
+  }
+}
+
 class _SearchUserCard extends StatelessWidget {
   final SearchUser user;
   final VoidCallback? onTap;
@@ -921,56 +995,78 @@ class _SearchUserCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final cardRadius = context.shapes.borderRadius(10);
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 8),
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedSuperellipseBorder(
-        borderRadius: context.shapes.borderRadius(10),
-      ),
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
-            children: [
-              SmartAvatar(
-                imageUrl: user.getAvatarUrl().isNotEmpty
-                    ? user.getAvatarUrl(size: 80)
-                    : null,
-                radius: 20,
-                fallbackText: user.username,
-                backgroundColor: theme.colorScheme.secondaryContainer,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      user.username,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    if (user.name != null && user.name!.isNotEmpty)
-                      Text(
-                        user.name!,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
+    Widget card = Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: PageBackgroundScope.contentColor(
+            context,
+            theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow,
+          ),
+          shape: RoundedSuperellipseBorder(borderRadius: cardRadius),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            customBorder: RoundedSuperellipseBorder(borderRadius: cardRadius),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  SmartAvatar(
+                    imageUrl: user.getAvatarUrl().isNotEmpty
+                        ? user.getAvatarUrl(size: 80)
+                        : null,
+                    radius: 20,
+                    fallbackText: user.username,
+                    backgroundColor: theme.colorScheme.secondaryContainer,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          user.username,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
-                      ),
-                  ],
-                ),
+                        if (user.name != null && user.name!.isNotEmpty)
+                          Text(
+                            user.name!,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    Symbols.chevron_right_rounded,
+                    color: theme.colorScheme.outline,
+                  ),
+                ],
               ),
-              Icon(
-                Symbols.chevron_right_rounded,
-                color: theme.colorScheme.outline,
-              ),
-            ],
+            ),
           ),
         ),
       ),
     );
+
+    if (!Responsive.isMobile(context)) {
+      card = Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: Breakpoints.maxContentWidth,
+          ),
+          child: card,
+        ),
+      );
+    }
+    return card;
   }
 }

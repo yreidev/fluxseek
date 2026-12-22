@@ -1,4 +1,5 @@
 import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
@@ -6,8 +7,8 @@ import '../../l10n/s.dart';
 /// 可搜索的 AppBar
 ///
 /// 支持正常模式（显示标题）和搜索模式（显示输入框）之间的平滑切换，
-/// 并提供 [bottom]（如 TabBar）、[trailingActions]（扩展操作钮）
-/// 与 [showSubmitSearchButton]（显式提交搜索按钮）。
+/// 并提供非搜索模式下的 [bottom]（如 [MenuTabBar] / [TabBar]）、
+/// [trailingActions] 与 [showSubmitSearchButton]。
 class SearchableAppBar extends StatefulWidget implements PreferredSizeWidget {
   final String title;
   final bool isSearchMode;
@@ -22,10 +23,13 @@ class SearchableAppBar extends StatefulWidget implements PreferredSizeWidget {
   final String searchHint;
   final VoidCallback? onBackPressed;
 
-  /// AppBar 底部区域（如 TabBar / 筛选条），会自动纳入 [preferredSize]。
+  /// 非搜索模式下是否显示搜索按钮
+  final bool showSearchButton;
+
+  /// 非搜索模式下附加在底部的组件（如 [MenuTabBar] / [TabBar]）。
   final PreferredSizeWidget? bottom;
 
-  /// 附加在默认搜索/筛选按钮之后的右侧操作按钮列表。
+  /// 附加在默认搜索/筛选按钮之后的右侧操作按钮列表（仅在非搜索模式生效）。
   final List<Widget> trailingActions;
 
   /// 搜索模式下是否在右侧显示显式“提交搜索”按钮。
@@ -54,6 +58,7 @@ class SearchableAppBar extends StatefulWidget implements PreferredSizeWidget {
     this.initialSearchText,
     this.searchHint = '',
     this.onBackPressed,
+    this.showSearchButton = true,
     this.bottom,
     this.trailingActions = const <Widget>[],
     this.showSubmitSearchButton = true,
@@ -66,8 +71,10 @@ class SearchableAppBar extends StatefulWidget implements PreferredSizeWidget {
   State<SearchableAppBar> createState() => _SearchableAppBarState();
 
   @override
-  Size get preferredSize =>
-      Size.fromHeight(kToolbarHeight + (bottom?.preferredSize.height ?? 0.0));
+  Size get preferredSize => Size.fromHeight(
+    kToolbarHeight +
+        (!isSearchMode && bottom != null ? bottom!.preferredSize.height : 0.0),
+  );
 }
 
 class _SearchableAppBarState extends State<SearchableAppBar>
@@ -84,7 +91,8 @@ class _SearchableAppBarState extends State<SearchableAppBar>
     super.initState();
     _ownsController = widget.controller == null;
     _searchController =
-        widget.controller ?? TextEditingController(text: widget.initialSearchText);
+        widget.controller ??
+        TextEditingController(text: widget.initialSearchText);
     _ownsFocusNode = widget.focusNode == null;
     _focusNode = widget.focusNode ?? FocusNode();
     _animationController = AnimationController(
@@ -186,7 +194,6 @@ class _SearchableAppBarState extends State<SearchableAppBar>
                     hintText: widget.searchHint.isEmpty
                         ? context.l10n.common_searchHint
                         : widget.searchHint,
-                    border: InputBorder.none,
                     isDense: true,
                     contentPadding: const EdgeInsets.symmetric(
                       horizontal: 8,
@@ -198,7 +205,7 @@ class _SearchableAppBarState extends State<SearchableAppBar>
                             onPressed: _handleClear,
                           )
                         : null,
-                  ),
+                  ).withoutBorder(),
                 );
               },
             ),
@@ -212,22 +219,21 @@ class _SearchableAppBarState extends State<SearchableAppBar>
                   icon: const Icon(Symbols.search_rounded),
                   onPressed: () => _handleSubmit(_searchController.text),
                   tooltip:
-                      widget.submitSearchTooltip ??
-                      context.l10n.shellMotionUx_searchSubmitTooltip,
+                      widget.submitSearchTooltip ?? context.l10n.common_search,
+                ),
+              if (widget.showFilterButton) _buildFilterButton(theme),
+            ]
+          : [
+              if (widget.showSearchButton)
+                IconButton(
+                  icon: const Icon(Symbols.search_rounded),
+                  onPressed: widget.onSearchPressed,
+                  tooltip: context.l10n.common_search,
                 ),
               if (widget.showFilterButton) _buildFilterButton(theme),
               ...widget.trailingActions,
-            ]
-          : [
-              IconButton(
-                icon: const Icon(Symbols.search_rounded),
-                onPressed: widget.onSearchPressed,
-                tooltip: context.l10n.common_search,
-              ),
-              if (widget.showFilterButton) _buildFilterButton(theme),
-              ...widget.trailingActions,
             ],
-      bottom: widget.bottom,
+      bottom: widget.isSearchMode ? null : widget.bottom,
     );
   }
 

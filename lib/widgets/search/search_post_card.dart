@@ -1,17 +1,25 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
 import '../../models/category.dart';
 import '../../models/search_result.dart';
 import '../../providers/category_provider.dart';
-import '../../utils/font_awesome_helper.dart';
 import '../../utils/number_utils.dart';
 import '../../utils/platform_utils.dart';
+import '../../utils/responsive.dart';
+import '../common/category_tags_line.dart';
+import '../common/emoji_text.dart';
 import '../common/relative_time_text.dart';
 import '../common/smart_avatar.dart';
-import '../common/topic_badges.dart';
 
-/// 搜索结果帖子卡片 — 与话题列表卡片风格一致的紧凑横向布局
+/// 搜索结果帖子卡片 — 与话题卡片同款的标题置顶布局：
+/// 1. 标题（满宽，最多两行，支持搜索高亮）+ 右侧 `#楼层` 槽位
+///    （可选）摘要 blurb（支持搜索高亮）
+/// 2. 头像（32px，跨两行）+ 用户名 ······ 时间
+/// 3.                       ▪分类 + 标签 ······ 统计
+/// 无分类无标签时退化为单行署名：用户名 ······ 统计 + 时间
 class SearchPostCard extends ConsumerWidget {
   final SearchPost post;
   final VoidCallback? onTap;
@@ -29,184 +37,215 @@ class SearchPostCard extends ConsumerWidget {
     final theme = Theme.of(context);
     final topic = post.topic;
 
-    // 获取分类信息
     final categoryMap = ref.watch(categoryMapProvider).value;
     final categoryId = topic?.categoryId;
-    Category? category;
-    if (categoryId != null && categoryMap != null) {
-      category = categoryMap[categoryId];
-    }
+    final Category? category = (categoryId != null && categoryMap != null)
+        ? categoryMap[categoryId]
+        : null;
 
-    // 图标逻辑：本级 FA Icon -> 本级 Logo -> 父级 FA Icon -> 父级 Logo
-    IconData? faIcon = FontAwesomeHelper.getIcon(category?.icon);
-    String? logoUrl = category?.uploadedLogo;
+    final titleStyle = theme.textTheme.bodyMedium?.copyWith(
+      fontSize: 15,
+      fontWeight: FontWeight.w600,
+      height: 1.3,
+      color: theme.colorScheme.onSurface,
+    );
+    final metaColor = theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.8);
+    final cardRadius = context.shapes.borderRadius(10);
 
-    if (faIcon == null &&
-        (logoUrl == null || logoUrl.isEmpty) &&
-        category?.parentCategoryId != null) {
-      final parent = categoryMap?[category!.parentCategoryId];
-      faIcon = FontAwesomeHelper.getIcon(parent?.icon);
-      logoUrl = parent?.uploadedLogo;
-    }
-
-    return Card(
-      margin: const EdgeInsets.only(bottom: 8),
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        onSecondaryTap: PlatformUtils.isDesktop ? onLongPress : null,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // 左侧：用户头像
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: SmartAvatar(
-                  imageUrl: post.getAvatarUrl().isNotEmpty
-                      ? post.getAvatarUrl(size: 68)
-                      : null,
-                  radius: 17,
-                  fallbackText: post.username,
-                  backgroundColor: theme.colorScheme.secondaryContainer,
-                ),
-              ),
-              const SizedBox(width: 10),
-              // 右侧：多行内容
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // 第1行：标题 + 楼层号/AI标记
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: _buildTopicTitle(post, topic, theme)),
-                        if (post.isAiGenerated || post.postNumber > 1)
-                          const SizedBox(width: 8),
-                        if (post.isAiGenerated)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: Icon(
-                              Symbols.auto_awesome_rounded,
-                              size: 14,
-                              color: theme.colorScheme.tertiary,
+    Widget card = Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: PageBackgroundScope.contentColor(
+            context,
+            theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow,
+          ),
+          shape: RoundedSuperellipseBorder(borderRadius: cardRadius),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            customBorder: RoundedSuperellipseBorder(borderRadius: cardRadius),
+            onTap: onTap,
+            onLongPress: onLongPress,
+            onSecondaryTap: PlatformUtils.isDesktop ? onLongPress : null,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // 第 1 行：标题满宽置顶 + 右侧 #楼层 槽位
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: _buildTopicTitle(
+                          context,
+                          post,
+                          topic,
+                          theme,
+                          titleStyle,
+                        ),
+                      ),
+                      if (post.postNumber > 1) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          margin: const EdgeInsets.only(top: 1, left: 4),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: ShapeDecoration(
+                            color: theme.colorScheme.surfaceContainerHighest,
+                            shape: RoundedSuperellipseBorder(
+                              borderRadius: context.shapes.borderRadius(10),
                             ),
                           ),
-                        if (post.postNumber > 1)
-                          Container(
-                            margin: const EdgeInsets.only(top: 2),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
+                          child: Text(
+                            '#${post.postNumber}',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                              fontWeight: FontWeight.w500,
+                              fontSize: 10,
                             ),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              '#${post.postNumber}',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                                fontWeight: FontWeight.w500,
-                                fontSize: 10,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-
-                    // 摘要（紧凑显示，最多2行）
-                    if (post.blurb.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      _buildBlurb(post.blurb, theme),
-                    ],
-
-                    const SizedBox(height: 6),
-
-                    // 第2行：分类+标签（左） + 热度+时间（右），与 TopicCard 一致
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // 左侧：分类和标签
-                        Expanded(
-                          child: Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: [
-                              if (category != null)
-                                CategoryBadge(
-                                  category: category,
-                                  faIcon: faIcon,
-                                  logoUrl: logoUrl,
-                                ),
-                              if (topic != null)
-                                ...topic.tags
-                                    .take(3)
-                                    .map((tag) => TagBadge(name: tag.name)),
-                            ],
                           ),
                         ),
-                        // 右侧：热度 + 时间
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (post.likeCount > 0) ...[
-                              _buildStat(
-                                context,
-                                Symbols.favorite_rounded,
-                                post.likeCount,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                '·',
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant
-                                      .withValues(alpha: 0.5),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                            ],
-                            RelativeTimeText(
+                      ],
+                    ],
+                  ),
+
+                  // 摘要（支持搜索高亮，最多 2 行）
+                  if (post.blurb.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    _buildBlurb(context, post.blurb, theme),
+                  ],
+                  const SizedBox(height: 8),
+
+                  // 第 2+3 行：32px 头像跨两行，右侧上下两行元信息；
+                  // 无分类无标签时退化为单行署名
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      SmartAvatar(
+                        imageUrl: post.getAvatarUrl().isNotEmpty
+                            ? post.getAvatarUrl(size: 64)
+                            : null,
+                        radius: 16,
+                        fallbackText: post.username,
+                        backgroundColor: theme.colorScheme.secondaryContainer,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final stats = _buildStatsCluster(
+                              context,
+                              topic,
+                              constraints.maxWidth,
+                            );
+                            final hasCatTags =
+                                category != null ||
+                                (topic != null && topic.tags.isNotEmpty);
+                            final catTags = hasCatTags
+                                ? CategoryTagsLine(
+                                    category: category,
+                                    tags: topic?.tags ?? const [],
+                                    metaColor: metaColor,
+                                  )
+                                : null;
+                            final timeText = RelativeTimeText(
                               dateTime: post.createdAt,
                               style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant
-                                    .withValues(alpha: 0.7),
+                                color: metaColor,
                               ),
-                            ),
-                          ],
+                            );
+                            final authorName = Text(
+                              post.username,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.onSurface.withValues(
+                                  alpha: 0.85,
+                                ),
+                                fontWeight: FontWeight.w600,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            );
+
+                            if (catTags == null) {
+                              return Row(
+                                children: [
+                                  Expanded(child: authorName),
+                                  const SizedBox(width: 8),
+                                  if (stats != null) ...[
+                                    stats,
+                                    const SizedBox(width: 10),
+                                  ],
+                                  timeText,
+                                ],
+                              );
+                            }
+
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(child: authorName),
+                                    const SizedBox(width: 8),
+                                    timeText,
+                                  ],
+                                ),
+                                const SizedBox(height: 2),
+                                Row(
+                                  children: [
+                                    Expanded(child: catTags),
+                                    if (stats != null) ...[
+                                      const SizedBox(width: 8),
+                                      stats,
+                                    ],
+                                  ],
+                                ),
+                              ],
+                            );
+                          },
                         ),
-                      ],
-                    ),
-                  ],
-                ),
+                      ),
+                    ],
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
     );
+
+    if (!Responsive.isMobile(context)) {
+      card = Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: Breakpoints.maxContentWidth,
+          ),
+          child: card,
+        ),
+      );
+    }
+    return card;
   }
 
   Widget _buildTopicTitle(
+    BuildContext context,
     SearchPost post,
     SearchTopic? topic,
     ThemeData theme,
+    TextStyle? titleStyle,
   ) {
     if (topic == null) return const SizedBox.shrink();
 
-    final titleStyle = theme.textTheme.titleMedium?.copyWith(
-      fontWeight: FontWeight.w600,
-      height: 1.3,
-    );
-
-    // 如果有高亮标题，使用高亮版本
     if (post.topicTitleHeadline != null &&
         post.topicTitleHeadline!.isNotEmpty) {
       return _buildHighlightedTitle(
+        context,
         post.topicTitleHeadline!,
         topic,
         theme,
@@ -214,35 +253,21 @@ class SearchPostCard extends ConsumerWidget {
       );
     }
 
+    if (!topic.closed && !topic.archived) {
+      return EmojiText(
+        topic.title,
+        style: titleStyle,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      );
+    }
+
     return Text.rich(
       TextSpan(
         style: titleStyle,
         children: [
-          if (topic.closed)
-            WidgetSpan(
-              alignment: PlaceholderAlignment.middle,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: Icon(
-                  Symbols.lock_rounded,
-                  size: 16,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          if (topic.archived)
-            WidgetSpan(
-              alignment: PlaceholderAlignment.middle,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: Icon(
-                  Symbols.archive_rounded,
-                  size: 16,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          TextSpan(text: topic.title),
+          ..._buildTitleStateIcons(topic, theme),
+          ...EmojiText.buildEmojiSpans(context, topic.title, titleStyle),
         ],
       ),
       maxLines: 2,
@@ -250,65 +275,61 @@ class SearchPostCard extends ConsumerWidget {
     );
   }
 
-  /// 带状态图标的高亮标题
-  Widget _buildHighlightedTitle(
-    String headline,
-    SearchTopic topic,
-    ThemeData theme,
-    TextStyle? style,
-  ) {
-    final spans = <InlineSpan>[];
-
-    // 状态图标
-    if (topic.closed) {
-      spans.add(
+  List<InlineSpan> _buildTitleStateIcons(SearchTopic topic, ThemeData theme) {
+    return [
+      if (topic.closed)
         WidgetSpan(
           alignment: PlaceholderAlignment.middle,
           child: Padding(
             padding: const EdgeInsets.only(right: 4),
             child: Icon(
               Symbols.lock_rounded,
-              size: 16,
+              size: 15,
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
         ),
-      );
-    }
-    if (topic.archived) {
-      spans.add(
+      if (topic.archived)
         WidgetSpan(
           alignment: PlaceholderAlignment.middle,
           child: Padding(
             padding: const EdgeInsets.only(right: 4),
             child: Icon(
               Symbols.archive_rounded,
-              size: 16,
+              size: 15,
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
         ),
-      );
-    }
+    ];
+  }
 
-    // 解析高亮文本
+  Widget _buildHighlightedTitle(
+    BuildContext context,
+    String headline,
+    SearchTopic topic,
+    ThemeData theme,
+    TextStyle? style,
+  ) {
+    final spans = <InlineSpan>[..._buildTitleStateIcons(topic, theme)];
     final regex = RegExp(r'<span class="search-highlight">(.*?)</span>');
     final matches = regex.allMatches(headline);
 
+    void addPlain(String html) => spans.addAll(
+      EmojiText.buildEmojiSpans(
+        context,
+        html.replaceAll(RegExp(r'<[^>]*>'), ''),
+        style,
+      ),
+    );
+
     if (matches.isEmpty) {
-      final cleanText = headline.replaceAll(RegExp(r'<[^>]*>'), '');
-      spans.add(TextSpan(text: cleanText));
+      addPlain(headline);
     } else {
-      int lastEnd = 0;
+      var lastEnd = 0;
       for (final match in matches) {
         if (match.start > lastEnd) {
-          spans.add(
-            TextSpan(
-              text: headline
-                  .substring(lastEnd, match.start)
-                  .replaceAll(RegExp(r'<[^>]*>'), ''),
-            ),
-          );
+          addPlain(headline.substring(lastEnd, match.start));
         }
         spans.add(
           TextSpan(
@@ -316,20 +337,14 @@ class SearchPostCard extends ConsumerWidget {
             style: TextStyle(
               backgroundColor: theme.colorScheme.primaryContainer,
               color: theme.colorScheme.onPrimaryContainer,
-              fontWeight: FontWeight.w600,
+              fontWeight: FontWeight.w500,
             ),
           ),
         );
         lastEnd = match.end;
       }
       if (lastEnd < headline.length) {
-        spans.add(
-          TextSpan(
-            text: headline
-                .substring(lastEnd)
-                .replaceAll(RegExp(r'<[^>]*>'), ''),
-          ),
-        );
+        addPlain(headline.substring(lastEnd));
       }
     }
 
@@ -340,7 +355,7 @@ class SearchPostCard extends ConsumerWidget {
     );
   }
 
-  Widget _buildBlurb(String blurb, ThemeData theme) {
+  Widget _buildBlurb(BuildContext context, String blurb, ThemeData theme) {
     final style = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
       height: 1.4,
@@ -351,7 +366,7 @@ class SearchPostCard extends ConsumerWidget {
 
     if (matches.isEmpty) {
       final cleanText = blurb.replaceAll(RegExp(r'<[^>]*>'), '');
-      return Text(
+      return EmojiText(
         cleanText,
         style: style,
         maxLines: 2,
@@ -359,15 +374,19 @@ class SearchPostCard extends ConsumerWidget {
       );
     }
 
-    final spans = <TextSpan>[];
-    int lastEnd = 0;
+    final spans = <InlineSpan>[];
+    var lastEnd = 0;
+    void addPlain(String html) => spans.addAll(
+      EmojiText.buildEmojiSpans(
+        context,
+        html.replaceAll(RegExp(r'<[^>]*>'), ''),
+        style,
+      ),
+    );
 
     for (final match in matches) {
       if (match.start > lastEnd) {
-        final beforeText = blurb
-            .substring(lastEnd, match.start)
-            .replaceAll(RegExp(r'<[^>]*>'), '');
-        spans.add(TextSpan(text: beforeText));
+        addPlain(blurb.substring(lastEnd, match.start));
       }
       spans.add(
         TextSpan(
@@ -375,7 +394,7 @@ class SearchPostCard extends ConsumerWidget {
           style: TextStyle(
             backgroundColor: theme.colorScheme.primaryContainer,
             color: theme.colorScheme.onPrimaryContainer,
-            fontWeight: FontWeight.w600,
+            fontWeight: FontWeight.w500,
           ),
         ),
       );
@@ -383,10 +402,7 @@ class SearchPostCard extends ConsumerWidget {
     }
 
     if (lastEnd < blurb.length) {
-      final afterText = blurb
-          .substring(lastEnd)
-          .replaceAll(RegExp(r'<[^>]*>'), '');
-      spans.add(TextSpan(text: afterText));
+      addPlain(blurb.substring(lastEnd));
     }
 
     return RichText(
@@ -396,13 +412,42 @@ class SearchPostCard extends ConsumerWidget {
     );
   }
 
-  Widget _buildStat(BuildContext context, IconData icon, int count) {
-    final theme = Theme.of(context);
-    final color = theme.colorScheme.onSurfaceVariant;
+  Widget? _buildStatsCluster(
+    BuildContext context,
+    SearchTopic? topic,
+    double availableWidth,
+  ) {
+    final replies = topic != null ? (topic.postsCount - 1).clamp(0, 999999) : 0;
+    final showViews = availableWidth >= 460 && topic != null && topic.views > 0;
+
+    final children = <Widget>[
+      if (showViews)
+        _buildStat(context, Symbols.visibility_rounded, topic.views),
+      if (post.likeCount > 0)
+        _buildStat(context, Symbols.favorite_border_rounded, post.likeCount),
+      if (replies > 0)
+        _buildStat(context, Symbols.chat_bubble_rounded, replies),
+    ];
+    if (children.isEmpty) return null;
+
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 14, color: color),
+        for (var i = 0; i < children.length; i++) ...[
+          if (i > 0) const SizedBox(width: 10),
+          children[i],
+        ],
+      ],
+    );
+  }
+
+  Widget _buildStat(BuildContext context, IconData icon, int count) {
+    final theme = Theme.of(context);
+    final color = theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.75);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 13, color: color),
         const SizedBox(width: 3),
         Text(
           NumberUtils.formatCount(count),

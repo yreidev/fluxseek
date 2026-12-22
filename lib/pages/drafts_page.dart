@@ -1,18 +1,21 @@
-import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:m3e_ui/m3e_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../l10n/s.dart';
 import '../models/draft.dart';
 import '../navigation/nav_action_bus.dart';
+import '../providers/shortcut_provider.dart';
 import '../services/draft_controller.dart';
 import '../services/toast_service.dart';
 import '../utils/dialog_utils.dart';
+import '../utils/platform_utils.dart';
+import '../widgets/common/emoji_text.dart';
 import '../widgets/common/error_view.dart';
 import '../widgets/common/relative_time_text.dart';
 import '../widgets/common/skeleton.dart';
-import '../widgets/desktop_refresh_indicator.dart';
 import '../widgets/layout/master_detail_layout.dart';
 import '../widgets/post/reply_sheet.dart';
 import 'create_topic_page.dart';
@@ -58,18 +61,31 @@ class DraftsPage extends ConsumerStatefulWidget {
 
 class _DraftsPageState extends ConsumerState<DraftsPage> {
   final ScrollController _scrollController = ScrollController();
+  final GlobalKey<M3eRefreshIndicatorState> _refreshKey =
+      GlobalKey<M3eRefreshIndicatorState>();
   Draft? _selectedDraft;
 
   @override
   void initState() {
     super.initState();
     _scrollController.addListener(_publishScrollProgress);
+    if (PlatformUtils.isDesktop) {
+      desktopRefreshNotifier.addListener(_onDesktopRefresh);
+    }
   }
 
   @override
   void dispose() {
+    if (PlatformUtils.isDesktop) {
+      desktopRefreshNotifier.removeListener(_onDesktopRefresh);
+    }
     _scrollController.dispose();
     super.dispose();
+  }
+
+  void _onDesktopRefresh() {
+    if (!mounted || !widget.isActive) return;
+    _refreshKey.currentState?.show();
   }
 
   void _publishScrollProgress() {
@@ -122,7 +138,8 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
       }
     });
 
-    final master = DesktopRefreshIndicator(
+    final master = M3eRefreshIndicator(
+      key: _refreshKey,
       onRefresh: _onRefresh,
       child: draftsAsync.when(
         data: (result) => _buildDraftListBody(context, result, showSplit),
@@ -167,6 +184,7 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
   ) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final bottomPadding = MediaQuery.paddingOf(context).bottom;
 
     return Column(
       children: [
@@ -175,9 +193,11 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
             width: double.infinity,
             margin: const EdgeInsets.fromLTRB(12, 10, 12, 2),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
+            decoration: ShapeDecoration(
               color: cs.secondaryContainer.withValues(alpha: 0.55),
-              borderRadius: BorderRadius.circular(10),
+              shape: RoundedSuperellipseBorder(
+                borderRadius: context.shapes.borderRadius(10),
+              ),
             ),
             child: Row(
               children: [
@@ -200,26 +220,23 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
           ),
         Expanded(
           child: result.drafts.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(
-                        Symbols.drafts_rounded,
-                        size: 64,
-                        color: Colors.grey,
+              ? LayoutBuilder(
+                  builder: (context, constraints) => SingleChildScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: constraints.maxHeight,
                       ),
-                      const SizedBox(height: 16),
-                      Text(
-                        context.l10n.drafts_empty,
-                        style: const TextStyle(color: Colors.grey),
+                      child: AppEmptyState(
+                        icon: const Icon(Symbols.drafts_rounded),
+                        title: context.l10n.drafts_empty,
                       ),
-                    ],
+                    ),
                   ),
                 )
               : ListView.builder(
                   controller: _scrollController,
-                  padding: const EdgeInsets.all(12),
+                  padding: EdgeInsets.fromLTRB(12, 12, 12, 12 + bottomPadding),
                   itemCount: result.drafts.length,
                   itemBuilder: (context, index) {
                     final draft = result.drafts[index];
@@ -357,7 +374,7 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
                     ? const SizedBox(
                         width: 16,
                         height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: LoadingSpinner(size: 16),
                       )
                     : Text(dialogContext.l10n.common_delete),
               ),
@@ -377,31 +394,15 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
   }
 }
 
-/// 宽屏双栏空状态占位（匹配 MasterDetailEmptyState 视觉风格）
+/// 宽屏双栏空状态占位
 class _DraftMasterDetailEmptyState extends StatelessWidget {
   const _DraftMasterDetailEmptyState();
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            Symbols.drafts_rounded,
-            size: 64,
-            color: theme.colorScheme.outlineVariant,
-          ),
-          const SizedBox(height: 16),
-          Text(
-            context.l10n.readerEditorUx_draftEmptyDetail,
-            style: theme.textTheme.bodyLarge?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
+    return AppEmptyState(
+      icon: const Icon(Symbols.drafts_rounded),
+      title: context.l10n.readerEditorUx_draftEmptyDetail,
     );
   }
 }
@@ -439,9 +440,11 @@ class _DraftDetailPane extends StatelessWidget {
                     horizontal: 8,
                     vertical: 3,
                   ),
-                  decoration: BoxDecoration(
+                  decoration: ShapeDecoration(
                     color: cs.secondaryContainer,
-                    borderRadius: BorderRadius.circular(8),
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: context.shapes.borderRadius(8),
+                    ),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -488,10 +491,10 @@ class _DraftDetailPane extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
-          Text(
+          EmojiText(
             draft.displayTitle,
             style: theme.textTheme.headlineSmall?.copyWith(
-              fontWeight: FontWeight.w800,
+              fontWeight: FontWeight.w700,
             ),
           ),
           const Divider(height: 24),
@@ -533,6 +536,7 @@ class _DraftCard extends StatelessWidget {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final data = draft.data;
+    final cardRadius = context.shapes.borderRadius(10);
 
     String typeLabel;
     IconData typeIcon;
@@ -558,115 +562,131 @@ class _DraftCard extends StatelessWidget {
     final title = draft.displayTitle;
     final content = data.reply;
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 8),
-      clipBehavior: Clip.antiAlias,
-      color: selected ? cs.secondaryContainer.withValues(alpha: 0.45) : null,
-      shape: selected
-          ? RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: BorderSide(color: cs.primary.withValues(alpha: 0.5)),
-            )
-          : null,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: selected
+              ? cs.surfaceContainerHighest
+              : PageBackgroundScope.contentColor(
+                  context,
+                  theme.cardTheme.color ?? cs.surfaceContainerLow,
+                ),
+          shape: RoundedSuperellipseBorder(
+            borderRadius: cardRadius,
+            side: selected
+                ? BorderSide(color: cs.primary.withValues(alpha: 0.5))
+                : BorderSide.none,
+          ),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            customBorder: RoundedSuperellipseBorder(borderRadius: cardRadius),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: cs.primaryContainer,
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          typeIcon,
-                          size: 14,
-                          color: cs.onPrimaryContainer,
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
                         ),
-                        const SizedBox(width: 4),
-                        Text(
-                          typeLabel,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: cs.onPrimaryContainer,
-                            fontWeight: FontWeight.w600,
+                        decoration: ShapeDecoration(
+                          color: cs.primaryContainer,
+                          shape: RoundedSuperellipseBorder(
+                            borderRadius: context.shapes.borderRadius(6),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              typeIcon,
+                              size: 14,
+                              color: cs.onPrimaryContainer,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              typeLabel,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: cs.onPrimaryContainer,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (isLocalOnly) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 3,
+                          ),
+                          decoration: ShapeDecoration(
+                            color: cs.surfaceContainerHighest,
+                            shape: RoundedSuperellipseBorder(
+                              borderRadius: context.shapes.borderRadius(6),
+                            ),
+                          ),
+                          child: Text(
+                            context.l10n.readerEditorUx_draftLocalBadge,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontSize: 10.5,
+                              color: cs.onSurfaceVariant,
+                            ),
                           ),
                         ),
                       ],
-                    ),
-                  ),
-                  if (isLocalOnly) ...[
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: cs.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        context.l10n.readerEditorUx_draftLocalBadge,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          fontSize: 10.5,
-                          color: cs.onSurfaceVariant,
+                      const SizedBox(width: 8),
+                      if (draft.updatedAt != null)
+                        RelativeTimeText(
+                          dateTime: draft.updatedAt,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                          ),
                         ),
+                      const Spacer(),
+                      IconButton(
+                        icon: Icon(
+                          Symbols.delete_rounded,
+                          size: 20,
+                          color: cs.error,
+                        ),
+                        onPressed: onDelete,
+                        visualDensity: VisualDensity.compact,
+                        tooltip: context.l10n.drafts_deleteDraft,
                       ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  EmojiText(
+                    title,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w500,
                     ),
-                  ],
-                  const SizedBox(width: 8),
-                  if (draft.updatedAt != null)
-                    RelativeTimeText(
-                      dateTime: draft.updatedAt,
-                      style: theme.textTheme.labelSmall?.copyWith(
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (content != null && content.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      content,
+                      style: theme.textTheme.bodyMedium?.copyWith(
                         color: cs.onSurfaceVariant,
                       ),
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                  const Spacer(),
-                  IconButton(
-                    icon: Icon(
-                      Symbols.delete_rounded,
-                      size: 20,
-                      color: cs.error,
-                    ),
-                    onPressed: onDelete,
-                    visualDensity: VisualDensity.compact,
-                    tooltip: context.l10n.drafts_deleteDraft,
-                  ),
+                  ],
                 ],
               ),
-              const SizedBox(height: 12),
-              Text(
-                title,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              if (content != null && content.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  content,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: cs.onSurfaceVariant,
-                  ),
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ],
+            ),
           ),
         ),
       ),
@@ -697,26 +717,31 @@ class _DraftCardSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Card(
+      color: PageBackgroundScope.isActive(context) ? Colors.transparent : null,
       margin: const EdgeInsets.only(bottom: 8),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedSuperellipseBorder(
+        borderRadius: context.shapes.borderRadius(10),
+      ),
+      child: const Padding(
+        padding: EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
                 SkeletonBox(width: 60, height: 22, borderRadius: 6),
-                const SizedBox(width: 8),
+                SizedBox(width: 8),
                 SkeletonBox(width: 50, height: 14),
-                const Spacer(),
+                Spacer(),
                 SkeletonBox(width: 24, height: 24, borderRadius: 12),
               ],
             ),
-            const SizedBox(height: 12),
+            SizedBox(height: 12),
             SkeletonBox(width: double.infinity, height: 18),
-            const SizedBox(height: 8),
+            SizedBox(height: 8),
             SkeletonBox(width: double.infinity, height: 14),
-            const SizedBox(height: 4),
+            SizedBox(height: 4),
             SkeletonBox(width: 200, height: 14),
           ],
         ),

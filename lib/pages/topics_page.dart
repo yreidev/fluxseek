@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io' show Platform;
+import 'dart:math' as math;
 import 'dart:ui' as ui show lerpDouble;
 
 import 'package:app_icons/app_icons.dart';
@@ -14,8 +15,7 @@ import 'package:flutter/rendering.dart'
         LayerHandle,
         PaintingContext,
         RenderProxyBox,
-        ScrollCacheExtent,
-        ScrollDirection;
+        ScrollCacheExtent;
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ignore: depend_on_referenced_packages
@@ -33,11 +33,14 @@ import '../providers/app_state_refresher.dart';
 import '../providers/nodeseek_providers.dart';
 import '../providers/pinned_categories_provider.dart';
 import '../providers/preferences_provider.dart';
+import '../providers/read_later_provider.dart';
 import '../providers/selected_topic_provider.dart';
 import '../providers/shortcut_provider.dart';
 import '../providers/theme_provider.dart';
 import '../services/clipboard_topic_link_service.dart';
 import '../services/toast_service.dart';
+import '../theme/app_colors.dart';
+import '../utils/blocked_user_filter.dart';
 import '../utils/dialog_utils.dart';
 import '../utils/platform_utils.dart';
 import '../utils/responsive.dart';
@@ -51,9 +54,11 @@ import '../widgets/common/topic_badges.dart';
 import '../widgets/layout/adaptive_scaffold.dart' show BottomNavClearance;
 import '../widgets/layout/master_detail_layout.dart';
 import '../widgets/offline_indicator.dart';
+import '../widgets/read_later/read_later_feed_entry.dart';
 import '../widgets/topic/category_drawer.dart';
 import '../widgets/topic/category_tab_manager_sheet.dart';
 import '../widgets/topic/filter_dropdown.dart';
+import '../widgets/topic/keyword_filter_hint_bar.dart';
 import '../widgets/topic/pinned_topics_header.dart';
 import '../widgets/topic/topic_item_builder.dart';
 import '../widgets/topic/topic_list_skeleton.dart';
@@ -677,6 +682,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
     if (!mounted || !widget.isActive) return;
+    if (!ref.read(preferencesProvider).clipboardTopicLinkDetection) return;
     final route = ModalRoute.of(context);
     if (route != null && !route.isCurrent) return;
     unawaited(ClipboardTopicLinkService.checkAndPrompt(context));
@@ -1064,7 +1070,6 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
     });
 
     ref.listen(scrollToTopProvider, (previous, next) {
-      ref.read(fabRefreshModeProvider.notifier).state = false;
       _headerController.expand();
     });
 
@@ -1212,26 +1217,7 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
             ),
             _SearchSlotSpacer(controller: _headerController),
             if (isLoggedIn && !Responsive.showNavigationRail(context))
-              SizedBox(
-                width: 40,
-                height: 40,
-                child: IconButtonTheme(
-                  data: IconButtonThemeData(
-                    style: (IconButtonTheme.of(context).style ??
-                            const ButtonStyle())
-                        .copyWith(
-                          visualDensity: VisualDensity.compact,
-                          padding: const WidgetStatePropertyAll(
-                            EdgeInsets.zero,
-                          ),
-                          minimumSize: const WidgetStatePropertyAll(
-                            Size(40, 40),
-                          ),
-                        ),
-                  ),
-                  child: const NotificationIconButton(),
-                ),
-              ),
+              const NotificationIconButton(compact: true),
             if (kDebugMode)
               IconButton(
                 icon: const Icon(Symbols.bug_report_rounded),
@@ -1401,19 +1387,6 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
       return false;
     }
 
-    // 追踪用户主动垂直滚动方向以切换 FAB 刷新模式
-    if (notification is UserScrollNotification) {
-      if (notification.direction == ScrollDirection.forward) {
-        if (!ref.read(fabRefreshModeProvider)) {
-          ref.read(fabRefreshModeProvider.notifier).state = true;
-        }
-      } else if (notification.direction == ScrollDirection.reverse) {
-        if (ref.read(fabRefreshModeProvider)) {
-          ref.read(fabRefreshModeProvider.notifier).state = false;
-        }
-      }
-    }
-
     if (_pageTransitioning) {
       final userDriven =
           notification is UserScrollNotification ||
@@ -1429,9 +1402,6 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
     if (notification is ScrollUpdateNotification) {
       final delta = notification.scrollDelta;
       final metrics = notification.metrics;
-      if (metrics.pixels <= 0 && ref.read(fabRefreshModeProvider)) {
-        ref.read(fabRefreshModeProvider.notifier).state = false;
-      }
       final beyondBottom =
           metrics.pixels > metrics.maxScrollExtent ||
           (delta != null && metrics.pixels - delta > metrics.maxScrollExtent);
@@ -2379,8 +2349,13 @@ class _TopicListState extends ConsumerState<_TopicList>
 
   AsyncValue<List<Topic>>? _cachedTopicsAsync;
   List<Topic>? _lastSplitTopics;
+  List<String> _lastSplitKeywords = const [];
+  List<String> _lastSplitBlocked = const [];
+  List<Topic> _cachedVisibleTopics = const [];
   List<Topic> _cachedPinnedTopics = const [];
   List<Topic> _cachedRegularTopics = const [];
+  int _cachedHiddenCount = 0;
+  int _cachedHiddenByBlocked = 0;
   bool _pinnedExpanded = false;
   bool _markingPinnedRead = false;
 
@@ -2602,23 +2577,82 @@ class _TopicListState extends ConsumerState<_TopicList>
     final enableLongPress = ref.watch(
       preferencesProvider.select((p) => p.longPressPreview),
     );
+    final filterKeywords = ref.watch(
+      preferencesProvider.select((p) => p.topicFilterKeywords),
+    );
+    final blockedUsernames = ref.watch(
+      preferencesProvider.select((p) => p.blockedUsernames),
+    );
+    final showFilterHint = ref.watch(
+      preferencesProvider.select((p) => p.showFilterHint),
+    );
+    final showReadLater =
+        widget.categoryId == null &&
+        ref.watch(preferencesProvider.select((p) => p.readLaterInFeed)) &&
+        ref.watch(readLaterProvider.select((items) => items.isNotEmpty));
     final isLoggedIn = ref.watch(
       currentUserProvider.select((v) => v.value != null),
     );
 
+    final visibleTopicsAsync = topicsAsync.whenData((topics) {
+      if (!identical(_lastSplitTopics, topics) ||
+          !listEquals(_lastSplitKeywords, filterKeywords) ||
+          !listEquals(_lastSplitBlocked, blockedUsernames)) {
+        _lastSplitTopics = topics;
+        _lastSplitKeywords = filterKeywords;
+        _lastSplitBlocked = blockedUsernames;
+
+        final normalizedBlocked = BlockedUserFilter.normalizedUsernames(
+          blockedUsernames,
+        );
+        var hiddenCount = 0;
+        var hiddenByBlocked = 0;
+        final visible = <Topic>[];
+        final pinned = <Topic>[];
+        final regular = <Topic>[];
+
+        for (final t in topics) {
+          if (BlockedUserFilter.isBlockedTopic(t, normalizedBlocked)) {
+            hiddenCount++;
+            hiddenByBlocked++;
+            continue;
+          }
+          if (BlockedUserFilter.matchesFilterKeywords(t, filterKeywords)) {
+            hiddenCount++;
+            continue;
+          }
+          visible.add(t);
+          if (t.pinned) {
+            pinned.add(t);
+          } else {
+            regular.add(t);
+          }
+        }
+
+        _cachedVisibleTopics = visible;
+        _cachedPinnedTopics = pinned;
+        _cachedRegularTopics = regular;
+        _cachedHiddenCount = hiddenCount;
+        _cachedHiddenByBlocked = hiddenByBlocked;
+      }
+      return _cachedVisibleTopics;
+    });
+
     if (PlatformUtils.isDesktop &&
         (_lastShortcutTabActive != (isCurrentTab && widget.parentActive) ||
-            !identical(_lastShortcutTopicsAsync, topicsAsync))) {
+            !identical(_lastShortcutTopicsAsync, visibleTopicsAsync))) {
       _lastShortcutTabActive = isCurrentTab && widget.parentActive;
-      _lastShortcutTopicsAsync = topicsAsync;
+      _lastShortcutTopicsAsync = visibleTopicsAsync;
       if (isCurrentTab && widget.parentActive) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           _listShortcutBinding.register(context, {
-            ShortcutAction.nextItem: () => _moveKeyboardFocus(1, topicsAsync),
+            ShortcutAction.nextItem: () =>
+                _moveKeyboardFocus(1, visibleTopicsAsync),
             ShortcutAction.previousItem: () =>
-                _moveKeyboardFocus(-1, topicsAsync),
-            ShortcutAction.openItem: () => _openFocusedTopic(topicsAsync),
+                _moveKeyboardFocus(-1, visibleTopicsAsync),
+            ShortcutAction.openItem: () =>
+                _openFocusedTopic(visibleTopicsAsync),
           });
         });
       } else {
@@ -2631,11 +2665,14 @@ class _TopicListState extends ConsumerState<_TopicList>
 
     final bottomClearance =
         12.0 +
-        MediaQuery.paddingOf(context).bottom +
-        BottomNavClearance.bottomInsetOf(context);
+        math.max(
+          MediaQuery.paddingOf(context).bottom,
+          BottomNavClearance.bottomInsetOf(context),
+        );
 
-    return topicsAsync.when(
+    return visibleTopicsAsync.when(
       data: (topics) {
+        final hasFilterHint = showFilterHint && _cachedHiddenCount > 0;
         if (topics.isEmpty) {
           return M3eRefreshIndicator(
             key: _refreshIndicatorKey,
@@ -2648,44 +2685,62 @@ class _TopicListState extends ConsumerState<_TopicList>
             },
             child: ClipRSuperellipse(
               borderRadius: _topBorderRadius,
-              child: ListView(
-                controller: _scrollController,
-                physics: _TopSnapScrollPhysics(
-                  controller: widget.headerController,
-                  parent: const AlwaysScrollableScrollPhysics(),
-                ),
-                padding: EdgeInsets.only(
-                  top: widget.topInset + 8,
-                  bottom: bottomClearance,
-                ),
+              child: Stack(
                 children: [
-                  const SizedBox(height: 100),
-                  Center(child: Text(context.l10n.topics_noTopics)),
+                  ListView(
+                    controller: _scrollController,
+                    physics: _TopSnapScrollPhysics(
+                      controller: widget.headerController,
+                      parent: const AlwaysScrollableScrollPhysics(),
+                    ),
+                    padding: EdgeInsets.only(
+                      top: widget.topInset + 8,
+                      bottom: bottomClearance,
+                    ),
+                    children: [
+                      if (hasFilterHint)
+                        KeywordFilterHintBar(
+                          hiddenCount: _cachedHiddenCount,
+                          hiddenByBlocked: _cachedHiddenByBlocked,
+                        ),
+                      if (showReadLater) const ReadLaterFeedEntry(),
+                      const SizedBox(height: 64),
+                      AppEmptyState(
+                        icon: const Icon(Symbols.article_rounded),
+                        title: context.l10n.topics_noTopics,
+                      ),
+                    ],
+                  ),
+                  _TopEdgeFade(
+                    headerController: widget.headerController,
+                    scrollController: _scrollController,
+                    topInset: widget.topInset,
+                  ),
                 ],
               ),
             ),
           );
         }
 
-        if (!identical(_lastSplitTopics, topics)) {
-          _lastSplitTopics = topics;
-          _cachedPinnedTopics = [
-            for (final t in topics)
-              if (t.pinned) t,
-          ];
-          _cachedRegularTopics = [
-            for (final t in topics)
-              if (!t.pinned) t,
-          ];
-        }
         final pinnedTopics = _cachedPinnedTopics;
         final regularTopics = _cachedRegularTopics;
         final hasPinned = pinnedTopics.isNotEmpty;
-        final visiblePinnedCount =
-            hasPinned && _pinnedExpanded ? pinnedTopics.length : 0;
-        final pinnedHeaderOffset = hasPinned ? 1 : 0;
-        // 0 = top inset, [1 = pinned header], [pinned items...], regular items..., footer, bottom inset
-        final regularStartIndex = 1 + pinnedHeaderOffset + visiblePinnedCount;
+        final visiblePinnedCount = hasPinned && _pinnedExpanded
+            ? pinnedTopics.length
+            : 0;
+        // 0 = top inset, [filterHint], [readLater], [pinned header], [pinned items...], regular items..., footer, bottom inset
+        final filterHintIndex = hasFilterHint ? 1 : -1;
+        final readLaterIndex = showReadLater ? (hasFilterHint ? 2 : 1) : -1;
+        final pinnedHeaderIndex = hasPinned
+            ? 1 + (hasFilterHint ? 1 : 0) + (showReadLater ? 1 : 0)
+            : -1;
+        final pinnedStartIndex = hasPinned ? pinnedHeaderIndex + 1 : -1;
+        final regularStartIndex =
+            1 +
+            (hasFilterHint ? 1 : 0) +
+            (showReadLater ? 1 : 0) +
+            (hasPinned ? 1 : 0) +
+            visiblePinnedCount;
         final footerIndex = regularStartIndex + regularTopics.length;
         final totalCount = footerIndex + 2;
 
@@ -2728,11 +2783,23 @@ class _TopicListState extends ConsumerState<_TopicList>
                         return SizedBox(height: widget.topInset + 8);
                       }
 
-                      if (hasPinned && index == 1) {
+                      if (hasFilterHint && index == filterHintIndex) {
+                        return KeywordFilterHintBar(
+                          hiddenCount: _cachedHiddenCount,
+                          hiddenByBlocked: _cachedHiddenByBlocked,
+                        );
+                      }
+
+                      if (showReadLater && index == readLaterIndex) {
+                        return const ReadLaterFeedEntry();
+                      }
+
+                      if (hasPinned && index == pinnedHeaderIndex) {
                         final pinnedUnread = pinnedTopics.fold<int>(
                           0,
                           (sum, t) =>
-                              sum + (t.unread > 0 ? t.unread : (t.unseen ? 1 : 0)),
+                              sum +
+                              (t.unread > 0 ? t.unread : (t.unseen ? 1 : 0)),
                         );
                         return PinnedTopicsHeader(
                           count: pinnedTopics.length,
@@ -2749,9 +2816,9 @@ class _TopicListState extends ConsumerState<_TopicList>
                       }
 
                       if (visiblePinnedCount > 0 &&
-                          index >= 2 &&
+                          index >= pinnedStartIndex &&
                           index < regularStartIndex) {
-                        final pinnedIdx = index - 2;
+                        final pinnedIdx = index - pinnedStartIndex;
                         final pinned = pinnedTopics[pinnedIdx];
                         return buildTopicItem(
                           context: context,
@@ -2786,9 +2853,7 @@ class _TopicListState extends ConsumerState<_TopicList>
                                         Icon(
                                           Symbols.refresh_rounded,
                                           size: 16,
-                                          color: Theme.of(
-                                            context,
-                                          ).colorScheme.primary,
+                                          color: context.emphasis.accent,
                                         ),
                                         const SizedBox(width: 6),
                                         Text(
@@ -2797,22 +2862,18 @@ class _TopicListState extends ConsumerState<_TopicList>
                                               .common_loadFailedTapRetry,
                                           style: TextStyle(
                                             fontSize: 14,
-                                            color: Theme.of(
-                                              context,
-                                            ).colorScheme.primary,
+                                            color: context.emphasis.accent,
                                           ),
                                         ),
                                       ],
                                     ),
                                   )
                                 : notifier.hasMore
-                                ? const LoadingSpinner(size: 24)
+                                ? const LoadingSpinner.standard()
                                 : Text(
                                     context.l10n.common_noMore,
                                     style: TextStyle(
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.outline,
+                                      color: context.appColors.grey,
                                     ),
                                   ),
                           ),

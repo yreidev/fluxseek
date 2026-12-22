@@ -1,12 +1,13 @@
-import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
-import 'package:app_icons/app_icons.dart';
 import 'dart:async';
 import 'dart:io';
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:cross_file/cross_file.dart';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -19,6 +20,7 @@ import '../models/user.dart';
 import '../navigation/nav_action_bus.dart';
 import '../providers/nodeseek_providers.dart';
 import '../providers/preferences_provider.dart';
+import '../providers/shortcut_provider.dart';
 import '../providers/user_content_search_provider.dart';
 import '../services/app_error_handler.dart';
 import '../services/local_bookmark_service.dart';
@@ -29,12 +31,17 @@ import '../services/notion/notion_sync_service.dart';
 import '../services/toast_service.dart';
 import '../services/webdav/webdav_bookmark_sync_service.dart';
 import '../services/webdav/webdav_config.dart';
+import '../theme/app_colors.dart';
 import '../utils/dialog_utils.dart';
+import '../utils/platform_utils.dart';
+import '../utils/responsive.dart';
 import '../utils/share_utils.dart';
 import '../utils/time_utils.dart';
 import '../widgets/bookmark/bookmark_edit_sheet.dart';
+import '../widgets/common/emoji_text.dart';
 import '../widgets/common/error_view.dart';
-import '../widgets/desktop_refresh_indicator.dart';
+import '../widgets/layout/master_detail_layout.dart';
+import '../widgets/search/searchable_app_bar.dart';
 import '../widgets/search/user_content_search_view.dart';
 import '../widgets/topic/topic_item_builder.dart';
 import '../widgets/topic/topic_list_skeleton.dart';
@@ -43,7 +50,7 @@ import 'notion_settings_page.dart';
 import 'topic_detail_page/topic_detail_page.dart';
 import 'webdav_bookmark_settings_page.dart';
 
-/// 我的书签页面（双 Tab：在线书签 / 本地收藏库）
+/// 我的书签页面（双 Tab：在线书签 / 本地收藏库 + 宽屏 Master-Detail 双栏预览）
 class BookmarksPage extends ConsumerStatefulWidget {
   const BookmarksPage({super.key, this.isActive = true});
 
@@ -58,8 +65,10 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
     with SingleTickerProviderStateMixin {
   final ScrollController _onlineScrollController = ScrollController();
   final ScrollController _localScrollController = ScrollController();
-  final TextEditingController _searchController = TextEditingController();
-  final FocusNode _searchFocusNode = FocusNode();
+  final GlobalKey<M3eRefreshIndicatorState> _onlineRefreshKey =
+      GlobalKey<M3eRefreshIndicatorState>();
+  final GlobalKey<M3eRefreshIndicatorState> _localRefreshKey =
+      GlobalKey<M3eRefreshIndicatorState>();
   late final TabController _libraryTabController;
   late final UserContentSearchNotifier _searchNotifier;
 
@@ -80,6 +89,9 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
   List<String> _categories = const [];
   List<String> _tags = const [];
 
+  bool _canShowBothPanes = false;
+  ({int topicId, String title, int? scrollToPostNumber})? _selectedDetail;
+
   bool get _isLocalTab => _libraryTabController.index == 1;
 
   @override
@@ -92,6 +104,9 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
       userContentSearchProvider(SearchInType.bookmarks).notifier,
     );
     _localService.addListener(_onLocalStoreChanged);
+    if (PlatformUtils.isDesktop) {
+      desktopRefreshNotifier.addListener(_onDesktopRefresh);
+    }
 
     _accountSub = ref.listenManual<AsyncValue<User?>>(
       currentUserProvider,
@@ -102,16 +117,26 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
 
   @override
   void dispose() {
+    if (PlatformUtils.isDesktop) {
+      desktopRefreshNotifier.removeListener(_onDesktopRefresh);
+    }
     _accountSub?.close();
     _localService.removeListener(_onLocalStoreChanged);
     _libraryTabController.removeListener(_onTabChanged);
     _libraryTabController.dispose();
     _onlineScrollController.dispose();
     _localScrollController.dispose();
-    _searchController.dispose();
-    _searchFocusNode.dispose();
     Future(_searchNotifier.exitSearchMode);
     super.dispose();
+  }
+
+  void _onDesktopRefresh() {
+    if (!mounted || !widget.isActive) return;
+    if (_isLocalTab) {
+      _localRefreshKey.currentState?.show();
+    } else {
+      _onlineRefreshKey.currentState?.show();
+    }
   }
 
   String _accountKeyForUser(User? user) {
@@ -142,7 +167,12 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
 
   void _onTabChanged() {
     if (!mounted) return;
-    setState(() {});
+    setState(() {
+      if (!_isLocalTab && _localSearchMode) {
+        _localSearchMode = false;
+        _localSearchQuery = '';
+      }
+    });
   }
 
   Future<void> _reloadLocalBookmarks() async {
@@ -202,16 +232,38 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
     await _reloadLocalBookmarks();
   }
 
-  void _onItemTap(Topic topic) {
+  void _openTopicTarget({
+    required int topicId,
+    required String title,
+    int? scrollToPostNumber,
+  }) {
+    if (_canShowBothPanes) {
+      setState(() {
+        _selectedDetail = (
+          topicId: topicId,
+          title: title,
+          scrollToPostNumber: scrollToPostNumber,
+        );
+      });
+      return;
+    }
     Navigator.push(
       context,
       InteractionPageRoute(
         builder: (_) => TopicDetailPage(
-          topicId: topic.id,
-          scrollToPostNumber:
-              topic.bookmarkedPostNumber ?? topic.lastReadPostNumber,
+          topicId: topicId,
+          initialTitle: title,
+          scrollToPostNumber: scrollToPostNumber,
         ),
       ),
+    );
+  }
+
+  void _onItemTap(Topic topic) {
+    _openTopicTarget(
+      topicId: topic.id,
+      title: topic.title,
+      scrollToPostNumber: topic.bookmarkedPostNumber ?? topic.lastReadPostNumber,
     );
   }
 
@@ -403,15 +455,10 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
 
   Future<void> _openLocalBookmark(LocalBookmark item) async {
     if (!item.hasOfflineContent) {
-      Navigator.push(
-        context,
-        InteractionPageRoute(
-          builder: (_) => TopicDetailPage(
-            topicId: item.topicId,
-            initialTitle: item.title,
-            scrollToPostNumber: item.postId,
-          ),
-        ),
+      _openTopicTarget(
+        topicId: item.topicId,
+        title: item.title,
+        scrollToPostNumber: item.postId,
       );
       return;
     }
@@ -419,15 +466,10 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
     final snapshot = await _localService.readArticleMarkdown(item);
     if (!mounted) return;
     if (snapshot == null || snapshot.trim().isEmpty) {
-      Navigator.push(
-        context,
-        InteractionPageRoute(
-          builder: (_) => TopicDetailPage(
-            topicId: item.topicId,
-            initialTitle: item.title,
-            scrollToPostNumber: item.postId,
-          ),
-        ),
+      _openTopicTarget(
+        topicId: item.topicId,
+        title: item.title,
+        scrollToPostNumber: item.postId,
       );
       return;
     }
@@ -454,22 +496,17 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.bold,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
                   TextButton.icon(
                     onPressed: () {
                       Navigator.pop(ctx);
-                      Navigator.push(
-                        context,
-                        InteractionPageRoute(
-                          builder: (_) => TopicDetailPage(
-                            topicId: item.topicId,
-                            initialTitle: item.title,
-                            scrollToPostNumber: item.postId,
-                          ),
-                        ),
+                      _openTopicTarget(
+                        topicId: item.topicId,
+                        title: item.title,
+                        scrollToPostNumber: item.postId,
                       );
                     },
                     icon: const Icon(Symbols.open_in_new_rounded, size: 16),
@@ -485,9 +522,9 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                 padding: const EdgeInsets.all(16),
                 child: SelectableText(
                   snapshot,
-                  style: Theme.of(ctx).textTheme.bodyMedium?.copyWith(
-                    height: 1.55,
-                  ),
+                  style: Theme.of(
+                    ctx,
+                  ).textTheme.bodyMedium?.copyWith(height: 1.55),
                 ),
               ),
             ),
@@ -497,12 +534,138 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
     );
   }
 
+  MenuTabBar<void> _buildLibraryTabBar(BuildContext context) {
+    final l10n = context.l10n;
+    return MenuTabBar<void>(
+      controller: _libraryTabController,
+      mode: MenuTabMode.label,
+      items: [
+        MenuTabItem<void>(
+          label: l10n.localBookmark_tabOnline,
+          icon: Symbols.bookmark_rounded,
+        ),
+        MenuTabItem<void>(
+          label: l10n.localBookmark_tabLocal,
+          icon: Symbols.bookmarks_rounded,
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _buildOverflowActions(AppLocalizations l10n) {
+    return [
+      SwipeDismissiblePopupMenuButton<String>(
+        tooltip: l10n.common_more,
+        icon: _localSyncing
+            ? const LoadingSpinner(size: 18)
+            : const Icon(Symbols.more_vert_rounded),
+        onSelected: (value) {
+          switch (value) {
+            case 'import_online':
+              unawaited(_importFromOnline());
+            case 'sync_webdav':
+              unawaited(_syncWebDav());
+            case 'sync_notion':
+              unawaited(_syncNotion());
+            case 'export_json':
+              unawaited(_exportJsonBackup());
+            case 'import_json':
+              unawaited(_importJsonBackup());
+            case 'webdav_settings':
+              Navigator.push(
+                context,
+                InteractionPageRoute(
+                  builder: (_) => const WebDavBookmarkSettingsPage(),
+                ),
+              );
+            case 'notion_settings':
+              Navigator.push(
+                context,
+                InteractionPageRoute(
+                  builder: (_) => const NotionSettingsPage(),
+                ),
+              );
+          }
+        },
+        itemBuilder: (_) => [
+          PopupMenuItem(
+            value: 'import_online',
+            child: ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Symbols.download_for_offline_rounded),
+              title: Text(l10n.localBookmark_importFromOnline),
+            ),
+          ),
+          PopupMenuItem(
+            value: 'sync_webdav',
+            child: ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Symbols.cloud_sync_rounded),
+              title: Text(l10n.localBookmark_syncWebdav),
+            ),
+          ),
+          PopupMenuItem(
+            value: 'sync_notion',
+            child: ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Symbols.sync_alt_rounded),
+              title: Text(l10n.localBookmark_syncNotion),
+            ),
+          ),
+          const PopupMenuDivider(),
+          PopupMenuItem(
+            value: 'export_json',
+            child: ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Symbols.upload_file_rounded),
+              title: Text(l10n.localBookmark_exportJson),
+            ),
+          ),
+          PopupMenuItem(
+            value: 'import_json',
+            child: ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Symbols.file_open_rounded),
+              title: Text(l10n.localBookmark_importJson),
+            ),
+          ),
+          const PopupMenuDivider(),
+          PopupMenuItem(
+            value: 'webdav_settings',
+            child: ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Symbols.settings_rounded),
+              title: Text(l10n.webdav_title),
+            ),
+          ),
+          PopupMenuItem(
+            value: 'notion_settings',
+            child: ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Symbols.table_chart_rounded),
+              title: Text(l10n.notion_title),
+            ),
+          ),
+        ],
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final bookmarksAsync = ref.watch(bookmarksProvider);
     final onlineSearchState = ref.watch(
       userContentSearchProvider(SearchInType.bookmarks),
     );
+    _canShowBothPanes = MasterDetailLayout.canShowBothPanesFor(context);
+
     final isSearchActive = _isLocalTab
         ? _localSearchMode
         : onlineSearchState.isSearchMode;
@@ -543,7 +706,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
 
     final l10n = context.l10n;
 
-    return PopScope(
+    final master = PopScope(
       canPop: !isSearchActive && !_isLocalTab,
       onPopInvokedWithResult: (bool didPop, dynamic result) {
         if (didPop) return;
@@ -562,218 +725,64 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
         }
       },
       child: Scaffold(
-        appBar: AppBar(
-          title: isSearchActive
-              ? TextField(
-                  controller: _searchController,
-                  focusNode: _searchFocusNode,
-                  autofocus: true,
-                  textInputAction: TextInputAction.search,
-                  decoration: InputDecoration(
-                    hintText: _isLocalTab
-                        ? l10n.localBookmark_searchHint
-                        : l10n.bookmarks_searchHint,
-                    border: InputBorder.none,
-                  ),
-                  onChanged: (value) {
-                    if (_isLocalTab) {
-                      setState(() => _localSearchQuery = value.trim());
-                      unawaited(_reloadLocalBookmarks());
-                    }
-                  },
-                  onSubmitted: (query) {
-                    if (_isLocalTab) {
-                      setState(() => _localSearchQuery = query.trim());
-                      unawaited(_reloadLocalBookmarks());
-                    } else {
-                      ref
-                          .read(
-                            userContentSearchProvider(
-                              SearchInType.bookmarks,
-                            ).notifier,
-                          )
-                          .search(query);
-                    }
-                  },
-                )
-              : Text(l10n.bookmarks_title),
-          leading: isSearchActive
-              ? IconButton(
-                  icon: const Icon(Symbols.arrow_back_rounded),
-                  onPressed: () {
-                    _searchController.clear();
-                    if (_isLocalTab) {
-                      setState(() {
-                        _localSearchMode = false;
-                        _localSearchQuery = '';
-                      });
-                      unawaited(_reloadLocalBookmarks());
-                    } else {
-                      ref
-                          .read(
-                            userContentSearchProvider(
-                              SearchInType.bookmarks,
-                            ).notifier,
-                          )
-                          .exitSearchMode();
-                    }
-                  },
-                )
-              : null,
-          actions: [
-            if (isSearchActive && !_isLocalTab)
-              IconButton(
-                icon: Badge(
-                  isLabelVisible: onlineSearchState.filter.isNotEmpty,
-                  child: const Icon(Symbols.filter_list_rounded),
-                ),
-                onPressed: () =>
-                    showSearchFilterPanel(context, ref, SearchInType.bookmarks),
-              ),
-            if (isSearchActive)
-              IconButton(
-                icon: const Icon(Symbols.close_rounded),
-                onPressed: () {
-                  _searchController.clear();
-                  if (_isLocalTab) {
-                    setState(() => _localSearchQuery = '');
-                    unawaited(_reloadLocalBookmarks());
-                  }
-                },
-              )
-            else
-              IconButton(
-                icon: const Icon(Symbols.search_rounded),
-                onPressed: () {
-                  _searchController.clear();
-                  if (_isLocalTab) {
-                    setState(() => _localSearchMode = true);
-                  } else {
-                    ref
-                        .read(
-                          userContentSearchProvider(
-                            SearchInType.bookmarks,
-                          ).notifier,
-                        )
-                        .enterSearchMode();
-                  }
-                },
-              ),
-            if (_localSyncing)
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 12),
-                child: SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              ),
-            PopupMenuButton<String>(
-              icon: const Icon(Symbols.more_vert_rounded),
-              onSelected: (value) {
-                switch (value) {
-                  case 'import_online':
-                    unawaited(_importFromOnline());
-                  case 'sync_webdav':
-                    unawaited(_syncWebDav());
-                  case 'sync_notion':
-                    unawaited(_syncNotion());
-                  case 'export_json':
-                    unawaited(_exportJsonBackup());
-                  case 'import_json':
-                    unawaited(_importJsonBackup());
-                  case 'webdav_settings':
-                    Navigator.push(
-                      context,
-                      InteractionPageRoute(
-                        builder: (_) => const WebDavBookmarkSettingsPage(),
-                      ),
-                    );
-                  case 'notion_settings':
-                    Navigator.push(
-                      context,
-                      InteractionPageRoute(
-                        builder: (_) => const NotionSettingsPage(),
-                      ),
-                    );
+        appBar: SearchableAppBar(
+          title: l10n.bookmarks_title,
+          bottom: _buildLibraryTabBar(context),
+          isSearchMode: isSearchActive,
+          showSubmitSearchButton: !_isLocalTab,
+          initialSearchText: _isLocalTab ? _localSearchQuery : null,
+          searchHint: _isLocalTab
+              ? l10n.localBookmark_searchHint
+              : l10n.bookmarks_searchHint,
+          showFilterButton: !_isLocalTab && onlineSearchState.isSearchMode,
+          filterActive: onlineSearchState.filter.isNotEmpty,
+          onFilterPressed: () =>
+              showSearchFilterPanel(context, ref, SearchInType.bookmarks),
+          onSearchPressed: () {
+            if (_isLocalTab) {
+              setState(() => _localSearchMode = true);
+            } else {
+              ref
+                  .read(
+                    userContentSearchProvider(SearchInType.bookmarks).notifier,
+                  )
+                  .enterSearchMode();
+            }
+          },
+          onCloseSearch: () {
+            if (_isLocalTab) {
+              setState(() {
+                _localSearchMode = false;
+                _localSearchQuery = '';
+              });
+              unawaited(_reloadLocalBookmarks());
+            } else {
+              ref
+                  .read(
+                    userContentSearchProvider(SearchInType.bookmarks).notifier,
+                  )
+                  .exitSearchMode();
+            }
+          },
+          onSearchChanged: _isLocalTab
+              ? (value) {
+                  setState(() => _localSearchQuery = value.trim());
+                  unawaited(_reloadLocalBookmarks());
                 }
-              },
-              itemBuilder: (_) => [
-                PopupMenuItem(
-                  value: 'import_online',
-                  child: ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Symbols.download_for_offline_rounded),
-                    title: Text(l10n.localBookmark_importFromOnline),
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'sync_webdav',
-                  child: ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Symbols.cloud_sync_rounded),
-                    title: Text(l10n.localBookmark_syncWebdav),
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'sync_notion',
-                  child: ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Symbols.sync_alt_rounded),
-                    title: Text(l10n.localBookmark_syncNotion),
-                  ),
-                ),
-                const PopupMenuDivider(),
-                PopupMenuItem(
-                  value: 'export_json',
-                  child: ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Symbols.upload_file_rounded),
-                    title: Text(l10n.localBookmark_exportJson),
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'import_json',
-                  child: ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Symbols.file_open_rounded),
-                    title: Text(l10n.localBookmark_importJson),
-                  ),
-                ),
-                const PopupMenuDivider(),
-                PopupMenuItem(
-                  value: 'webdav_settings',
-                  child: ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Symbols.settings_rounded),
-                    title: Text(l10n.webdav_title),
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'notion_settings',
-                  child: ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Symbols.table_chart_rounded),
-                    title: Text(l10n.notion_title),
-                  ),
-                ),
-              ],
-            ),
-          ],
-          bottom: TabBar(
-            controller: _libraryTabController,
-            tabs: [
-              Tab(text: l10n.localBookmark_tabOnline),
-              Tab(text: l10n.localBookmark_tabLocal),
-            ],
-          ),
+              : null,
+          onSearch: (query) {
+            if (_isLocalTab) {
+              setState(() => _localSearchQuery = query.trim());
+              unawaited(_reloadLocalBookmarks());
+            } else {
+              ref
+                  .read(
+                    userContentSearchProvider(SearchInType.bookmarks).notifier,
+                  )
+                  .search(query);
+            }
+          },
+          trailingActions: _buildOverflowActions(l10n),
         ),
         body: TabBarView(
           controller: _libraryTabController,
@@ -798,11 +807,28 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
         ),
       ),
     );
+
+    if (!_canShowBothPanes) return master;
+
+    final selected = _selectedDetail;
+    return MasterDetailLayout(
+      master: master,
+      detail: selected == null
+          ? null
+          : TopicDetailPage(
+              key: ValueKey('bookmark_topic_${selected.topicId}'),
+              topicId: selected.topicId,
+              initialTitle: selected.title,
+              scrollToPostNumber: selected.scrollToPostNumber,
+              embeddedMode: true,
+              parentActive: widget.isActive,
+            ),
+    );
   }
 
   Widget _buildLocalLibraryTab(BuildContext context) {
-    final theme = Theme.of(context);
     final l10n = context.l10n;
+    final bottomPadding = MediaQuery.paddingOf(context).bottom;
 
     return Column(
       children: [
@@ -882,7 +908,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                 ),
               ),
               const SizedBox(width: 4),
-              PopupMenuButton<LocalBookmarkSortBy>(
+              SwipeDismissiblePopupMenuButton<LocalBookmarkSortBy>(
                 tooltip: _sortLabel(l10n, _sortBy),
                 icon: const Icon(Symbols.sort_rounded),
                 onSelected: (mode) {
@@ -911,56 +937,44 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
           ),
         ),
         Expanded(
-          child: DesktopRefreshIndicator(
+          child: M3eRefreshIndicator(
+            key: _localRefreshKey,
             onRefresh: _onLocalRefresh,
             child: _localLoading
                 ? const TopicListSkeleton()
                 : _localItems.isEmpty
-                ? ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    children: [
-                      const SizedBox(height: 120),
-                      Icon(
-                        Symbols.bookmarks_rounded,
-                        size: 56,
-                        color: theme.colorScheme.outline,
-                      ),
-                      const SizedBox(height: 12),
-                      Center(
-                        child: Text(
-                          l10n.localBookmark_empty,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
+                ? LayoutBuilder(
+                    builder: (context, constraints) => SingleChildScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: constraints.maxHeight,
+                        ),
+                        child: AppEmptyState(
+                          icon: const Icon(Symbols.bookmarks_rounded),
+                          title: l10n.localBookmark_empty,
+                          message: l10n.localBookmark_emptyHint,
+                          action: FilledButton.tonalIcon(
+                            onPressed: _importFromOnline,
+                            icon: const Icon(
+                              Symbols.download_for_offline_rounded,
+                              size: 18,
+                            ),
+                            label: Text(l10n.localBookmark_importFromOnline),
                           ),
                         ),
                       ),
-                      const SizedBox(height: 6),
-                      Center(
-                        child: Text(
-                          l10n.localBookmark_emptyHint,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      Center(
-                        child: FilledButton.tonalIcon(
-                          onPressed: _importFromOnline,
-                          icon: const Icon(
-                            Symbols.download_for_offline_rounded,
-                            size: 18,
-                          ),
-                          label: Text(l10n.localBookmark_importFromOnline),
-                        ),
-                      ),
-                    ],
+                    ),
                   )
-                : ListView.separated(
+                : ListView.builder(
                     controller: _localScrollController,
-                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+                    padding: EdgeInsets.fromLTRB(
+                      12,
+                      4,
+                      12,
+                      12 + bottomPadding,
+                    ),
                     itemCount: _localItems.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 8),
                     itemBuilder: (context, index) =>
                         _buildLocalBookmarkCard(context, _localItems[index]),
                   ),
@@ -972,191 +986,229 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
 
   Widget _buildLocalBookmarkCard(BuildContext context, LocalBookmark item) {
     final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     final l10n = context.l10n;
+    final isSelected =
+        _canShowBothPanes && _selectedDetail?.topicId == item.topicId;
+    final cardRadius = context.shapes.borderRadius(10);
 
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => unawaited(_openLocalBookmark(item)),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+    Widget card = Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: isSelected
+              ? cs.primaryContainer.withValues(alpha: 0.4)
+              : PageBackgroundScope.contentColor(
+                  context,
+                  theme.cardTheme.color ?? cs.surfaceContainerLow,
+                ),
+          shape: RoundedSuperellipseBorder(
+            borderRadius: cardRadius,
+            side: isSelected
+                ? BorderSide(color: cs.primary.withValues(alpha: 0.5))
+                : BorderSide.none,
+          ),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            customBorder: RoundedSuperellipseBorder(borderRadius: cardRadius),
+            onTap: () => unawaited(_openLocalBookmark(item)),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (item.pinned)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6, top: 2),
-                      child: Icon(
-                        Symbols.push_pin_rounded,
-                        fill: 1,
-                        size: 16,
-                        color: theme.colorScheme.primary,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (item.pinned)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6, top: 2),
+                          child: Icon(
+                            Symbols.push_pin_rounded,
+                            fill: 1,
+                            size: 15,
+                            color: context.emphasis.accent,
+                          ),
+                        ),
+                      Expanded(
+                        child: EmojiText(
+                          item.title,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            height: 1.3,
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                    ),
-                  Expanded(
-                    child: Text(
-                      item.title,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
+                      SwipeDismissiblePopupMenuButton<String>(
+                        padding: EdgeInsets.zero,
+                        iconSize: 20,
+                        onSelected: (action) {
+                          switch (action) {
+                            case 'pin':
+                              unawaited(
+                                _localService.togglePin(item.dedupeKey),
+                              );
+                            case 'edit':
+                              unawaited(_editLocalBookmark(item));
+                            case 'notion':
+                              unawaited(_exportItemToNotion(item));
+                            case 'open':
+                              _openTopicTarget(
+                                topicId: item.topicId,
+                                title: item.title,
+                                scrollToPostNumber: item.postId,
+                              );
+                            case 'delete':
+                              unawaited(
+                                _localService.softDelete(item.dedupeKey),
+                              );
+                              ToastService.showSuccess(
+                                S.current.localBookmark_deleted,
+                              );
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          PopupMenuItem(
+                            value: 'pin',
+                            child: Text(
+                              item.pinned
+                                  ? l10n.localBookmark_unpin
+                                  : l10n.localBookmark_pin,
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'edit',
+                            child: Text(l10n.localBookmark_editTitle),
+                          ),
+                          PopupMenuItem(
+                            value: 'open',
+                            child: Text(l10n.localBookmark_openOnline),
+                          ),
+                          PopupMenuItem(
+                            value: 'notion',
+                            child: Text(l10n.localBookmark_exportToNotion),
+                          ),
+                          const PopupMenuDivider(),
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Text(
+                              l10n.common_delete,
+                              style: TextStyle(color: cs.error),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  if (item.note != null && item.note!.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      item.note!,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: context.emphasis.accent,
                       ),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
+                  ],
+                  if (item.excerpt != null && item.excerpt!.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      item.excerpt!,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                        height: 1.35,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (item.category != null && item.category!.isNotEmpty)
+                        _SmallMetaChip(
+                          label: item.category!,
+                          color: cs.secondaryContainer,
+                          textColor: cs.onSecondaryContainer,
+                        ),
+                      for (final tag in item.tags)
+                        _SmallMetaChip(
+                          label: '#$tag',
+                          color: cs.surfaceContainerHighest,
+                          textColor: cs.onSurfaceVariant,
+                        ),
+                      if (item.hasOfflineContent)
+                        _SmallMetaChip(
+                          label: l10n.localBookmark_offlineBadge,
+                          color: cs.tertiaryContainer,
+                          textColor: cs.onTertiaryContainer,
+                          icon: Symbols.offline_pin_rounded,
+                        ),
+                      if (item.notionPageId != null &&
+                          item.notionPageId!.isNotEmpty)
+                        _SmallMetaChip(
+                          label: 'Notion',
+                          color: cs.primaryContainer,
+                          textColor: cs.onPrimaryContainer,
+                          icon: Symbols.cloud_done_rounded,
+                        ),
+                    ],
                   ),
-                  PopupMenuButton<String>(
-                    padding: EdgeInsets.zero,
-                    iconSize: 20,
-                    onSelected: (action) {
-                      switch (action) {
-                        case 'pin':
-                          unawaited(_localService.togglePin(item.dedupeKey));
-                        case 'edit':
-                          unawaited(_editLocalBookmark(item));
-                        case 'notion':
-                          unawaited(_exportItemToNotion(item));
-                        case 'open':
-                          Navigator.push(
-                            context,
-                            InteractionPageRoute(
-                              builder: (_) => TopicDetailPage(
-                                topicId: item.topicId,
-                                initialTitle: item.title,
-                                scrollToPostNumber: item.postId,
-                              ),
-                            ),
-                          );
-                        case 'delete':
-                          unawaited(_localService.softDelete(item.dedupeKey));
-                          ToastService.showSuccess(
-                            S.current.localBookmark_deleted,
-                          );
-                      }
-                    },
-                    itemBuilder: (_) => [
-                      PopupMenuItem(
-                        value: 'pin',
-                        child: Text(
-                          item.pinned
-                              ? l10n.localBookmark_unpin
-                              : l10n.localBookmark_pin,
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      if (item.author != null && item.author!.isNotEmpty) ...[
+                        Text(
+                          item.author!,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      Text(
+                        l10n.localBookmark_viewsCount(item.viewCount),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: cs.onSurfaceVariant,
                         ),
                       ),
-                      PopupMenuItem(
-                        value: 'edit',
-                        child: Text(l10n.localBookmark_editTitle),
-                      ),
-                      PopupMenuItem(
-                        value: 'open',
-                        child: Text(l10n.localBookmark_openOnline),
-                      ),
-                      PopupMenuItem(
-                        value: 'notion',
-                        child: Text(l10n.localBookmark_exportToNotion),
-                      ),
-                      const PopupMenuDivider(),
-                      PopupMenuItem(
-                        value: 'delete',
-                        child: Text(
-                          l10n.common_delete,
-                          style: TextStyle(color: theme.colorScheme.error),
+                      const Spacer(),
+                      Text(
+                        TimeUtils.formatDetailTime(item.updatedAt),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: cs.onSurfaceVariant,
                         ),
                       ),
                     ],
                   ),
                 ],
               ),
-              if (item.note != null && item.note!.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Text(
-                  item.note!,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.primary,
-                  ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-              if (item.excerpt != null && item.excerpt!.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Text(
-                  item.excerpt!,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                    height: 1.35,
-                  ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (item.category != null && item.category!.isNotEmpty)
-                    _SmallMetaChip(
-                      label: item.category!,
-                      color: theme.colorScheme.secondaryContainer,
-                      textColor: theme.colorScheme.onSecondaryContainer,
-                    ),
-                  for (final tag in item.tags)
-                    _SmallMetaChip(
-                      label: '#$tag',
-                      color: theme.colorScheme.surfaceContainerHighest,
-                      textColor: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  if (item.hasOfflineContent)
-                    _SmallMetaChip(
-                      label: l10n.localBookmark_offlineBadge,
-                      color: theme.colorScheme.tertiaryContainer,
-                      textColor: theme.colorScheme.onTertiaryContainer,
-                      icon: Symbols.offline_pin_rounded,
-                    ),
-                  if (item.notionPageId != null && item.notionPageId!.isNotEmpty)
-                    _SmallMetaChip(
-                      label: 'Notion',
-                      color: theme.colorScheme.primaryContainer,
-                      textColor: theme.colorScheme.onPrimaryContainer,
-                      icon: Symbols.cloud_done_rounded,
-                    ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  if (item.author != null && item.author!.isNotEmpty) ...[
-                    Text(
-                      item.author!,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  Text(
-                    l10n.localBookmark_viewsCount(item.viewCount),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const Spacer(),
-                  Text(
-                    TimeUtils.formatDetailTime(item.updatedAt),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ],
+            ),
           ),
         ),
       ),
     );
+
+    if (!Responsive.isMobile(context)) {
+      card = Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: Breakpoints.maxContentWidth,
+          ),
+          child: card,
+        ),
+      );
+    }
+    return card;
   }
 
   String _sortLabel(AppLocalizations l10n, LocalBookmarkSortBy mode) {
@@ -1352,33 +1404,30 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
   }
 
   Widget _buildOnlineTopicList(AsyncValue<List<Topic>> bookmarksAsync) {
-    return DesktopRefreshIndicator(
+    final bottomPadding = MediaQuery.paddingOf(context).bottom;
+    return M3eRefreshIndicator(
+      key: _onlineRefreshKey,
       onRefresh: _onOnlineRefresh,
       child: bookmarksAsync.when(
         data: (topics) {
           if (topics.isEmpty) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(
-                    Symbols.bookmark_rounded,
-                    size: 64,
-                    color: Colors.grey,
+            return LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                  child: AppEmptyState(
+                    icon: const Icon(Symbols.bookmark_rounded),
+                    title: context.l10n.bookmarks_empty,
                   ),
-                  const SizedBox(height: 16),
-                  Text(
-                    context.l10n.bookmarks_empty,
-                    style: const TextStyle(color: Colors.grey),
-                  ),
-                ],
+                ),
               ),
             );
           }
 
           return ListView.builder(
             controller: _onlineScrollController,
-            padding: const EdgeInsets.all(12),
+            padding: EdgeInsets.fromLTRB(12, 12, 12, 12 + bottomPadding),
             itemCount: topics.length + 1,
             itemBuilder: (context, index) {
               if (index == topics.length) {
@@ -1389,7 +1438,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                     child: Center(
                       child: Text(
                         context.l10n.common_noMore,
-                        style: const TextStyle(color: Colors.grey),
+                        style: TextStyle(color: context.appColors.grey),
                       ),
                     ),
                   );
@@ -1406,14 +1455,14 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                             Icon(
                               Symbols.refresh_rounded,
                               size: 16,
-                              color: Theme.of(context).colorScheme.primary,
+                              color: context.emphasis.accent,
                             ),
                             const SizedBox(width: 6),
                             Text(
                               context.l10n.common_loadFailedTapRetry,
                               style: TextStyle(
                                 fontSize: 14,
-                                color: Theme.of(context).colorScheme.primary,
+                                color: context.emphasis.accent,
                               ),
                             ),
                           ],
@@ -1425,10 +1474,10 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                 if (bookmarksAsync.isLoading && !bookmarksAsync.hasError) {
                   return const Padding(
                     padding: EdgeInsets.all(16.0),
-                    child: Center(child: CircularProgressIndicator()),
+                    child: Center(child: LoadingSpinner.standard()),
                   );
                 }
-                return const SizedBox();
+                return const SizedBox(height: 16);
               }
 
               final topic = topics[index];
@@ -1438,7 +1487,8 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
               return buildTopicItem(
                 context: context,
                 topic: topic,
-                isSelected: false,
+                isSelected:
+                    _canShowBothPanes && _selectedDetail?.topicId == topic.id,
                 onTap: () => _onItemTap(topic),
                 enableLongPress: enableLongPress,
                 topWidget: _buildBookmarkTopBar(context, topic),
@@ -1479,9 +1529,11 @@ class _SmallMetaChip extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: color,
-        borderRadius: BorderRadius.circular(6),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: context.shapes.borderRadius(6),
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

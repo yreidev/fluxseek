@@ -1,19 +1,19 @@
-import 'dart:io';
-
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/rendering.dart' show MatrixUtils, RenderStack;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
 import '../l10n/s.dart';
+import '../models/shortcut_binding.dart';
 import '../navigation/nav_action_bus.dart';
 import '../providers/nodeseek_providers.dart';
 import '../providers/preferences_provider.dart';
 import '../providers/selected_topic_provider.dart';
 import '../providers/shortcut_provider.dart';
-import '../utils/blur_config.dart';
 import '../utils/platform_utils.dart';
 import '../utils/responsive.dart';
 import '../widgets/layout/master_detail_layout.dart';
@@ -133,11 +133,9 @@ class _TopicsScreenState extends ConsumerState<TopicsScreen> {
       if (!widget.isActive) return;
       switch (event.action) {
         case NavAction.scrollToTop:
-          ref.read(fabRefreshModeProvider.notifier).state = false;
           ref.read(scrollToTopProvider.notifier).trigger();
           break;
         case NavAction.refresh:
-          ref.read(fabRefreshModeProvider.notifier).state = false;
           ref.read(scrollToTopProvider.notifier).trigger();
           ref.read(fabRefreshSignalProvider.notifier).trigger();
           ref.resetNavScrollProgress(NavEntryIds.home);
@@ -168,12 +166,19 @@ class _TopicsScreenState extends ConsumerState<TopicsScreen> {
               ),
             )
           : null,
-      masterFloatingActionButton: isLoggedIn
-          ? _TopicsFab(
-              onCreateTopic: () => _createTopic(context, ref),
-              onOpenDrafts: () => _openDrafts(context),
-            )
-          : null,
+      masterFloatingActionButton: _TopicsFab(
+        canCreate: isLoggedIn,
+        isActive:
+            widget.isActive &&
+            (!selectedTopic.hasSelection || canShowDetailPane),
+        onRefresh: () {
+          ref.read(scrollToTopProvider.notifier).trigger();
+          ref.read(fabRefreshSignalProvider.notifier).trigger();
+          ref.resetNavScrollProgress(NavEntryIds.home);
+        },
+        onCreateTopic: () => _createTopic(context, ref),
+        onOpenDrafts: () => _openDrafts(context),
+      ),
     );
   }
 
@@ -229,288 +234,403 @@ class _TopicsScreenState extends ConsumerState<TopicsScreen> {
   }
 }
 
-/// 首页 FAB：向上滚动时切换为刷新按钮，正常模式下点击展开 Speed Dial 菜单
+/// 首页固定创作入口与独立刷新工具（1:1 对齐 FluxDO M3E FAB Menu 风格）。
 class _TopicsFab extends ConsumerStatefulWidget {
-  const _TopicsFab({required this.onCreateTopic, required this.onOpenDrafts});
+  const _TopicsFab({
+    required this.onRefresh,
+    required this.onCreateTopic,
+    required this.onOpenDrafts,
+    this.canCreate = true,
+    this.isActive = true,
+  });
 
+  final VoidCallback onRefresh;
   final VoidCallback onCreateTopic;
   final VoidCallback onOpenDrafts;
+  final bool canCreate;
+  final bool isActive;
 
   @override
   ConsumerState<_TopicsFab> createState() => _TopicsFabState();
 }
 
 class _TopicsFabState extends ConsumerState<_TopicsFab>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-  late final Animation<double> _expandAnimation;
-  final LayerLink _layerLink = LayerLink();
-  bool _isExpanded = false;
-  OverlayEntry? _overlayEntry;
-  VoidCallback? _releaseBlurSuspension;
+    with TickerProviderStateMixin {
+  final _portal = OverlayPortalController();
+  final _tapGroup = Object();
+  final _triggerFocus = FocusNode();
+  final _menuFocus = FocusNode();
+  late final AnimationController _appearanceScale;
+  late final AnimationController _appearanceAlpha;
+  late final Listenable _appearance;
+  bool _present = false;
+  bool _reduceMotion = false;
+  bool _closeQueued = false;
+  bool _hiddenWhileTickerMuted = false;
+  double _scrollVisibility = 1;
+  late final ShortcutSurfaceBinding _shortcutSurface;
+
+  LocalHistoryEntry? _history;
+  bool _expanded = false;
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(
-      duration: const Duration(milliseconds: 200),
-      vsync: this,
+    _appearanceScale = AnimationController.unbounded(vsync: this);
+    _appearanceAlpha = AnimationController.unbounded(vsync: this);
+    _appearance = Listenable.merge([_appearanceScale, _appearanceAlpha]);
+    _shortcutSurface = ShortcutSurfaceBinding(
+      ref: ref,
+      id: 'home.fabMenu',
+      triggerAction: ShortcutAction.createTopic,
     );
-    _expandAnimation = CurvedAnimation(
-      parent: _controller,
-      curve: Curves.easeOut,
-    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAppearance();
+  }
+
+  @override
+  void didUpdateWidget(covariant _TopicsFab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncAppearance();
+  }
+
+  void _syncAppearance() {
+    final routeVisible = ModalRoute.isCurrentOf(context) ?? true;
+    final present = widget.isActive && routeVisible;
+    final reduceMotion =
+        !M3eFlags.of(context).enabled ||
+        MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.reduceMotionOf(context);
+    if (!present && !TickerMode.valuesOf(context).enabled) {
+      _hiddenWhileTickerMuted = true;
+    }
+    if (present && _hiddenWhileTickerMuted) {
+      _hiddenWhileTickerMuted = false;
+      _appearanceScale.value = 0;
+      _appearanceAlpha.value = 0;
+    }
+    if (present != _present || reduceMotion != _reduceMotion) {
+      _present = present;
+      _reduceMotion = reduceMotion;
+      final target = present ? 1.0 : 0.0;
+      if (reduceMotion) {
+        _appearanceScale.value = target;
+        _appearanceAlpha.value = target;
+      } else {
+        M3eMotion.fastSpatial.animateTo(_appearanceScale, target);
+        M3eMotion.fastEffects.animateTo(_appearanceAlpha, target);
+      }
+    }
+    if ((!present || !widget.canCreate) && _portal.isShowing) {
+      _queueHiddenMenuClose();
+    }
+  }
+
+  void _queueHiddenMenuClose() {
+    if (_closeQueued) return;
+    _closeQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _closeQueued = false;
+      if (!mounted) return;
+      if (_expanded) {
+        _close(immediately: true, restoreFocus: false);
+      } else {
+        _onMenuDismissed();
+      }
+    });
   }
 
   @override
   void dispose() {
-    _removeOverlay();
-    _controller.dispose();
+    final history = _history;
+    _history = null;
+    history?.remove();
+    _shortcutSurface.disposeDeferred();
+    _appearanceScale.dispose();
+    _appearanceAlpha.dispose();
+    _triggerFocus.dispose();
+    _menuFocus.dispose();
     super.dispose();
   }
 
-  void _toggle() {
-    if (_isExpanded) {
-      _close();
-    } else {
-      setState(() => _isExpanded = true);
-      _controller.forward();
-      _showOverlay();
-      HapticFeedback.lightImpact();
-    }
+  void _onMenuDismissed() {
+    if (mounted && !_expanded && _portal.isShowing) setState(_portal.hide);
   }
 
-  void _close({bool immediately = false}) {
-    if (!_isExpanded) return;
-    setState(() => _isExpanded = false);
-    if (immediately) {
-      _controller.stop();
-      _controller.value = 0;
-      _removeOverlay();
+  void _toggle() {
+    if (!_present || _scrollVisibility < 1) return;
+    if (_expanded) {
+      _close();
       return;
     }
-    _controller.reverse().then((_) {
-      _removeOverlay();
-    });
-  }
-
-  void _showOverlay() {
-    _removeOverlay();
-    final theme = Theme.of(context);
-    final dialogBlur = ProviderScope.containerOf(
-      context,
-      listen: false,
-    ).read(preferencesProvider).dialogBlur;
-
-    final showRail = Responsive.showNavigationRail(context);
-    final hasAcrylic = Platform.isMacOS || Platform.isWindows;
-    final blurLeftInset = (showRail && hasAcrylic) ? 72.0 : 0.0;
-    final barrierColor = dialogBlur
-        ? blurBarrierColor(Theme.of(context).brightness)
-        : Colors.black26;
-
-    if (dialogBlur) {
-      _releaseBlurSuspension = ModalBlurCoordinator.acquire();
+    setState(() => _expanded = true);
+    final route = ModalRoute.of(context);
+    if (route != null) {
+      final entry = LocalHistoryEntry(
+        impliesAppBarDismissal: false,
+        onRemove: () {
+          if (_history == null) return;
+          _history = null;
+          if (mounted) _close();
+        },
+      );
+      _history = entry;
+      route.addLocalHistoryEntry(entry);
     }
-
-    _overlayEntry = OverlayEntry(
-      builder: (context) => Stack(
-        children: [
-          GestureDetector(
-            onTap: _close,
-            behavior: HitTestBehavior.opaque,
-            child: FadeTransition(
-              opacity: _expandAnimation,
-              child: ColoredBox(
-                color: barrierColor,
-                child: const SizedBox.expand(),
-              ),
-            ),
-          ),
-          if (dialogBlur && blurLeftInset > 0)
-            Positioned(
-              left: 0,
-              top: 0,
-              bottom: 0,
-              width: blurLeftInset,
-              child: IgnorePointer(
-                child: FadeTransition(
-                  opacity: _expandAnimation,
-                  child: ColoredBox(
-                    color: Theme.of(context).colorScheme.surfaceDim,
-                  ),
-                ),
-              ),
-            ),
-          if (dialogBlur)
-            Positioned.fill(
-              left: blurLeftInset,
-              child: IgnorePointer(
-                child: buildFixedSigmaBlurLayer(
-                  opacity: _expandAnimation,
-                  scene: ModalBlurScene.dialog,
-                ),
-              ),
-            ),
-          if (dialogBlur)
-            CompositedTransformFollower(
-              link: _layerLink,
-              showWhenUnlinked: false,
-              targetAnchor: Alignment.center,
-              followerAnchor: Alignment.center,
-              child: FloatingActionButton(
-                heroTag: null,
-                onPressed: _close,
-                child: AnimatedRotation(
-                  turns: 0.125,
-                  duration: const Duration(milliseconds: 200),
-                  child: const Icon(Symbols.add_rounded),
-                ),
-              ),
-            ),
-          CompositedTransformFollower(
-            link: _layerLink,
-            showWhenUnlinked: false,
-            targetAnchor: Alignment.topRight,
-            followerAnchor: Alignment.bottomRight,
-            offset: const Offset(0, -16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                _buildMiniAction(
-                  icon: Symbols.drafts_rounded,
-                  label: context.l10n.topicsScreen_myDrafts,
-                  onTap: () {
-                    _close(immediately: true);
-                    widget.onOpenDrafts();
-                  },
-                  theme: theme,
-                ),
-                const SizedBox(height: 12),
-                _buildMiniAction(
-                  icon: Symbols.edit_rounded,
-                  label: context.l10n.topicsScreen_createTopic,
-                  onTap: () {
-                    _close(immediately: true);
-                    widget.onCreateTopic();
-                  },
-                  theme: theme,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-    Overlay.of(context).insert(_overlayEntry!);
+    _shortcutSurface.register(context, onClose: _scheduleClose);
+    _portal.show();
+    _menuFocus.requestFocus();
+    HapticFeedback.lightImpact();
   }
 
-  void _removeOverlay() {
-    _overlayEntry?.remove();
-    _overlayEntry?.dispose();
-    _overlayEntry = null;
-    _releaseBlurSuspension?.call();
-    _releaseBlurSuspension = null;
+  void _scheduleClose() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _expanded) _close();
+    });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
-  void _refreshTopics() {
-    ref.read(fabRefreshModeProvider.notifier).state = false;
-    ref.read(scrollToTopProvider.notifier).trigger();
-    ref.read(fabRefreshSignalProvider.notifier).trigger();
+  void _close({bool immediately = false, bool restoreFocus = true}) {
+    final history = _history;
+    _history = null;
+    history?.remove();
+    if (!_expanded) return;
+    setState(() => _expanded = false);
+    _shortcutSurface.clearDeferred();
+    if (restoreFocus) _triggerFocus.requestFocus();
+    if (immediately || _reduceMotion) _portal.hide();
+  }
+
+  void _select(VoidCallback action) {
+    _close(immediately: true, restoreFocus: false);
+    action();
   }
 
   @override
   Widget build(BuildContext context) {
-    final showRefresh = ref.watch(fabRefreshModeProvider);
-
-    if (showRefresh && _isExpanded) {
-      _close();
-    }
-
-    if (showRefresh) {
-      return FloatingActionButton(
-        heroTag: 'createTopic',
-        onPressed: _refreshTopics,
-        child: const Icon(Symbols.refresh_rounded),
-      );
-    }
-
-    final dialogBlur = ref.watch(
-      preferencesProvider.select((p) => p.dialogBlur),
+    final hideBarOnScroll = ref.watch(
+      preferencesProvider.select((p) => p.hideBarOnScroll),
     );
-    final hideFab = _isExpanded && dialogBlur;
+    final showRefresh = ref.watch(
+      preferencesProvider.select((p) => p.homeRefreshButton),
+    );
+    if (!showRefresh && !widget.canCreate) {
+      return const SizedBox.shrink();
+    }
 
-    return CompositedTransformTarget(
-      link: _layerLink,
-      child: Visibility(
-        visible: !hideFab,
-        maintainSize: true,
-        maintainAnimation: true,
-        maintainState: true,
-        child: FloatingActionButton(
-          heroTag: 'createTopic',
-          onPressed: _toggle,
-          child: AnimatedRotation(
-            turns: _isExpanded ? 0.125 : 0,
-            duration: const Duration(milliseconds: 200),
-            child: const Icon(Symbols.add_rounded),
+    final barVisibilityListenable = ref.watch(barVisibilityListenableProvider);
+    final showBottomNav = Responsive.showBottomNavigation(context);
+    final media = MediaQuery.of(context);
+    final barHeight = (media.padding.bottom - media.viewPadding.bottom).clamp(
+      0.0,
+      double.infinity,
+    );
+    final refreshCovered = widget.canCreate && _portal.isShowing;
+    final refreshStyle = IconButton.styleFrom(
+      backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
+      minimumSize: const Size.square(48),
+    );
+
+    return ValueListenableBuilder<double>(
+      valueListenable: barVisibilityListenable,
+      builder: (context, rawBarVisibility, _) {
+        final barVisibility = rawBarVisibility.clamp(0.0, 1.0);
+        final visibility =
+            showBottomNav && (hideBarOnScroll || barVisibility == 0)
+            ? barVisibility
+            : 1.0;
+        _scrollVisibility = visibility;
+        if (_portal.isShowing && visibility < 1) _queueHiddenMenuClose();
+
+        final controls = TapRegion(
+          groupId: _tapGroup,
+          onTapOutside: (_) {
+            if (_expanded) _close(restoreFocus: false);
+          },
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              // 展开时由菜单占据辅助按钮区域，保留槽位避免主按钮跳动。
+              if (showRefresh)
+                ExcludeFocus(
+                  excluding: refreshCovered,
+                  child: ExcludeSemantics(
+                    excluding: refreshCovered,
+                    child: IgnorePointer(
+                      ignoring: refreshCovered,
+                      child: Opacity(
+                        opacity: refreshCovered ? 0 : 1,
+                        child: SizedBox(
+                          width: 56,
+                          height: 48,
+                          child: Center(
+                            child: _appear(
+                              id: 'refresh',
+                              visibility: visibility,
+                              child: IconButton.filledTonal(
+                                key: const ValueKey('topics-refresh'),
+                                tooltip: context.l10n.common_refresh,
+                                style:
+                                    IconButtonTheme.of(
+                                      context,
+                                    ).style?.merge(refreshStyle) ??
+                                    refreshStyle,
+                                onPressed: widget.onRefresh,
+                                icon: const Icon(Symbols.refresh_rounded),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (widget.canCreate) ...[
+                if (showRefresh) const SizedBox(height: 12),
+                OverlayPortal.overlayChildLayoutBuilder(
+                  controller: _portal,
+                  overlayChildBuilder: _buildMenu,
+                  child: SizedBox(
+                    width: 56,
+                    height: 56,
+                    child: Center(
+                      child: _appear(
+                        id: 'create',
+                        visibility: visibility,
+                        child: M3eFabMenuButton(
+                          key: const ValueKey('topics-create-menu'),
+                          expanded: _expanded,
+                          focusNode: _triggerFocus,
+                          tooltip: _expanded
+                              ? context.l10n.common_close
+                              : context.l10n.topicsScreen_createTopic,
+                          icon: const Icon(Symbols.add_rounded),
+                          closeIcon: const Icon(Symbols.close_rounded),
+                          onPressed: _toggle,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
-        ),
-      ),
+        );
+
+        final interactive = _present && visibility == 1;
+        // MasterDetailLayout 已按 padding.bottom（含底栏槽高）定位：
+        // 底栏隐藏时向下平移跟随底栏滑出，避免悬空停留在半空。
+        return Transform.translate(
+          offset: Offset(0, barHeight * (1.0 - visibility)),
+          child: IgnorePointer(
+            ignoring: !interactive,
+            child: ExcludeFocus(
+              excluding: !interactive,
+              child: ExcludeSemantics(excluding: !interactive, child: controls),
+            ),
+          ),
+        );
+      },
     );
   }
 
-  Widget _buildMiniAction({
-    required IconData icon,
-    required String label,
-    required VoidCallback onTap,
-    required ThemeData theme,
+  Widget _appear({
+    required String id,
+    required double visibility,
+    required Widget child,
   }) {
-    return FadeTransition(
-      opacity: _expandAnimation,
-      child: SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(0, 0.5),
-          end: Offset.zero,
-        ).animate(_expandAnimation),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Material(
-              color: theme.colorScheme.surfaceContainerHigh,
-              shape: RoundedSuperellipseBorder(
-                borderRadius: context.shapes.borderRadius(8),
-              ),
-              elevation: 2,
-              child: InkWell(
-                customBorder: RoundedSuperellipseBorder(
-                  borderRadius: context.shapes.borderRadius(8),
-                ),
-                onTap: onTap,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  child: Text(
-                    label,
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      color: theme.colorScheme.onSurface,
+    return AnimatedBuilder(
+      animation: _appearance,
+      child: child,
+      builder: (context, child) {
+        final opacity = _appearanceAlpha.value.clamp(0.0, 1.0) * visibility;
+        final scale = (0.2 + 0.8 * _appearanceScale.value) * visibility;
+        return Opacity(
+          key: ValueKey('topics-$id-appearance-opacity'),
+          opacity: opacity,
+          child: Transform.scale(
+            key: ValueKey('topics-$id-appearance-scale'),
+            scale: _reduceMotion ? 1 : scale,
+            alignment: Alignment.center,
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildMenu(BuildContext context, OverlayChildLayoutInfo layout) {
+    final media = MediaQuery.of(context);
+    final anchor = MatrixUtils.transformPoint(
+      layout.childPaintTransform,
+      layout.childSize.topRight(Offset.zero),
+    );
+    final pane = this.context.findAncestorRenderObjectOfType<RenderStack>();
+    final overlay = Overlay.of(this.context).context.findRenderObject();
+    final paneLeft =
+        pane?.localToGlobal(Offset.zero, ancestor: overlay).dx ?? 0;
+    final availableWidth = anchor.dx - paneLeft - 16;
+    final menuBottom = anchor.dy - 8;
+    final availableHeight = menuBottom - media.viewPadding.top - 16;
+    final menuVisible = _present && _scrollVisibility == 1;
+    return Stack(
+      children: [
+        Positioned(
+          right: layout.overlaySize.width - anchor.dx,
+          bottom: layout.overlaySize.height - menuBottom,
+          child: Visibility(
+            visible: menuVisible,
+            maintainState: true,
+            child: TapRegion(
+              groupId: _tapGroup,
+              child: FocusScope(
+                child: Focus(
+                  focusNode: _menuFocus,
+                  onKeyEvent: (_, event) {
+                    if (event is KeyDownEvent &&
+                        event.logicalKey == LogicalKeyboardKey.escape) {
+                      _scheduleClose();
+                      return KeyEventResult.handled;
+                    }
+                    return KeyEventResult.ignored;
+                  },
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: availableWidth.clamp(0.0, 320.0),
+                      maxHeight: availableHeight.clamp(0.0, media.size.height),
+                    ),
+                    child: SingleChildScrollView(
+                      reverse: true,
+                      child: M3eFabMenuItems(
+                        expanded: _expanded,
+                        onDismissed: _onMenuDismissed,
+                        iconAlignment: IconAlignment.end,
+                        items: [
+                          M3eFabMenuItem(
+                            label: Text(context.l10n.topicsScreen_myDrafts),
+                            icon: const Icon(Symbols.drafts_rounded, size: 24),
+                            onPressed: () => _select(widget.onOpenDrafts),
+                          ),
+                          M3eFabMenuItem(
+                            label: Text(context.l10n.topicsScreen_createTopic),
+                            icon: const Icon(Symbols.edit_rounded, size: 24),
+                            onPressed: () => _select(widget.onCreateTopic),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-            const SizedBox(width: 12),
-            FloatingActionButton.small(
-              heroTag: 'fab_$label',
-              onPressed: onTap,
-              child: Icon(icon),
-            ),
-          ],
+          ),
         ),
-      ),
+      ],
     );
   }
 }
