@@ -1,18 +1,19 @@
+import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
-import '../../models/topic.dart';
+
 import '../../l10n/s.dart';
+import '../../models/topic.dart';
 import '../../services/toast_service.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/export_utils.dart';
+import '../../utils/share_utils.dart';
 
-/// 导出选项 Sheet
+/// 3 段式文章导出面板：范围（M3eButtonGroup）/ 格式（M3eButtonGroup）/ 去向（SegmentedCardGroup）。
 class ExportSheet extends StatefulWidget {
-  /// 话题详情
   final TopicDetail detail;
 
   const ExportSheet({super.key, required this.detail});
 
-  /// 显示导出 Sheet
   static Future<void> show(BuildContext context, TopicDetail detail) {
     return showAppBottomSheet(
       context: context,
@@ -30,31 +31,32 @@ class _ExportSheetState extends State<ExportSheet> {
   ExportScope _scope = ExportScope.firstPostOnly;
   ExportFormat _format = ExportFormat.markdown;
   bool _isExporting = false;
+  ExportDestination? _activeDestination;
   int _progress = 0;
   int _total = 0;
 
-  /// 获取话题的总帖子数
   int get _totalPostsCount => widget.detail.postStream.stream.length;
 
-  /// 判断 Markdown 导出是否会被限制
   bool get _willBeLimited =>
       _format == ExportFormat.markdown &&
       _scope == ExportScope.allPosts &&
       _totalPostsCount > ExportUtils.maxMarkdownPosts;
 
-  Future<void> _export() async {
+  Future<void> _exportTo(ExportDestination destination) async {
     if (_isExporting) return;
     setState(() {
       _isExporting = true;
+      _activeDestination = destination;
       _progress = 0;
       _total = 0;
     });
 
     try {
-      await ExportUtils.exportTopic(
+      await ExportUtils.exportTopicWithResult(
         detail: widget.detail,
         scope: _scope,
         format: _format,
+        destination: destination,
         onProgress: (current, total) {
           if (mounted) {
             setState(() {
@@ -65,6 +67,11 @@ class _ExportSheetState extends State<ExportSheet> {
         },
       );
       if (mounted) {
+        if (destination == ExportDestination.localBookmark) {
+          ToastService.showSuccess(S.current.settingsExportUx_bookmarkSaved);
+        } else if (destination == ExportDestination.notion) {
+          ToastService.showSuccess(S.current.settingsExportUx_notionExported);
+        }
         Navigator.pop(context);
       }
     } catch (e) {
@@ -73,7 +80,10 @@ class _ExportSheetState extends State<ExportSheet> {
       }
     } finally {
       if (mounted) {
-        setState(() => _isExporting = false);
+        setState(() {
+          _isExporting = false;
+          _activeDestination = null;
+        });
       }
     }
   }
@@ -81,120 +91,105 @@ class _ExportSheetState extends State<ExportSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     final bottomPadding = MediaQuery.of(context).padding.bottom;
+
+    final showSave = ShareUtils.canSaveToPublicDownloads();
+    final showSaveAs = ShareUtils.supportsSeparateSaveAs();
 
     return Container(
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
       child: SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // 顶部拖动条
-            Center(
-              child: Container(
-                margin: const EdgeInsets.symmetric(vertical: 12),
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.onSurfaceVariant.withValues(
-                    alpha: 0.3,
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + bottomPadding),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // 顶部拖动条
+              Center(
+                child: Container(
+                  margin: const EdgeInsets.symmetric(vertical: 12),
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.onSurfaceVariant.withValues(
+                      alpha: 0.3,
+                    ),
+                    borderRadius: BorderRadius.circular(2),
                   ),
-                  borderRadius: BorderRadius.circular(2),
                 ),
               ),
-            ),
 
-            // 标题
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(
-                context.l10n.export_title,
+              Text(
+                l10n.export_title,
                 style: theme.textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w600,
                 ),
               ),
-            ),
+              const SizedBox(height: 20),
 
-            const SizedBox(height: 20),
-
-            // 导出范围选择
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(
-                context.l10n.export_range,
+              // 1. 导出范围
+              Text(
+                l10n.export_range,
                 style: theme.textTheme.titleSmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: SegmentedButton<ExportScope>(
-                segments: [
-                  ButtonSegment(
-                    value: ExportScope.firstPostOnly,
-                    label: Text(context.l10n.export_firstPostOnly),
-                    icon: const Icon(Icons.article_outlined),
-                  ),
-                  ButtonSegment(
-                    value: ExportScope.allPosts,
-                    label: Text(context.l10n.common_all),
-                    icon: const Icon(Icons.forum_outlined),
-                  ),
-                ],
-                selected: {_scope},
-                onSelectionChanged: (selected) {
-                  setState(() => _scope = selected.first);
-                },
-              ),
-            ),
-
-            const SizedBox(height: 20),
-
-            // 导出格式选择
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(
-                context.l10n.export_format,
-                style: theme.textTheme.titleSmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: SegmentedButton<ExportFormat>(
-                segments: const [
-                  ButtonSegment(
-                    value: ExportFormat.markdown,
-                    label: Text('MD'),
-                    icon: Icon(Icons.code),
-                  ),
-                  ButtonSegment(
-                    value: ExportFormat.html,
-                    label: Text('HTML'),
-                    icon: Icon(Icons.html),
-                  ),
-                ],
-                selected: {_format},
-                onSelectionChanged: (selected) {
-                  setState(() => _format = selected.first);
-                },
-              ),
-            ),
-
-            // Markdown 限制提示
-            if (_willBeLimited) ...[
               const SizedBox(height: 8),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
+              M3eButtonGroup<ExportScope>(
+                selected: _scope,
+                onSelected: (value) {
+                  if (!_isExporting) setState(() => _scope = value);
+                },
+                items: [
+                  M3eButtonGroupItem(
+                    value: ExportScope.firstPostOnly,
+                    icon: const Icon(Icons.article_outlined, size: 18),
+                    label: Text(l10n.export_firstPostOnly),
+                  ),
+                  M3eButtonGroupItem(
+                    value: ExportScope.allPosts,
+                    icon: const Icon(Icons.forum_outlined, size: 18),
+                    label: Text(l10n.common_all),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+
+              // 2. 导出格式
+              Text(
+                l10n.export_format,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 8),
+              M3eButtonGroup<ExportFormat>(
+                selected: _format,
+                onSelected: (value) {
+                  if (!_isExporting) setState(() => _format = value);
+                },
+                items: const [
+                  M3eButtonGroupItem(
+                    value: ExportFormat.markdown,
+                    icon: Icon(Icons.code_rounded, size: 18),
+                    label: Text('MD'),
+                  ),
+                  M3eButtonGroupItem(
+                    value: ExportFormat.html,
+                    icon: Icon(Icons.html_rounded, size: 18),
+                    label: Text('HTML'),
+                  ),
+                ],
+              ),
+
+              if (_willBeLimited) ...[
+                const SizedBox(height: 10),
+                Row(
                   children: [
                     Icon(
                       Icons.info_outline,
@@ -204,9 +199,7 @@ class _ExportSheetState extends State<ExportSheet> {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        context.l10n.export_markdownLimit(
-                          ExportUtils.maxMarkdownPosts,
-                        ),
+                        l10n.export_markdownLimit(ExportUtils.maxMarkdownPosts),
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.primary,
                         ),
@@ -214,43 +207,97 @@ class _ExportSheetState extends State<ExportSheet> {
                     ),
                   ],
                 ),
+              ],
+
+              const SizedBox(height: 20),
+
+              // 3. 导出方式（SegmentedCardGroup）
+              Text(
+                l10n.settingsExportUx_destTitle,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 8),
+              SegmentedCardGroup(
+                children: [
+                  if (showSave)
+                    _buildDestinationTile(
+                      theme,
+                      destination: ExportDestination.save,
+                      icon: Icons.save_alt_rounded,
+                      title: l10n.settingsExportUx_destSave,
+                      subtitle: l10n.settingsExportUx_destSaveDesc,
+                    ),
+                  if (showSaveAs)
+                    _buildDestinationTile(
+                      theme,
+                      destination: ExportDestination.saveAs,
+                      icon: Icons.drive_file_move_outlined,
+                      title: l10n.settingsExportUx_destSaveAs,
+                      subtitle: l10n.settingsExportUx_destSaveAsDesc,
+                    ),
+                  _buildDestinationTile(
+                    theme,
+                    destination: ExportDestination.share,
+                    icon: Icons.share_rounded,
+                    title: l10n.settingsExportUx_destShare,
+                    subtitle: l10n.settingsExportUx_destShareDesc,
+                  ),
+                  _buildDestinationTile(
+                    theme,
+                    destination: ExportDestination.localBookmark,
+                    icon: Icons.bookmark_add_outlined,
+                    title: l10n.settingsExportUx_destLocalBookmark,
+                    subtitle: l10n.settingsExportUx_destLocalBookmarkDesc,
+                  ),
+                  _buildDestinationTile(
+                    theme,
+                    destination: ExportDestination.notion,
+                    icon: Icons.table_chart_outlined,
+                    title: l10n.settingsExportUx_destNotion,
+                    subtitle: l10n.settingsExportUx_destNotionDesc,
+                  ),
+                ],
               ),
             ],
-
-            const SizedBox(height: 24),
-
-            // 导出按钮
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: FilledButton.icon(
-                onPressed: _isExporting ? null : _export,
-                icon: _isExporting
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Icon(Icons.download),
-                label: Text(
-                  _isExporting
-                      ? (_total > 0
-                            ? context.l10n.export_exporting(_progress, _total)
-                            : context.l10n.export_exportingNoProgress)
-                      : context.l10n.common_export,
-                ),
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
-              ),
-            ),
-
-            SizedBox(height: 16 + bottomPadding),
-          ],
+          ),
         ),
       ),
+    );
+  }
+
+  Widget _buildDestinationTile(
+    ThemeData theme, {
+    required ExportDestination destination,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+  }) {
+    final active = _isExporting && _activeDestination == destination;
+    final statusText = active
+        ? (_total > 0
+              ? context.l10n.export_exporting(_progress, _total)
+              : context.l10n.export_exportingNoProgress)
+        : subtitle;
+
+    return ListTile(
+      key: ValueKey('export_dest_${destination.name}'),
+      enabled: !_isExporting || active,
+      leading: active
+          ? const SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : Icon(icon, color: theme.colorScheme.primary),
+      title: Text(title),
+      subtitle: Text(statusText),
+      trailing: Icon(
+        Icons.chevron_right_rounded,
+        color: theme.colorScheme.outline.withValues(alpha: 0.5),
+      ),
+      onTap: _isExporting ? null : () => _exportTo(destination),
     );
   }
 }

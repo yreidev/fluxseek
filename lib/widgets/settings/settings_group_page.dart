@@ -1,13 +1,15 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:m3e_ui/m3e_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../settings/settings_model.dart';
 import '../../settings/settings_renderer.dart';
 
-/// 通用数据驱动设置页
+/// 通用数据驱动设置页。
 ///
-/// 接收 [SettingsGroup] 列表，渲染为 section header + Card + SettingsRenderer 列表。
-/// 支持通过 [highlightId] 滚动定位到指定设置项并高亮。
+/// 接收 [SettingsGroup] 列表，使用 [SegmentedCardGroup] 渲染分段卡片列表
+/// （自动跟随主题 `SurfaceStyle`：segmented / outlined / flat，并为带稳定 key
+/// 的条目提供展开/收起动画），支持通过 [highlightId] 滚动定位并高亮。
 class SettingsGroupPage extends ConsumerStatefulWidget {
   final String title;
   final List<SettingsGroup> Function(BuildContext context) groupsBuilder;
@@ -57,7 +59,6 @@ class _SettingsGroupPageState extends ConsumerState<SettingsGroupPage> {
         alignment: 0.3,
       );
     }
-    // 2 秒后清除高亮
     Future.delayed(const Duration(seconds: 2), () {
       if (mounted) setState(() => _highlightedId = null);
     });
@@ -75,15 +76,12 @@ class _SettingsGroupPageState extends ConsumerState<SettingsGroupPage> {
             _buildSectionHeader(theme, group.title, group.icon),
             const SizedBox(height: 12),
             if (group.wrapInCard)
-              Card(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: _buildGroupItems(theme, group),
+              SegmentedCardGroup(
+                gap: 3,
+                children: _buildKeyedItems(theme, group),
               )
             else
-              _buildGroupItems(theme, group),
+              _buildLooseItems(theme, group),
             const SizedBox(height: 24),
           ],
       ],
@@ -103,7 +101,18 @@ class _SettingsGroupPageState extends ConsumerState<SettingsGroupPage> {
     );
   }
 
-  Widget _buildGroupItems(ThemeData theme, SettingsGroup group) {
+  List<Widget> _buildKeyedItems(ThemeData theme, SettingsGroup group) {
+    final effectiveItems = group.items.where((item) {
+      if (item is PlatformConditionalModel) return item.shouldShow;
+      return true;
+    }).toList();
+
+    return [
+      for (final item in effectiveItems) _buildItem(theme, item),
+    ];
+  }
+
+  Widget _buildLooseItems(ThemeData theme, SettingsGroup group) {
     final effectiveItems = group.items.where((item) {
       if (item is PlatformConditionalModel) return item.shouldShow;
       return true;
@@ -114,15 +123,7 @@ class _SettingsGroupPageState extends ConsumerState<SettingsGroupPage> {
       children: [
         for (int i = 0; i < effectiveItems.length; i++) ...[
           _buildItem(theme, effectiveItems[i]),
-          if (i < effectiveItems.length - 1)
-            if (group.wrapInCard)
-              Divider(
-                height: 1,
-                indent: 56,
-                color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
-              )
-            else
-              const SizedBox(height: 12),
+          if (i < effectiveItems.length - 1) const SizedBox(height: 12),
         ],
       ],
     );
@@ -134,12 +135,15 @@ class _SettingsGroupPageState extends ConsumerState<SettingsGroupPage> {
     final isHighlighted = _highlightedId == model.id;
 
     return AnimatedContainer(
-      key: key,
+      key: ValueKey('settings_item_${model.id}'),
       duration: const Duration(milliseconds: 500),
       color: isHighlighted
           ? theme.colorScheme.primaryContainer.withValues(alpha: 0.4)
           : Colors.transparent,
-      child: SettingsRenderer(model: model),
+      child: KeyedSubtree(
+        key: key,
+        child: SettingsRenderer(model: model),
+      ),
     );
   }
 

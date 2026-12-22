@@ -1,180 +1,223 @@
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ai_model_manager/ai_model_manager.dart'
     show SwipeActionCell, SwipeAction, SwipeActionScope;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:m3e_ui/m3e_ui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../l10n/s.dart';
 import '../models/web_bookmark.dart';
 import '../providers/web_bookmark_provider.dart';
 import '../providers/web_history_provider.dart';
-import '../utils/time_utils.dart';
-import '../l10n/s.dart';
+import '../services/browser_tabs.dart';
 import '../utils/dialog_utils.dart';
-import 'webview_page.dart';
-import 'web_history_page.dart';
+import '../utils/time_utils.dart';
+import '../widgets/browser/browser_address_panel.dart';
 import 'download_list_page.dart';
+import 'web_history_page.dart';
+import 'webview_page.dart';
 
 // ---------------------------------------------------------------------------
-// 内置浏览器主页 — 地址栏 + 功能入口
+// 内置浏览器主页 — 内嵌地址面板 + 分段卡片入口 + 后台标签入口
 // ---------------------------------------------------------------------------
 
-class MyBrowserPage extends ConsumerWidget {
+class MyBrowserPage extends ConsumerStatefulWidget {
   const MyBrowserPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MyBrowserPage> createState() => _MyBrowserPageState();
+}
+
+class _MyBrowserPageState extends ConsumerState<MyBrowserPage> {
+  final _tabsController = BrowserTabsController.instance;
+  bool _addressExpanded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabsController.addListener(_onTabsChanged);
+  }
+
+  @override
+  void dispose() {
+    _tabsController.removeListener(_onTabsChanged);
+    super.dispose();
+  }
+
+  void _onTabsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _openUrl(String input) {
+    final resolved = resolveBrowserInput(
+      input,
+      engine: _tabsController.searchEngine,
+    );
+    if (resolved.isEmpty) return;
+    setState(() => _addressExpanded = false);
+    final tab = _tabsController.openTab(resolved);
+    WebViewPage.open(context, resolved, tabId: tab.id);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final l10n = context.l10n;
     final bookmarkCount = ref.watch(
       webBookmarkProvider.select((list) => list.length),
     );
     final historyCount = ref.watch(
       webHistoryProvider.select((list) => list.length),
     );
+    final tabCount = _tabsController.tabCount;
 
     return Scaffold(
-      appBar: AppBar(title: Text(context.l10n.myBrowser_title)),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      appBar: AppBar(title: Text(l10n.myBrowser_title)),
+      body: Stack(
         children: [
-          // 地址栏
-          _AddressBar(onSubmit: (url) => _openUrl(context, url)),
-          const SizedBox(height: 24),
-          // 功能入口
-          Card(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                _EntryTile(
-                  icon: Icons.star_rounded,
-                  iconColor: Colors.amber,
-                  title: context.l10n.myBrowser_bookmarks,
-                  subtitle: context.l10n.myBrowser_bookmarkCount(bookmarkCount),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => const _BookmarkListPage(),
+          ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              // 地址栏触发胶囊（点击展开内嵌地址面板）
+              Material(
+                color: cs.surfaceContainerHighest.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(28),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  key: const ValueKey('my_browser_address_trigger'),
+                  onTap: () => setState(() => _addressExpanded = true),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 14,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.search_rounded,
+                          color: cs.onSurfaceVariant,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            l10n.settingsExportUx_searchOrUrlHint,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: cs.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            _tabsController.searchEngine.label,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: cs.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.only(left: 60),
-                  child: Divider(
-                    height: 1,
-                    thickness: 0.5,
-                    color: theme.colorScheme.outlineVariant.withValues(
-                      alpha: 0.2,
+              ),
+              const SizedBox(height: 24),
+
+              // 功能入口（SegmentedCardGroup）
+              SegmentedCardGroup(
+                gap: 3,
+                children: [
+                  if (tabCount > 0)
+                    _EntryTile(
+                      key: const ValueKey('my_browser_tabs_entry'),
+                      icon: Icons.tab_rounded,
+                      iconColor: Colors.indigo,
+                      title: l10n.settingsExportUx_tabOverview,
+                      subtitle: l10n.settingsExportUx_openTabsCount(tabCount),
+                      onTap: () => _tabsController.setOverviewOpen(true),
+                    ),
+                  _EntryTile(
+                    key: const ValueKey('my_browser_bookmarks_entry'),
+                    icon: Icons.star_rounded,
+                    iconColor: Colors.amber,
+                    title: l10n.myBrowser_bookmarks,
+                    subtitle: l10n.myBrowser_bookmarkCount(bookmarkCount),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const _BookmarkListPage(),
+                      ),
                     ),
                   ),
-                ),
-                _EntryTile(
-                  icon: Icons.history_rounded,
-                  iconColor: Colors.purple,
-                  title: context.l10n.myBrowser_history,
-                  subtitle: historyCount == 0
-                      ? context.l10n.myBrowser_historyDesc
-                      : historyCount.toString(),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => const WebHistoryPage(isActive: false),
+                  _EntryTile(
+                    key: const ValueKey('my_browser_history_entry'),
+                    icon: Icons.history_rounded,
+                    iconColor: Colors.purple,
+                    title: l10n.myBrowser_history,
+                    subtitle: historyCount == 0
+                        ? l10n.myBrowser_historyDesc
+                        : historyCount.toString(),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const WebHistoryPage(isActive: false),
+                      ),
                     ),
                   ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(left: 60),
-                  child: Divider(
-                    height: 1,
-                    thickness: 0.5,
-                    color: theme.colorScheme.outlineVariant.withValues(
-                      alpha: 0.2,
+                  _EntryTile(
+                    key: const ValueKey('my_browser_downloads_entry'),
+                    icon: Icons.download_rounded,
+                    iconColor: Colors.teal,
+                    title: l10n.myBrowser_downloads,
+                    subtitle: l10n.myBrowser_downloadsDesc,
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const DownloadListPage(),
+                      ),
                     ),
                   ),
-                ),
-                _EntryTile(
-                  icon: Icons.download_rounded,
-                  iconColor: Colors.teal,
-                  title: context.l10n.myBrowser_downloads,
-                  subtitle: context.l10n.myBrowser_downloadsDesc,
-                  showDivider: false,
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const DownloadListPage()),
-                  ),
-                ),
-              ],
-            ),
+                ],
+              ),
+            ],
           ),
+          if (_addressExpanded)
+            Positioned.fill(
+              child: ColoredBox(
+                color: cs.scrim.withValues(alpha: 0.35),
+                child: Column(
+                  children: [
+                    Flexible(
+                      child: BrowserAddressPanel(
+                        currentUrl: '',
+                        currentTitle: '',
+                        showCurrentPageCard: false,
+                        onNavigate: _openUrl,
+                        onDismiss: () =>
+                            setState(() => _addressExpanded = false),
+                      ),
+                    ),
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => setState(() => _addressExpanded = false),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
         ],
       ),
     );
-  }
-
-  void _openUrl(BuildContext context, String input) {
-    var url = input.trim();
-    if (url.isEmpty) return;
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      url = 'https://$url';
-    }
-    WebViewPage.open(context, url);
-  }
-}
-
-/// 地址输入栏
-class _AddressBar extends StatefulWidget {
-  final ValueChanged<String> onSubmit;
-
-  const _AddressBar({required this.onSubmit});
-
-  @override
-  State<_AddressBar> createState() => _AddressBarState();
-}
-
-class _AddressBarState extends State<_AddressBar> {
-  final _controller = TextEditingController();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return TextField(
-      controller: _controller,
-      keyboardType: TextInputType.url,
-      textInputAction: TextInputAction.go,
-      decoration: InputDecoration(
-        hintText: context.l10n.myBrowser_inputUrl,
-        prefixIcon: const Icon(Icons.language_rounded),
-        suffixIcon: IconButton(
-          icon: const Icon(Icons.arrow_forward_rounded),
-          onPressed: () => _submit(),
-        ),
-        filled: true,
-        fillColor: theme.colorScheme.surfaceContainerHighest.withValues(
-          alpha: 0.5,
-        ),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(28),
-          borderSide: BorderSide.none,
-        ),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 20,
-          vertical: 14,
-        ),
-      ),
-      onSubmitted: (_) => _submit(),
-    );
-  }
-
-  void _submit() {
-    final text = _controller.text.trim();
-    if (text.isEmpty) return;
-    widget.onSubmit(text);
   }
 }
 
@@ -185,15 +228,14 @@ class _EntryTile extends StatelessWidget {
   final String title;
   final String subtitle;
   final VoidCallback onTap;
-  final bool showDivider;
 
   const _EntryTile({
+    super.key,
     required this.icon,
     required this.iconColor,
     required this.title,
     required this.subtitle,
     required this.onTap,
-    this.showDivider = true,
   });
 
   @override
@@ -209,7 +251,7 @@ class _EntryTile extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: iconColor.withValues(alpha: 0.1),
+                color: iconColor.withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Icon(icon, color: iconColor, size: 20),
@@ -314,7 +356,7 @@ class _BookmarkListPage extends ConsumerWidget {
                         ),
                         SwipeAction(
                           icon: Icons.delete_outline,
-                          color: Colors.red,
+                          color: theme.colorScheme.error,
                           label: S.current.myBrowser_delete,
                           onPressed: () => _confirmDelete(context, ref, item),
                         ),
@@ -460,7 +502,7 @@ class _BookmarkListPage extends ConsumerWidget {
   }
 }
 
-/// 收藏卡片 — 不包 Card，由外层 SwipeActionCell 提供容器
+/// 收藏卡片
 class _BookmarkCard extends StatelessWidget {
   final WebBookmark item;
   final VoidCallback onTap;

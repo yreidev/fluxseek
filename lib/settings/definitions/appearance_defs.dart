@@ -1,9 +1,15 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+// ignore: depend_on_referenced_packages
+import 'package:flutter_riverpod/legacy.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ai_model_manager/ai_model_manager.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../l10n/s.dart';
 import '../../providers/app_icon_provider.dart';
@@ -11,246 +17,390 @@ import '../../providers/locale_provider.dart';
 import '../../providers/preferences_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../services/toast_service.dart';
+import '../../theme/app_background.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/platform_utils.dart';
 import '../settings_model.dart';
 
-/// 外观设置数据声明
-List<SettingsGroup> buildAppearanceGroups(BuildContext context) {
+/// 外观设置 5 大板块（不包含节日板块）。
+enum AppearanceSection {
+  themeGallery,
+  colors,
+  fonts,
+  backgroundMotion,
+  interface,
+}
+
+/// 根据设置项 ID 映射到所属外观板块，兼容设置搜索精确跳转高亮。
+AppearanceSection sectionForAppearanceHighlightId(String? highlightId) {
+  return switch (highlightId) {
+    'themeMode' || 'appIcon' || 'themeGallery' => AppearanceSection.themeGallery,
+    'themeColor' || 'pureBlack' || 'neutralSurface' => AppearanceSection.colors,
+    'font' || 'fontMono' || 'fontSource' => AppearanceSection.fonts,
+    'dialogBlur' ||
+    'backgroundImage' ||
+    'paperTexture' ||
+    'm3eEnabled' => AppearanceSection.backgroundMotion,
+    'language' || 'shapePreset' || 'topicCard' => AppearanceSection.interface,
+    _ => AppearanceSection.themeGallery,
+  };
+}
+
+/// 背景图与纸张纹理持久化管理（不修改 `theme_provider.dart`）。
+class AppBackgroundNotifier extends StateNotifier<AppBackground> {
+  static const _pathKey = 'app_bg_image_path';
+  static const _scrimLightKey = 'app_bg_scrim_light';
+  static const _scrimDarkKey = 'app_bg_scrim_dark';
+  static const _blurKey = 'app_bg_blur_sigma';
+
+  final SharedPreferences _prefs;
+
+  AppBackgroundNotifier(this._prefs) : super(_load(_prefs));
+
+  static AppBackground _load(SharedPreferences prefs) {
+    final path = prefs.getString(_pathKey);
+    final validPath =
+        path != null && path.isNotEmpty && File(path).existsSync() ? path : null;
+    return AppBackground(
+      imagePath: validPath,
+      scrimLight:
+          prefs.getDouble(_scrimLightKey) ?? AppBackground.defaultScrimLight,
+      scrimDark:
+          prefs.getDouble(_scrimDarkKey) ?? AppBackground.defaultScrimDark,
+      blurSigma: prefs.getDouble(_blurKey) ?? 0,
+    );
+  }
+
+  /// 将所选图片拷贝到应用私有目录 `backgrounds/` 下并持久化。
+  Future<void> setImageFromFile(String sourcePath) async {
+    final docs = await getApplicationDocumentsDirectory();
+    final bgDir = Directory(p.join(docs.path, 'backgrounds'));
+    if (!await bgDir.exists()) {
+      await bgDir.create(recursive: true);
+    }
+    final ext = p.extension(sourcePath).isEmpty ? '.jpg' : p.extension(sourcePath);
+    final dest = File(
+      p.join(bgDir.path, 'bg_${DateTime.now().millisecondsSinceEpoch}$ext'),
+    );
+    await File(sourcePath).copy(dest.path);
+
+    // 清理旧背景图
+    final oldPath = state.imagePath;
+    if (oldPath != null && oldPath != dest.path) {
+      try {
+        final oldFile = File(oldPath);
+        if (await oldFile.exists()) await oldFile.delete();
+      } catch (_) {}
+    }
+
+    state = AppBackground(
+      imagePath: dest.path,
+      scrimLight: state.scrimLight,
+      scrimDark: state.scrimDark,
+      blurSigma: state.blurSigma,
+    );
+    await _prefs.setString(_pathKey, dest.path);
+  }
+
+  Future<void> clearImage() async {
+    final oldPath = state.imagePath;
+    if (oldPath != null) {
+      try {
+        final oldFile = File(oldPath);
+        if (await oldFile.exists()) await oldFile.delete();
+      } catch (_) {}
+    }
+    state = AppBackground(
+      imagePath: null,
+      scrimLight: state.scrimLight,
+      scrimDark: state.scrimDark,
+      blurSigma: state.blurSigma,
+    );
+    await _prefs.remove(_pathKey);
+  }
+
+  Future<void> setScrimLight(double value) async {
+    final clamped = value.clamp(0.0, 1.0).toDouble();
+    state = state.copyWith(scrimLight: clamped);
+    await _prefs.setDouble(_scrimLightKey, clamped);
+  }
+
+  Future<void> setScrimDark(double value) async {
+    final clamped = value.clamp(0.0, 1.0).toDouble();
+    state = state.copyWith(scrimDark: clamped);
+    await _prefs.setDouble(_scrimDarkKey, clamped);
+  }
+
+  Future<void> setBlurSigma(double value) async {
+    final clamped = value.clamp(0.0, AppBackground.maxBlurSigma).toDouble();
+    state = state.copyWith(blurSigma: clamped);
+    await _prefs.setDouble(_blurKey, clamped);
+  }
+}
+
+final appBackgroundProvider =
+    StateNotifierProvider<AppBackgroundNotifier, AppBackground>((ref) {
+      final prefs = ref.watch(sharedPreferencesProvider);
+      return AppBackgroundNotifier(prefs);
+    });
+
+class PaperTextureNotifier extends StateNotifier<bool> {
+  static const _key = 'app_paper_texture_enabled';
+  final SharedPreferences _prefs;
+
+  PaperTextureNotifier(this._prefs) : super(_prefs.getBool(_key) ?? false);
+
+  Future<void> setEnabled(bool enabled) async {
+    state = enabled;
+    await _prefs.setBool(_key, enabled);
+  }
+}
+
+final paperTextureEnabledProvider =
+    StateNotifierProvider<PaperTextureNotifier, bool>((ref) {
+      final prefs = ref.watch(sharedPreferencesProvider);
+      return PaperTextureNotifier(prefs);
+    });
+
+/// 按板块构建外观设置分组（保留全部原 `settingIds` 供搜索与高亮定位）。
+List<SettingsGroup> buildAppearanceGroupsForSection(
+  BuildContext context,
+  AppearanceSection section,
+) {
   final l10n = context.l10n;
-  return [
-    // ── 语言 ──────────────────────────────────────────────────────
-    SettingsGroup(
-      title: l10n.appearance_language,
-      icon: Icons.language_outlined,
-      items: [
-        CustomModel(
-          id: 'language',
-          title: l10n.appearance_language,
-          builder: (context, ref) {
-            final locale = ref.watch(localeProvider);
-            final label = _localeLabel(context.l10n, locale);
-            return ListTile(
-              leading: Icon(
-                Icons.translate,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-              title: Text(label),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => _showLanguagePicker(context, ref, locale),
-            );
-          },
-        ),
-      ],
-    ),
-
-    // ── 主题模式 ───────────────────────────────────────────────────
-    SettingsGroup(
-      title: l10n.appearance_themeMode,
-      icon: Icons.brightness_6_outlined,
-      wrapInCard: false,
-      items: [
-        CustomModel(
-          id: 'themeMode',
-          title: l10n.appearance_themeMode,
-          builder: (context, ref) {
-            final themeState = ref.watch(themeProvider);
-            final currentMode = themeState.mode;
-            final effectiveSeed = themeState.useDynamicColor
-                ? (themeState.dynamicPrimary ?? themeState.seedColor)
-                : themeState.seedColor;
-            final theme = Theme.of(context);
-            final l10n = context.l10n;
-
-            // 为每种模式生成预览配色
-            final variant = themeState.schemeVariant;
-            final lightScheme = ColorScheme.fromSeed(
-              seedColor: effectiveSeed,
-              brightness: Brightness.light,
-              dynamicSchemeVariant: variant,
-            );
-            final darkScheme = ColorScheme.fromSeed(
-              seedColor: effectiveSeed,
-              brightness: Brightness.dark,
-              dynamicSchemeVariant: variant,
-            );
-
-            final modes = [
-              (
-                ThemeMode.system,
-                Icons.auto_mode,
-                l10n.appearance_modeAuto,
-                null,
-              ),
-              (
-                ThemeMode.light,
-                Icons.light_mode,
-                l10n.appearance_modeLight,
-                lightScheme,
-              ),
-              (
-                ThemeMode.dark,
-                Icons.dark_mode,
-                l10n.appearance_modeDark,
-                darkScheme,
-              ),
-            ];
-
-            return Align(
-              alignment: Alignment.centerLeft,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 400),
-                child: Row(
-                  children: [
-                    for (int i = 0; i < modes.length; i++) ...[
-                      if (i > 0) const SizedBox(width: 12),
-                      Expanded(
-                        child: _ThemeModeCard(
-                          mode: modes[i].$1,
-                          icon: modes[i].$2,
-                          label: modes[i].$3,
-                          previewScheme: modes[i].$4,
-                          lightScheme: lightScheme,
-                          darkScheme: darkScheme,
-                          isSelected: modes[i].$1 == currentMode,
-                          currentTheme: theme,
-                          onTap: () => ref
-                              .read(themeProvider.notifier)
-                              .setThemeMode(modes[i].$1),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            );
-          },
-        ),
-      ],
-    ),
-
-    // ── 主题色 ────────────────────────────────────────────────────
-    SettingsGroup(
-      title: l10n.appearance_themeColor,
-      icon: Icons.color_lens_outlined,
-      wrapInCard: false,
-      items: [
-        CustomModel(
-          id: 'themeColor',
-          title: l10n.appearance_themeColor,
-          builder: (context, ref) => const _ThemeColorSection(),
-        ),
-      ],
-    ),
-
-    // ── 应用图标（仅 iOS/Android）────────────────────────────────
-    SettingsGroup(
-      title: l10n.appearance_appIcon,
-      icon: Icons.app_shortcut_outlined,
-      wrapInCard: false,
-      items: [
-        PlatformConditionalModel(
-          condition: () => !kIsWeb && (Platform.isIOS || Platform.isAndroid),
-          inner: CustomModel(
-            id: 'appIcon',
-            title: l10n.appearance_appIcon,
+  return switch (section) {
+    AppearanceSection.themeGallery => [
+      // ── 主题模式 ─────────────────────────────────────────────────
+      SettingsGroup(
+        title: l10n.appearance_themeMode,
+        icon: Icons.brightness_6_outlined,
+        wrapInCard: false,
+        items: [
+          CustomModel(
+            id: 'themeMode',
+            title: l10n.appearance_themeMode,
+            builder: _buildThemeModeBuilder,
+          ),
+        ],
+      ),
+      // ── 应用图标（仅 iOS/Android）────────────────────────────────
+      SettingsGroup(
+        title: l10n.appearance_appIcon,
+        icon: Icons.app_shortcut_outlined,
+        wrapInCard: false,
+        items: [
+          PlatformConditionalModel(
+            condition: () => !kIsWeb && (Platform.isIOS || Platform.isAndroid),
+            inner: CustomModel(
+              id: 'appIcon',
+              title: l10n.appearance_appIcon,
+              builder: _buildAppIconBuilder,
+            ),
+          ),
+        ],
+      ),
+    ],
+    AppearanceSection.colors => [
+      SettingsGroup(
+        title: l10n.appearance_themeColor,
+        icon: Icons.color_lens_outlined,
+        wrapInCard: false,
+        items: [
+          CustomModel(
+            id: 'themeColor',
+            title: l10n.appearance_themeColor,
+            builder: (context, ref) => const _ThemeColorSection(),
+          ),
+        ],
+      ),
+    ],
+    AppearanceSection.fonts => [
+      SettingsGroup(
+        title: l10n.appearance_font,
+        icon: Icons.font_download_outlined,
+        items: [
+          CustomModel(
+            id: 'font',
+            title: l10n.appearance_font,
             builder: (context, ref) {
-              final iconState = ref.watch(appIconProvider);
-              final theme = Theme.of(context);
-              final isDark = theme.brightness == Brightness.dark;
+              final fontFamily = ref.watch(
+                themeProvider.select((s) => s.fontFamily),
+              );
+              final l10n = context.l10n;
+              final options = <(String, AppFontFamily)>[
+                (l10n.appearance_fontSystem, AppFontFamily.system),
+              ];
 
-              return Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
+              return RadioGroup<AppFontFamily>(
+                groupValue: fontFamily,
+                onChanged: (value) {
+                  if (value != null) {
+                    HapticFeedback.selectionClick();
+                    ref.read(themeProvider.notifier).setFontFamily(value);
+                  }
+                },
+                child: Column(
                   children: [
-                    _buildIconOption(
-                      context,
-                      ref,
-                      style: AppIconStyle.classic,
-                      label: context.l10n.appearance_iconClassic,
-                      assetPath: isDark
-                          ? 'assets/images/icon_default_dark_preview.png'
-                          : 'assets/images/icon_default_preview.png',
-                      isSelected:
-                          iconState.currentStyle == AppIconStyle.classic,
-                      isChanging: iconState.isChanging,
-                      theme: theme,
-                    ),
-                    const SizedBox(width: 20),
-                    _buildIconOption(
-                      context,
-                      ref,
-                      style: AppIconStyle.modern,
-                      label: context.l10n.appearance_iconModern,
-                      assetPath: isDark
-                          ? 'assets/images/icon_modern_preview.png'
-                          : 'assets/images/icon_modern_light_preview.png',
-                      isSelected: iconState.currentStyle == AppIconStyle.modern,
-                      isChanging: iconState.isChanging,
-                      theme: theme,
-                    ),
+                    for (final (label, ff) in options)
+                      RadioListTile<AppFontFamily>(
+                        title: Text(label),
+                        value: ff,
+                      ),
                   ],
                 ),
               );
             },
           ),
-        ),
-      ],
-    ),
+        ],
+      ),
+    ],
+    AppearanceSection.backgroundMotion => [
+      SettingsGroup(
+        title: l10n.appearance_dialogBlur,
+        icon: Icons.blur_on_outlined,
+        items: [
+          SwitchModel(
+            id: 'dialogBlur',
+            title: l10n.appearance_dialogBlur,
+            subtitle: l10n.appearance_dialogBlurDesc,
+            icon: Icons.blur_on_rounded,
+            getValue: (ref) => ref.watch(preferencesProvider).dialogBlur,
+            onChanged: (ref, v) =>
+                ref.read(preferencesProvider.notifier).setDialogBlur(v),
+          ),
+        ],
+      ),
+    ],
+    AppearanceSection.interface => [
+      SettingsGroup(
+        title: l10n.appearance_language,
+        icon: Icons.language_outlined,
+        items: [
+          CustomModel(
+            id: 'language',
+            title: l10n.appearance_language,
+            builder: (context, ref) {
+              final locale = ref.watch(localeProvider);
+              final label = _localeLabel(context.l10n, locale);
+              return ListTile(
+                leading: Icon(
+                  Icons.translate,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                title: Text(label),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _showLanguagePicker(context, ref, locale),
+              );
+            },
+          ),
+        ],
+      ),
+    ],
+  };
+}
 
-    // ── 字体 ──────────────────────────────────────────────────────
-    SettingsGroup(
-      title: l10n.appearance_font,
-      icon: Icons.font_download_outlined,
-      items: [
-        CustomModel(
-          id: 'font',
-          title: l10n.appearance_font,
-          builder: (context, ref) {
-            final fontFamily = ref.watch(
-              themeProvider.select((s) => s.fontFamily),
-            );
-            final l10n = context.l10n;
-            final options = <(String, AppFontFamily)>[
-              (l10n.appearance_fontSystem, AppFontFamily.system),
-            ];
-
-            return RadioGroup<AppFontFamily>(
-              groupValue: fontFamily,
-              onChanged: (value) {
-                if (value != null) {
-                  ref.read(themeProvider.notifier).setFontFamily(value);
-                }
-              },
-              child: Column(
-                children: [
-                  for (final (label, ff) in options)
-                    RadioListTile<AppFontFamily>(title: Text(label), value: ff),
-                ],
-              ),
-            );
-          },
-        ),
-      ],
-    ),
-
-    // ── 对话框模糊 ──────────────────────────────────────────────────
-    SettingsGroup(
-      title: l10n.appearance_dialogBlur,
-      icon: Icons.blur_on_outlined,
-      items: [
-        SwitchModel(
-          id: 'dialogBlur',
-          title: l10n.appearance_dialogBlur,
-          subtitle: l10n.appearance_dialogBlurDesc,
-          icon: Icons.blur_on_rounded,
-          getValue: (ref) => ref.watch(preferencesProvider).dialogBlur,
-          onChanged: (ref, v) =>
-              ref.read(preferencesProvider.notifier).setDialogBlur(v),
-        ),
-      ],
-    ),
+/// 聚合全部外观设置声明（供 `settings_search_index.dart` 全量索引）。
+List<SettingsGroup> buildAppearanceGroups(BuildContext context) {
+  return [
+    for (final section in AppearanceSection.values)
+      ...buildAppearanceGroupsForSection(context, section),
   ];
+}
+
+Widget _buildThemeModeBuilder(BuildContext context, WidgetRef ref) {
+  final themeState = ref.watch(themeProvider);
+  final currentMode = themeState.mode;
+  final effectiveSeed = themeState.useDynamicColor
+      ? (themeState.dynamicPrimary ?? themeState.seedColor)
+      : themeState.seedColor;
+  final theme = Theme.of(context);
+  final l10n = context.l10n;
+
+  final variant = themeState.schemeVariant;
+  final lightScheme = ColorScheme.fromSeed(
+    seedColor: effectiveSeed,
+    brightness: Brightness.light,
+    dynamicSchemeVariant: variant,
+  );
+  final darkScheme = ColorScheme.fromSeed(
+    seedColor: effectiveSeed,
+    brightness: Brightness.dark,
+    dynamicSchemeVariant: variant,
+  );
+
+  final modes = [
+    (ThemeMode.system, Icons.auto_mode, l10n.appearance_modeAuto, null),
+    (ThemeMode.light, Icons.light_mode, l10n.appearance_modeLight, lightScheme),
+    (ThemeMode.dark, Icons.dark_mode, l10n.appearance_modeDark, darkScheme),
+  ];
+
+  return Align(
+    alignment: Alignment.centerLeft,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 400),
+      child: Row(
+        children: [
+          for (int i = 0; i < modes.length; i++) ...[
+            if (i > 0) const SizedBox(width: 12),
+            Expanded(
+              child: _ThemeModeCard(
+                mode: modes[i].$1,
+                icon: modes[i].$2,
+                label: modes[i].$3,
+                previewScheme: modes[i].$4,
+                lightScheme: lightScheme,
+                darkScheme: darkScheme,
+                isSelected: modes[i].$1 == currentMode,
+                currentTheme: theme,
+                onTap: () => ref
+                    .read(themeProvider.notifier)
+                    .setThemeMode(modes[i].$1),
+              ),
+            ),
+          ],
+        ],
+      ),
+    ),
+  );
+}
+
+Widget _buildAppIconBuilder(BuildContext context, WidgetRef ref) {
+  final iconState = ref.watch(appIconProvider);
+  final theme = Theme.of(context);
+  final isDark = theme.brightness == Brightness.dark;
+
+  return Padding(
+    padding: const EdgeInsets.all(16),
+    child: Row(
+      children: [
+        _buildIconOption(
+          context,
+          ref,
+          style: AppIconStyle.classic,
+          label: context.l10n.appearance_iconClassic,
+          assetPath: isDark
+              ? 'assets/images/icon_default_dark_preview.png'
+              : 'assets/images/icon_default_preview.png',
+          isSelected: iconState.currentStyle == AppIconStyle.classic,
+          isChanging: iconState.isChanging,
+          theme: theme,
+        ),
+        const SizedBox(width: 20),
+        _buildIconOption(
+          context,
+          ref,
+          style: AppIconStyle.modern,
+          label: context.l10n.appearance_iconModern,
+          assetPath: isDark
+              ? 'assets/images/icon_modern_preview.png'
+              : 'assets/images/icon_modern_light_preview.png',
+          isSelected: iconState.currentStyle == AppIconStyle.modern,
+          isChanging: iconState.isChanging,
+          theme: theme,
+        ),
+      ],
+    ),
+  );
 }
 
 // ── 语言选择器辅助函数 ───────────────────────────────────────────

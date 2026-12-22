@@ -1,25 +1,27 @@
+import 'dart:convert';
 import 'dart:io';
 
-import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:cross_file/cross_file.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
+import '../l10n/s.dart';
 import '../services/app_error_handler.dart';
-import '../utils/share_utils.dart';
-import '../services/nodeseek/node_seek_client.dart';
+import '../services/log/log_writer.dart';
 import '../services/log/logger_utils.dart';
 import '../services/network/adapters/platform_adapter.dart';
+import '../services/nodeseek/node_seek_client.dart';
 import '../services/toast_service.dart';
+import '../utils/dialog_utils.dart';
+import '../utils/share_utils.dart';
 import '../widgets/common/dismissible_popup_menu.dart';
 import '../widgets/post/reply_sheet.dart';
-import '../l10n/s.dart';
-import '../utils/dialog_utils.dart';
 
 /// 日志筛选类型
 enum _LogFilter { all, error, request, lifecycle }
 
-/// 应用日志查看页面
+/// 应用日志查看页面（拆分保存日志 / 分享日志，并支持本次启动 vs 全部历史范围选择）。
 class AppLogsPage extends StatefulWidget {
   const AppLogsPage({super.key});
 
@@ -78,9 +80,62 @@ class _AppLogsPageState extends State<AppLogsPage> {
     ToastService.showSuccess(S.current.common_copiedToClipboard);
   }
 
+  Future<bool?> _pickExportScope() {
+    return showAppDialog<bool>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(ctx.l10n.settingsExportUx_logScopeTitle),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Row(
+              children: [
+                const Icon(Icons.bolt_rounded, size: 20),
+                const SizedBox(width: 12),
+                Text(ctx.l10n.settingsExportUx_logScopeSession),
+              ],
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Row(
+              children: [
+                const Icon(Icons.history_rounded, size: 20),
+                const SizedBox(width: 12),
+                Text(ctx.l10n.settingsExportUx_logScopeAll),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<String> _buildExportHeader() async {
+    final info = await LoggerUtils.getDeviceInfoText();
+    return '${jsonEncode({'_header': 'device_info', 'text': info})}\n';
+  }
+
+  Future<void> _saveLog() async {
+    final fullHistory = await _pickExportScope();
+    if (fullHistory == null) return;
+    final header = await _buildExportHeader();
+    final path = await LogWriter.exportToOutbox(
+      fullHistory: fullHistory,
+      headerContent: header,
+    );
+    await ShareUtils.saveFile(XFile(path));
+  }
+
   Future<void> _shareLog() async {
-    final path = await LoggerUtils.getShareFilePath();
-    await ShareUtils.shareOrSaveFile(
+    final fullHistory = await _pickExportScope();
+    if (fullHistory == null) return;
+    final header = await _buildExportHeader();
+    final path = await LogWriter.exportToOutbox(
+      fullHistory: fullHistory,
+      headerContent: header,
+    );
+    await ShareUtils.shareFile(
       XFile(path),
       subject: S.current.appLogs_shareSubject,
     );
@@ -111,10 +166,8 @@ class _AppLogsPageState extends State<AppLogsPage> {
     }
   }
 
-  /// 打开私信界面，预填设备信息、日志摘要和完整日志附件
   Future<void> _sendFeedback() async {
     try {
-      // 并行：获取设备信息、读取日志内容、上传完整日志文件
       final deviceInfoFuture = LoggerUtils.getDeviceInfoText();
       final logContentFuture = LoggerUtils.readLogContent();
       final uploadFuture = _uploadLogFile();
@@ -131,7 +184,6 @@ class _AppLogsPageState extends State<AppLogsPage> {
         ..writeln('```')
         ..writeln();
 
-      // 完整日志附件
       if (attachmentMarkdown != null) {
         buf
           ..writeln('## 完整日志')
@@ -139,7 +191,6 @@ class _AppLogsPageState extends State<AppLogsPage> {
           ..writeln();
       }
 
-      // 行内日志摘要（截断避免超长）
       buf.writeln('## 日志摘要');
       buf.writeln('```');
       const maxLogLength = 30000;
@@ -164,11 +215,9 @@ class _AppLogsPageState extends State<AppLogsPage> {
     }
   }
 
-  /// 上传完整日志文件（.txt），返回附件 markdown；失败返回 null
   Future<String?> _uploadLogFile() async {
     try {
       final jsonlPath = await LoggerUtils.getShareFilePath();
-      // 复制为 .txt，避免 .jsonl 不在服务器 authorized_extensions 中
       final txtPath = jsonlPath.replaceAll('.jsonl', '.txt');
       await File(jsonlPath).copy(txtPath);
       final result = await NodeSeekClient().uploadFile(txtPath);
@@ -179,7 +228,6 @@ class _AppLogsPageState extends State<AppLogsPage> {
     }
   }
 
-  /// 根据 level 获取图标和颜色
   (IconData, Color) _getIconAndColor(Map<String, dynamic> entry) {
     final level = entry['level']?.toString() ?? 'error';
     final type = entry['type']?.toString() ?? 'general';
@@ -211,13 +259,11 @@ class _AppLogsPageState extends State<AppLogsPage> {
     }
   }
 
-  /// 获取卡片标题
   String _getTitle(Map<String, dynamic> entry) {
     final type = entry['type']?.toString() ?? 'general';
     if (type == 'request') {
       final method = entry['method']?.toString() ?? '';
       final url = entry['url']?.toString() ?? '';
-      // 只显示路径部分
       final uri = Uri.tryParse(url);
       final path = uri?.path ?? url;
       return '$method $path';
@@ -231,19 +277,12 @@ class _AppLogsPageState extends State<AppLogsPage> {
     final errorType = entry['errorType']?.toString();
     final message = entry['message']?.toString() ?? S.current.error_unknown;
 
-    if (tag != null && errorType != null) {
-      return '[$tag] $errorType';
-    }
-    if (errorType != null && entry['level'] == 'error') {
-      return errorType;
-    }
-    if (tag != null) {
-      return '[$tag] $message';
-    }
+    if (tag != null && errorType != null) return '[$tag] $errorType';
+    if (errorType != null && entry['level'] == 'error') return errorType;
+    if (tag != null) return '[$tag] $message';
     return message;
   }
 
-  /// 获取卡片副标题
   String _getSubtitle(Map<String, dynamic> entry) {
     final type = entry['type']?.toString() ?? 'general';
     if (type == 'request') {
@@ -604,6 +643,8 @@ class _AppLogsPageState extends State<AppLogsPage> {
                   _copyDeviceInfo();
                 case 'copy':
                   _copyAll();
+                case 'save':
+                  _saveLog();
                 case 'share':
                   _shareLog();
                 case 'feedback':
@@ -632,10 +673,19 @@ class _AppLogsPageState extends State<AppLogsPage> {
                 ),
               ),
               PopupMenuItem(
+                value: 'save',
+                child: ListTile(
+                  leading: const Icon(Icons.save_alt_rounded),
+                  title: Text(context.l10n.settingsExportUx_saveLogs),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuItem(
                 value: 'share',
                 child: ListTile(
                   leading: const Icon(Icons.share),
-                  title: Text(context.l10n.appLogs_shareLogs),
+                  title: Text(context.l10n.settingsExportUx_shareLogs),
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                 ),
@@ -697,7 +747,6 @@ class _AppLogsPageState extends State<AppLogsPage> {
 
     return Column(
       children: [
-        // 筛选栏
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Row(
@@ -718,7 +767,6 @@ class _AppLogsPageState extends State<AppLogsPage> {
             ],
           ),
         ),
-        // 日志列表
         Expanded(
           child: filtered.isEmpty
               ? Center(

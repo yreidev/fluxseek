@@ -1,22 +1,22 @@
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ai_model_manager/ai_model_manager.dart'
     show SwipeActionCell, SwipeAction, SwipeActionScope;
-import 'package:open_filex/open_filex.dart';
 import 'package:cross_file/cross_file.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:open_filex/open_filex.dart';
 
+import '../l10n/s.dart';
 import '../models/download_item.dart';
-import '../utils/share_utils.dart';
 import '../providers/download_provider.dart';
 import '../services/local_notification_service.dart';
 import '../services/toast_service.dart';
-import '../utils/time_utils.dart';
-import '../l10n/s.dart';
 import '../utils/dialog_utils.dart';
+import '../utils/share_utils.dart';
+import '../utils/time_utils.dart';
 
-/// 下载管理页面
+/// 下载管理页面（支持左滑快捷操作 + 长按完整菜单：打开 / 保存 / 另存为 / 分享 / 删除）。
 class DownloadListPage extends ConsumerStatefulWidget {
   final String? highlightItemId;
 
@@ -46,7 +46,6 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
       _highlightingId = widget.highlightItemId;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _scrollToItem(widget.highlightItemId!);
-        // 2 秒后淡出高亮
         Future.delayed(const Duration(seconds: 2), () {
           if (mounted) setState(() => _highlightingId = null);
         });
@@ -64,7 +63,6 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
     final downloads = ref.read(downloadProvider);
     final index = downloads.indexWhere((e) => e.id == id);
     if (index < 0) return;
-    // 每项约 80px 高 + 12px 间距
     final offset = (index * 92.0).clamp(
       0.0,
       _scrollController.position.maxScrollExtent,
@@ -140,7 +138,7 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
                           ),
                         SwipeAction(
                           icon: Icons.delete_outline,
-                          color: Colors.red,
+                          color: theme.colorScheme.error,
                           label: S.current.myBrowser_delete,
                           onPressed: () => ref
                               .read(downloadProvider.notifier)
@@ -160,6 +158,7 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
                         child: _DownloadCard(
                           item: item,
                           onTap: () => _handleTap(item),
+                          onLongPress: () => _showItemMenu(item),
                         ),
                       ),
                     ),
@@ -184,7 +183,89 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
     }
   }
 
-  /// 用系统默认应用打开文件
+  void _showItemMenu(DownloadItem item) {
+    final theme = Theme.of(context);
+    final l10n = context.l10n;
+    final completed = item.status == DownloadItemStatus.completed;
+
+    showAppBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: Text(
+                item.fileName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              subtitle: item.fileSize > 0
+                  ? Text(_formatSize(item.fileSize))
+                  : null,
+            ),
+            const Divider(height: 1),
+            if (completed) ...[
+              ListTile(
+                leading: const Icon(Icons.open_in_new_rounded),
+                title: Text(l10n.settingsExportUx_actionOpen),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _openFile(item);
+                },
+              ),
+              if (ShareUtils.canSaveToPublicDownloads())
+                ListTile(
+                  leading: const Icon(Icons.save_alt_rounded),
+                  title: Text(l10n.settingsExportUx_actionSave),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    _saveFile(item);
+                  },
+                ),
+              if (ShareUtils.supportsSeparateSaveAs())
+                ListTile(
+                  leading: const Icon(Icons.drive_file_move_outlined),
+                  title: Text(l10n.settingsExportUx_actionSaveAs),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    _saveAsFile(item);
+                  },
+                ),
+              ListTile(
+                leading: const Icon(Icons.share_rounded),
+                title: Text(l10n.settingsExportUx_actionShare),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _shareFile(item);
+                },
+              ),
+            ],
+            ListTile(
+              leading: Icon(
+                Icons.delete_outline_rounded,
+                color: theme.colorScheme.error,
+              ),
+              title: Text(
+                l10n.settingsExportUx_actionDelete,
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                ref.read(downloadProvider.notifier).removeById(item.id);
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _openFile(DownloadItem item) async {
     final file = File(item.savePath);
     if (!file.existsSync()) {
@@ -193,18 +274,44 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
     }
     final result = await OpenFilex.open(item.savePath, type: item.mimeType);
     if (result.type != ResultType.done && mounted) {
-      // 打开失败时回退到分享/保存
-      ShareUtils.shareOrSaveFile(XFile(item.savePath));
+      await ShareUtils.shareOrSaveFile(XFile(item.savePath));
     }
   }
 
-  void _shareFile(DownloadItem item) {
+  Future<void> _saveFile(DownloadItem item) async {
     final file = File(item.savePath);
     if (!file.existsSync()) {
       ToastService.showError(S.current.myBrowser_fileNotFound);
       return;
     }
-    ShareUtils.shareOrSaveFile(XFile(item.savePath));
+    await ShareUtils.saveFile(
+      XFile(item.savePath, mimeType: item.mimeType),
+      fileName: item.fileName,
+    );
+  }
+
+  Future<void> _saveAsFile(DownloadItem item) async {
+    final file = File(item.savePath);
+    if (!file.existsSync()) {
+      ToastService.showError(S.current.myBrowser_fileNotFound);
+      return;
+    }
+    await ShareUtils.saveAsFile(
+      XFile(item.savePath, mimeType: item.mimeType),
+      fileName: item.fileName,
+    );
+  }
+
+  Future<void> _shareFile(DownloadItem item) async {
+    final file = File(item.savePath);
+    if (!file.existsSync()) {
+      ToastService.showError(S.current.myBrowser_fileNotFound);
+      return;
+    }
+    await ShareUtils.shareFile(
+      XFile(item.savePath, mimeType: item.mimeType),
+      subject: item.fileName,
+    );
   }
 
   void _confirmClear(BuildContext context) {
@@ -232,14 +339,25 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
       ),
     );
   }
+
+  String _formatSize(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
 }
 
 /// 下载卡片
 class _DownloadCard extends StatelessWidget {
   final DownloadItem item;
   final VoidCallback onTap;
+  final VoidCallback onLongPress;
 
-  const _DownloadCard({required this.item, required this.onTap});
+  const _DownloadCard({
+    required this.item,
+    required this.onTap,
+    required this.onLongPress,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -247,6 +365,7 @@ class _DownloadCard extends StatelessWidget {
 
     return InkWell(
       onTap: onTap,
+      onLongPress: onLongPress,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Row(
@@ -351,7 +470,7 @@ class _DownloadCard extends StatelessWidget {
       case DownloadItemStatus.downloading:
         return Icons.close_rounded;
       case DownloadItemStatus.completed:
-        return Icons.open_in_new_rounded;
+        return Icons.more_vert_rounded;
       case DownloadItemStatus.failed:
         return Icons.refresh_rounded;
     }

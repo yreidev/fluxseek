@@ -26,6 +26,21 @@ class ApkAsset {
     required this.name,
   });
 
+  ApkAsset withProxy(String? proxy) {
+    final normalizedProxy = UpdateService.normalizeGithubProxy(proxy);
+    if (normalizedProxy == null) return this;
+    return ApkAsset(
+      downloadUrl: UpdateService.applyGithubProxy(downloadUrl, normalizedProxy),
+      sha256Url: sha256Url != null
+          ? UpdateService.applyGithubProxy(sha256Url!, normalizedProxy)
+          : null,
+      sha256: sha256,
+      architecture: architecture,
+      size: size,
+      name: name,
+    );
+  }
+
   Map<String, dynamic> toJson() => {
     'downloadUrl': downloadUrl,
     'sha256Url': sha256Url,
@@ -86,18 +101,19 @@ class UpdateInfo {
   );
 }
 
-/// 应用更新检查服务
+/// 应用更新检查服务（保留 `yreidev/fluxseek` 仓库，新增可选 Beta 通道与 GitHub 下载代理）。
 class UpdateService {
   static const String _repository = 'yreidev/fluxseek';
   static const String _apiUrl =
       'https://api.github.com/repos/$_repository/releases';
   static const int _releasePageSize = 100;
   static const String _autoCheckUpdateKey = 'auto_check_update';
+  static const String _checkBetaUpdatesKey = 'update_check_beta';
+  static const String _githubProxyKey = 'update_github_proxy';
   static const String _cacheKey = 'update_cache_v3';
   static const String _cacheTimeKey = 'update_cache_time_v3';
   static const String _etagKey = 'update_etag_v3';
 
-  // 缓存有效期（1 小时）
   static const Duration _cacheValidDuration = Duration(hours: 1);
 
   final Dio _dio;
@@ -117,12 +133,43 @@ class UpdateService {
     return isAndroidOverride ?? Platform.isAndroid;
   }
 
+  /// 校验并规范化 GitHub 代理前缀（例如 `https://ghproxy.example.com/`）。
+  static String? normalizeGithubProxy(String? raw) {
+    if (raw == null) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return null;
+    }
+    if (uri.host.isEmpty) return null;
+    return trimmed.endsWith('/') ? trimmed : '$trimmed/';
+  }
+
+  /// 判断输入是否为合法的代理 URL（空字符串表示清空，返回 true）。
+  static bool isValidGithubProxy(String raw) {
+    if (raw.trim().isEmpty) return true;
+    return normalizeGithubProxy(raw) != null;
+  }
+
+  /// 为 GitHub 下载链接添加代理前缀；非 GitHub 链接或未配置代理时原样返回。
+  static String applyGithubProxy(String rawUrl, String? proxy) {
+    final normalizedProxy = normalizeGithubProxy(proxy);
+    if (normalizedProxy == null) return rawUrl;
+    if (rawUrl.startsWith(normalizedProxy)) return rawUrl;
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null) return rawUrl;
+    final host = uri.host.toLowerCase();
+    final isGithubHost =
+        host == 'github.com' ||
+        host.endsWith('.github.com') ||
+        host == 'objects.githubusercontent.com' ||
+        host == 'api.github.com';
+    if (!isGithubHost) return rawUrl;
+    return '$normalizedProxy$rawUrl';
+  }
+
   /// 归一化 SHA-256 摘要。
-  ///
-  /// 兼容：
-  /// - 纯 64 位十六进制摘要
-  /// - GitHub Release API `digest` 格式（`sha256:<hex>`）
-  /// - `.sha256` 文件内容（`<hex>  <filename>`）
   static String? normalizeSha256(String? raw) {
     if (raw == null) return null;
     final trimmed = raw.trim();
@@ -135,14 +182,52 @@ class UpdateService {
     return normalized.toLowerCase();
   }
 
-  /// 获取自动检查更新设置
   bool getAutoCheckUpdate() {
     return _prefs?.getBool(_autoCheckUpdateKey) ?? true;
   }
 
-  /// 设置自动检查更新
   Future<void> setAutoCheckUpdate(bool value) async {
     await _prefs?.setBool(_autoCheckUpdateKey, value);
+  }
+
+  /// 是否接收 Beta 预发布更新（未显式设置时为 null，沿用当前版本是否 prerelease）。
+  bool? getCheckBetaUpdatesOverride() {
+    return _prefs?.getBool(_checkBetaUpdatesKey);
+  }
+
+  bool getCheckBetaUpdates({String? currentVersion}) {
+    final override = _prefs?.getBool(_checkBetaUpdatesKey);
+    if (override != null) return override;
+    if (currentVersion != null) return _isPrereleaseVersion(currentVersion);
+    return false;
+  }
+
+  Future<void> setCheckBetaUpdates(bool value) async {
+    final prefs = _prefs ?? await SharedPreferences.getInstance();
+    await prefs.setBool(_checkBetaUpdatesKey, value);
+    // 切换通道后失效缓存与 ETag，确保下次检查立即生效
+    await prefs.remove(_cacheKey);
+    await prefs.remove(_cacheTimeKey);
+    await prefs.remove(_etagKey);
+  }
+
+  String? getGithubProxy() {
+    return normalizeGithubProxy(_prefs?.getString(_githubProxyKey));
+  }
+
+  Future<String?> loadGithubProxy() async {
+    final prefs = _prefs ?? await SharedPreferences.getInstance();
+    return normalizeGithubProxy(prefs.getString(_githubProxyKey));
+  }
+
+  Future<void> setGithubProxy(String? proxy) async {
+    final prefs = _prefs ?? await SharedPreferences.getInstance();
+    final normalized = normalizeGithubProxy(proxy);
+    if (normalized == null) {
+      await prefs.remove(_githubProxyKey);
+    } else {
+      await prefs.setString(_githubProxyKey, normalized);
+    }
   }
 
   /// 获取当前应用版本号
@@ -154,11 +239,6 @@ class UpdateService {
   }
 
   /// 获取设备 CPU 架构
-  ///
-  /// 返回 GitHub Release 中使用的架构名称：
-  /// - arm64-v8a
-  /// - armeabi-v7a
-  /// - x86_64
   Future<String?> getDeviceArchitecture() async {
     if (!Platform.isAndroid) return null;
 
@@ -169,12 +249,11 @@ class UpdateService {
 
       if (abis.isEmpty) return null;
 
-      // 按优先级匹配架构
       final architectureMap = {
         'arm64-v8a': 'arm64-v8a',
         'armeabi-v7a': 'armeabi-v7a',
         'x86_64': 'x86_64',
-        'x86': 'x86_64', // x86 设备通常兼容 x86_64
+        'x86': 'x86_64',
       };
 
       for (final abi in abis) {
@@ -190,31 +269,21 @@ class UpdateService {
   }
 
   /// 自动检查更新（应用启动时调用）
-  ///
-  /// 如果设置中禁用了自动检查，则不执行
-  /// 返回 [UpdateInfo] 如果有更新，否则返回 null
   Future<UpdateInfo?> autoCheckUpdate() async {
     if (!getAutoCheckUpdate()) return null;
 
     try {
-      // 自动检查使用缓存
       final updateInfo = await checkForUpdate(useCache: true);
       return updateInfo.hasUpdate ? updateInfo : null;
     } catch (e) {
-      // 自动检查失败时静默处理
       return null;
     }
   }
 
   /// 检查更新
-  ///
-  /// [useCache] 是否使用缓存，默认 false（手动检查强制刷新）
-  /// 返回 [UpdateInfo] 如果检查成功
-  /// 抛出异常如果检查失败
   Future<UpdateInfo> checkForUpdate({bool useCache = false}) async {
     final currentVersion = await getCurrentVersion();
 
-    // 检查缓存是否有效
     if (useCache && _prefs != null) {
       final cachedInfo = _getCachedUpdateInfo(currentVersion);
       if (cachedInfo != null) {
@@ -222,11 +291,11 @@ class UpdateService {
       }
     }
 
-    // 获取存储的 ETag
     final storedEtag = _prefs?.getString(_etagKey);
+    final proxy = getGithubProxy();
 
     try {
-      var response = await _requestReleases(storedEtag, page: 1);
+      var response = await _requestReleases(storedEtag, page: 1, proxy: proxy);
 
       if (response.statusCode == 404) {
         await _prefs?.remove(_etagKey);
@@ -235,14 +304,12 @@ class UpdateService {
         return updateInfo;
       }
 
-      // 304 Not Modified - 使用缓存
       if (response.statusCode == 304) {
         final cachedInfo = _getCachedUpdateInfo(
           currentVersion,
           ignoreExpiry: true,
         );
         if (cachedInfo != null) {
-          // 更新缓存时间
           await _prefs?.setInt(
             _cacheTimeKey,
             DateTime.now().millisecondsSinceEpoch,
@@ -250,10 +317,9 @@ class UpdateService {
           return cachedInfo;
         }
         await _prefs?.remove(_etagKey);
-        response = await _requestReleases(null, page: 1);
+        response = await _requestReleases(null, page: 1, proxy: proxy);
       }
 
-      // 保存 ETag
       final newEtag = response.headers.value('etag');
       if (newEtag != null) {
         await _prefs?.setString(_etagKey, newEtag);
@@ -262,18 +328,17 @@ class UpdateService {
       final releases = await _collectCandidateReleases(
         response,
         currentVersion,
+        proxy: proxy,
       );
       final selectedRelease = _selectRelease(releases, currentVersion);
       final updateInfo = selectedRelease == null
           ? _noReleaseUpdateInfo(currentVersion)
           : _parseUpdateInfo(selectedRelease, currentVersion);
 
-      // 缓存结果
       await _cacheUpdateInfo(updateInfo);
 
       return updateInfo;
     } on DioException catch (e) {
-      // 403/429 速率限制时尝试使用缓存
       if (e.response?.statusCode == 403 || e.response?.statusCode == 429) {
         final cachedInfo = _getCachedUpdateInfo(
           currentVersion,
@@ -291,9 +356,11 @@ class UpdateService {
   Future<Response<dynamic>> _requestReleases(
     String? etag, {
     required int page,
+    String? proxy,
   }) {
+    final requestUrl = applyGithubProxy(_apiUrl, proxy);
     return _dio.get(
-      _apiUrl,
+      requestUrl,
       queryParameters: {'per_page': _releasePageSize, 'page': page},
       options: Options(
         responseType: ResponseType.json,
@@ -310,9 +377,12 @@ class UpdateService {
 
   Future<List<dynamic>> _collectCandidateReleases(
     Response<dynamic> firstResponse,
-    String currentVersion,
-  ) async {
-    final includePrerelease = _isPrereleaseVersion(currentVersion);
+    String currentVersion, {
+    String? proxy,
+  }) async {
+    final includePrerelease = getCheckBetaUpdates(
+      currentVersion: currentVersion,
+    );
     final collected = <dynamic>[];
     var response = firstResponse;
     var page = 1;
@@ -332,7 +402,7 @@ class UpdateService {
       if (!_hasNextReleasePage(response)) break;
 
       page++;
-      response = await _requestReleases(null, page: page);
+      response = await _requestReleases(null, page: page, proxy: proxy);
     }
 
     return collected;
@@ -358,7 +428,6 @@ class UpdateService {
     );
   }
 
-  /// 从缓存获取更新信息
   UpdateInfo? _getCachedUpdateInfo(
     String currentVersion, {
     bool ignoreExpiry = false,
@@ -370,7 +439,6 @@ class UpdateService {
 
     if (cacheJson == null || cacheTime == null) return null;
 
-    // 检查缓存是否过期
     if (!ignoreExpiry) {
       final cacheDate = DateTime.fromMillisecondsSinceEpoch(cacheTime);
       if (DateTime.now().difference(cacheDate) > _cacheValidDuration) {
@@ -383,7 +451,6 @@ class UpdateService {
         jsonDecode(cacheJson) as Map<String, dynamic>,
       );
 
-      // 重新计算 hasUpdate（因为当前版本可能已变化）
       final hasUpdate =
           compareVersions(cached.remoteVersion, currentVersion) > 0;
 
@@ -400,7 +467,6 @@ class UpdateService {
     }
   }
 
-  /// 缓存更新信息
   Future<void> _cacheUpdateInfo(UpdateInfo info) async {
     if (_prefs == null) return;
 
@@ -408,12 +474,13 @@ class UpdateService {
     await _prefs.setInt(_cacheTimeKey, DateTime.now().millisecondsSinceEpoch);
   }
 
-  /// 解析更新信息
   Map<String, dynamic>? _selectRelease(
     List<dynamic> releases,
     String currentVersion,
   ) {
-    final includePrerelease = _isPrereleaseVersion(currentVersion);
+    final includePrerelease = getCheckBetaUpdates(
+      currentVersion: currentVersion,
+    );
     final candidates = <Map<String, dynamic>>[];
 
     for (final raw in releases) {
@@ -441,7 +508,6 @@ class UpdateService {
     return candidates.isEmpty ? null : candidates.first;
   }
 
-  /// 解析更新信息
   UpdateInfo _parseUpdateInfo(
     Map<String, dynamic> data,
     String currentVersion,
@@ -450,8 +516,6 @@ class UpdateService {
     final releaseUrl = data['html_url'] as String;
     var releaseNotes = data['body'] as String? ?? '';
 
-    // 移除 release_template.md 的内容
-    // 模板通常以 <div align=center> 开始用于显示下载徽章
     const templateMarker = '<div align=center>';
     final markerIndex = releaseNotes.indexOf(templateMarker);
     if (markerIndex != -1) {
@@ -460,7 +524,6 @@ class UpdateService {
 
     final hasUpdate = compareVersions(remoteVersion, currentVersion) > 0;
 
-    // 解析 APK 资源
     final assets = data['assets'] as List<dynamic>? ?? [];
     final apkAssets = _parseApkAssets(assets);
 
@@ -474,12 +537,10 @@ class UpdateService {
     );
   }
 
-  /// 解析 GitHub Release 中的 APK 资源
   List<ApkAsset> _parseApkAssets(List<dynamic> assets) {
     final apkAssets = <ApkAsset>[];
     final sha256Map = <String, String>{};
 
-    // 首先收集所有 sha256 文件的下载链接
     for (final asset in assets) {
       final name = asset['name'] as String? ?? '';
       if (name.endsWith('.sha256')) {
@@ -488,13 +549,10 @@ class UpdateService {
       }
     }
 
-    // 然后解析 APK 文件
     for (final asset in assets) {
       final name = asset['name'] as String? ?? '';
       if (!name.endsWith('.apk')) continue;
 
-      // 从文件名中提取架构
-      // 例如：fluxseek-0.1.11-arm64-v8a.apk
       final architecture = _extractArchitecture(name);
       if (architecture == null) continue;
 
@@ -514,7 +572,6 @@ class UpdateService {
     return apkAssets;
   }
 
-  /// 从 APK 文件名中提取架构
   String? _extractArchitecture(String fileName) {
     const architectures = ['arm64-v8a', 'armeabi-v7a', 'x86_64'];
     for (final arch in architectures) {
@@ -525,26 +582,21 @@ class UpdateService {
     return null;
   }
 
-  /// 获取匹配当前设备架构的 APK 资源
+  /// 获取匹配当前设备架构的 APK 资源（自动应用 GitHub 下载代理）。
   Future<ApkAsset?> getMatchingApkAsset(UpdateInfo updateInfo) async {
     final architecture = await getDeviceArchitecture();
     if (architecture == null) return null;
 
+    final proxy = getGithubProxy();
     for (final asset in updateInfo.apkAssets) {
       if (asset.architecture == architecture) {
-        return asset;
+        return asset.withProxy(proxy);
       }
     }
 
     return null;
   }
 
-  /// 比较两个版本号
-  ///
-  /// 返回值:
-  /// - 正数: v1 > v2
-  /// - 0: v1 == v2
-  /// - 负数: v1 < v2
   static bool _isPrereleaseVersion(String version) {
     return _ParsedVersion.parse(version).prerelease.isNotEmpty;
   }

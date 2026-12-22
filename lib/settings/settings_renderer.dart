@@ -1,10 +1,44 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:m3e_ui/m3e_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../l10n/s.dart';
 import 'settings_model.dart';
 
-/// 根据 SettingsModel 类型分派到对应的 Widget
+/// 条件可见性动画包装器（前置开关关闭时平滑收起子项）。
+class SettingsConditionalVisibility extends StatelessWidget {
+  const SettingsConditionalVisibility({
+    super.key,
+    required this.visible,
+    required this.child,
+  });
+
+  final bool visible;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 180),
+        opacity: visible ? 1.0 : 0.0,
+        child: visible
+            ? child
+            : const SizedBox(width: double.infinity, height: 0),
+      ),
+    );
+  }
+}
+
+/// 根据 SettingsModel 类型分派到对应的 Widget。
+///
+/// - `SwitchModel` 使用 [M3eSwitchListTile] 并附带轻触震动反馈；
+/// - `DoubleSliderModel` 移除局部 `SliderTheme` 覆写，跟随全局 M3E 滑块样式；
+/// - `PlatformConditionalModel` 带平滑展开/收起动画。
 class SettingsRenderer extends ConsumerWidget {
   final SettingsModel model;
 
@@ -20,10 +54,10 @@ class SettingsRenderer extends ConsumerWidget {
       IntSliderModel m => _buildIntSlider(context, ref, theme, m),
       ActionModel m => _buildAction(context, ref, theme, m),
       CustomModel m => m.builder(context, ref),
-      PlatformConditionalModel m =>
-        m.shouldShow
-            ? SettingsRenderer(model: m.inner)
-            : const SizedBox.shrink(),
+      PlatformConditionalModel m => SettingsConditionalVisibility(
+        visible: m.shouldShow,
+        child: SettingsRenderer(model: m.inner),
+      ),
     };
   }
 
@@ -34,7 +68,7 @@ class SettingsRenderer extends ConsumerWidget {
     SwitchModel m,
   ) {
     final value = m.getValue(ref);
-    return SwitchListTile(
+    return M3eSwitchListTile(
       title: Text(m.title),
       subtitle: m.subtitle != null ? Text(m.subtitle!) : null,
       secondary: Icon(
@@ -44,7 +78,10 @@ class SettingsRenderer extends ConsumerWidget {
             : theme.colorScheme.onSurfaceVariant,
       ),
       value: value,
-      onChanged: (v) => m.onChanged(ref, v),
+      onChanged: (v) {
+        HapticFeedback.selectionClick();
+        m.onChanged(ref, v);
+      },
     );
   }
 
@@ -88,19 +125,13 @@ class SettingsRenderer extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: 8),
-          SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 4,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
-            ),
-            child: Slider(
-              value: value,
-              min: m.min,
-              max: m.max,
-              divisions: m.divisions,
-              label: m.labelBuilder(value),
-              onChanged: (v) => m.onChanged(ref, v),
-            ),
+          Slider(
+            value: value,
+            min: m.min,
+            max: m.max,
+            divisions: m.divisions,
+            label: m.labelBuilder(value),
+            onChanged: (v) => m.onChanged(ref, v),
           ),
         ],
       ),

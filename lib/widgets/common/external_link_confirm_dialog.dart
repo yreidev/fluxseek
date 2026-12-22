@@ -1,32 +1,57 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
 import '../../config/site_customization.dart';
 import '../../l10n/s.dart';
 import '../../services/toast_service.dart';
 import '../../utils/dialog_utils.dart';
 
-/// 显示外部链接确认对话框
+/// 外部链接打开方式选择。
+enum ExternalLinkOpenChoice {
+  /// 使用系统默认浏览器打开。
+  systemBrowser,
+
+  /// 使用应用内置浏览器打开。
+  inAppBrowser,
+}
+
+/// 显示外部链接确认弹窗（双选：内置浏览器 / 系统浏览器，禁用下滑手势防误关）。
 ///
-/// 返回 `true` 表示用户确认继续访问，`false` 或 `null` 表示取消
-Future<bool?> showExternalLinkConfirmDialog(
+/// 返回用户本次选择的打开方式；取消或返回键关闭时返回 `null`。
+Future<ExternalLinkOpenChoice?> showExternalLinkOpenDialog(
   BuildContext context,
   String url,
   LinkRiskLevel riskLevel,
 ) {
-  return showAppBottomSheet<bool>(
+  return showAppBottomSheet<ExternalLinkOpenChoice>(
     context: context,
     isScrollControlled: true,
+    enableDrag: false,
     backgroundColor: Colors.transparent,
     builder: (context) =>
         _ExternalLinkConfirmSheet(url: url, riskLevel: riskLevel),
   );
 }
 
-/// 显示链接被阻止的提示
+/// 显示外部链接确认对话框（向后兼容旧版返回 `bool?` 的调用方）。
+///
+/// 返回 `true` 表示用户确认继续访问，`false` 表示取消，`null` 表示关闭。
+Future<bool?> showExternalLinkConfirmDialog(
+  BuildContext context,
+  String url,
+  LinkRiskLevel riskLevel,
+) async {
+  final choice = await showExternalLinkOpenDialog(context, url, riskLevel);
+  if (choice == null) return false;
+  return true;
+}
+
+/// 显示链接被阻止的提示（禁用下滑防误关）。
 Future<void> showLinkBlockedDialog(BuildContext context, String url) {
   return showAppBottomSheet(
     context: context,
     isScrollControlled: true,
+    enableDrag: false,
     backgroundColor: Colors.transparent,
     builder: (context) => _LinkBlockedSheet(url: url),
   );
@@ -41,6 +66,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     final config = _getConfigForLevel(riskLevel, theme);
     final urlInfo = _parseUrl(url);
 
@@ -48,7 +74,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
       margin: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(24),
       ),
       child: SafeArea(
         child: Padding(
@@ -90,12 +116,11 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
                   color: theme.colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(14),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // 域名高亮显示
                     Row(
                       children: [
                         Icon(
@@ -114,7 +139,6 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        // 复制按钮
                         GestureDetector(
                           onTap: () => _copyUrl(context),
                           child: Container(
@@ -148,7 +172,6 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
                 ),
               ),
 
-              // 警告提示
               if (config.warning != null) ...[
                 const SizedBox(height: 12),
                 Container(
@@ -183,27 +206,41 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
                 ),
               ],
 
-              const SizedBox(height: 24),
+              const SizedBox(height: 20),
 
-              // 操作按钮
+              // 双打开方式选择
               Row(
                 children: [
                   Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.pop(context, false),
-                      style: OutlinedButton.styleFrom(
+                    child: FilledButton.tonalIcon(
+                      key: const ValueKey('ext_link_in_app'),
+                      onPressed: () => Navigator.pop(
+                        context,
+                        ExternalLinkOpenChoice.inAppBrowser,
+                      ),
+                      icon: const Icon(Icons.tab_rounded, size: 18),
+                      style: FilledButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
                       ),
-                      child: Text(context.l10n.common_cancel),
+                      label: Text(
+                        l10n.settingsExportUx_openInApp,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 10),
                   Expanded(
-                    child: FilledButton(
-                      onPressed: () => Navigator.pop(context, true),
+                    child: FilledButton.icon(
+                      key: const ValueKey('ext_link_system'),
+                      onPressed: () => Navigator.pop(
+                        context,
+                        ExternalLinkOpenChoice.systemBrowser,
+                      ),
+                      icon: const Icon(Icons.open_in_browser_rounded, size: 18),
                       style: FilledButton.styleFrom(
                         backgroundColor: config.buttonColor,
                         padding: const EdgeInsets.symmetric(vertical: 14),
@@ -211,10 +248,23 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
                           borderRadius: BorderRadius.circular(12),
                         ),
                       ),
-                      child: Text(context.l10n.common_continueVisit),
+                      label: Text(
+                        l10n.settingsExportUx_openInSystem,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: TextButton(
+                  key: const ValueKey('ext_link_cancel'),
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(l10n.common_cancel),
+                ),
               ),
             ],
           ),
@@ -258,8 +308,8 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
       case LinkRiskLevel.dangerous:
         return _DialogConfig(
           icon: Icons.shield_outlined,
-          color: Colors.red,
-          buttonColor: Colors.red,
+          color: theme.colorScheme.error,
+          buttonColor: theme.colorScheme.error,
           title: l10n.externalLink_securityWarningTitle,
           message: l10n.externalLink_securityWarningMessage,
           warning: l10n.externalLink_securityWarningHint,
@@ -316,7 +366,7 @@ class _LinkBlockedSheet extends StatelessWidget {
       margin: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(24),
       ),
       child: SafeArea(
         child: Padding(
@@ -324,17 +374,16 @@ class _LinkBlockedSheet extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // 顶部图标
               Container(
                 width: 56,
                 height: 56,
                 decoration: BoxDecoration(
-                  color: Colors.red.withValues(alpha: 0.12),
+                  color: theme.colorScheme.error.withValues(alpha: 0.12),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(
+                child: Icon(
                   Icons.block_rounded,
-                  color: Colors.red,
+                  color: theme.colorScheme.error,
                   size: 28,
                 ),
               ),
@@ -356,14 +405,15 @@ class _LinkBlockedSheet extends StatelessWidget {
 
               const SizedBox(height: 20),
 
-              // 域名显示
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: Colors.red.withValues(alpha: 0.06),
+                  color: theme.colorScheme.error.withValues(alpha: 0.06),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.red.withValues(alpha: 0.15)),
+                  border: Border.all(
+                    color: theme.colorScheme.error.withValues(alpha: 0.15),
+                  ),
                 ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -371,14 +421,14 @@ class _LinkBlockedSheet extends StatelessWidget {
                     Icon(
                       Icons.dangerous_rounded,
                       size: 18,
-                      color: Colors.red.shade400,
+                      color: theme.colorScheme.error,
                     ),
                     const SizedBox(width: 10),
                     Flexible(
                       child: Text(
                         host,
                         style: theme.textTheme.titleSmall?.copyWith(
-                          color: Colors.red.shade700,
+                          color: theme.colorScheme.error,
                           fontWeight: FontWeight.w500,
                         ),
                         maxLines: 1,
@@ -391,7 +441,6 @@ class _LinkBlockedSheet extends StatelessWidget {
 
               const SizedBox(height: 12),
 
-              // 提示信息
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(12),
@@ -421,7 +470,6 @@ class _LinkBlockedSheet extends StatelessWidget {
 
               const SizedBox(height: 24),
 
-              // 确认按钮
               SizedBox(
                 width: double.infinity,
                 child: FilledButton(
