@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.50.3'
+
+jobs:
+  verify:
+    name: Analyze & Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Cache pub packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.pub-cache/hosted
+            ~/.pub-cache/git
+          key: pub-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock', 'packages/*/pubspec.yaml') }}
+          restore-keys: |
+            pub-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-
+
+      - name: Install dependencies
+        run: flutter pub get --enforce-lockfile
+
+      # lib/l10n/slang/ 与 app_localizations_compat.g.dart 处于 .gitignore，
+      # 干净检出环境需先生成再校验，确保 ARB 合法且与兼容层一致。
+      - name: Generate and check localization
+        run: |
+          dart run tool/gen_l10n.dart
+          dart run tool/gen_l10n.dart --check
+
+      - name: Analyze workspace
+        run: flutter analyze
+
+      - name: Run root tests
+        run: flutter test
+
+      - name: Run package tests
+        run: |
+          for pkg in packages/ai_model_manager packages/app_icons packages/m3e_ui; do
+            echo "==> flutter test ($pkg)"
+            (cd "$pkg" && flutter test)
+          done
+          echo "==> dart test (packages/enhanced_cookie_jar)"
+          (cd packages/enhanced_cookie_jar && dart test)

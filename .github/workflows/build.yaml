@@ -7,40 +7,85 @@ on:
   workflow_dispatch:
     inputs:
       arch:
-        description: '手动构建时的架构（留空构建全部）'
+        description: '手动构建时的架构（默认构建全部）'
         required: false
-        default: ''
+        type: choice
+        default: all
+        options:
+          - all
+          - arm64-v8a
+          - armeabi-v7a
+          - x86_64
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 env:
   FLUTTER_VERSION: '3.50.3'
 
 jobs:
+  prepare:
+    name: Resolve build matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - name: Build ABI matrix
+        id: matrix
+        env:
+          INPUT_ARCH: ${{ inputs.arch || 'all' }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          all_targets = [
+              {"arch": "arm64-v8a", "flutter-target": "android-arm64"},
+              {"arch": "armeabi-v7a", "flutter-target": "android-arm"},
+              {"arch": "x86_64", "flutter-target": "android-x64"},
+          ]
+
+          raw = (os.environ.get("INPUT_ARCH") or "all").strip()
+          if raw in ("", "all"):
+              selected = all_targets
+          else:
+              selected = [item for item in all_targets if item["arch"] == raw]
+              if not selected:
+                  print(f"::error::Unsupported arch input: {raw}", file=sys.stderr)
+                  sys.exit(1)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"matrix={json.dumps(selected, separators=(',', ':'))}\n")
+          PY
+
   build_android:
     name: Build Android (${{ matrix.arch }})
+    needs: prepare
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: arm64-v8a
-            flutter-target: android-arm64
-          - arch: armeabi-v7a
-            flutter-target: android-arm
-          - arch: x86_64
-            flutter-target: android-x64
+        include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -48,44 +93,63 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
 
+      - name: Cache pub packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.pub-cache/hosted
+            ~/.pub-cache/git
+          key: pub-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock', 'packages/*/pubspec.yaml') }}
+          restore-keys: |
+            pub-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-
+
+      - name: Install dependencies
+        run: flutter pub get --enforce-lockfile
+
       - name: Setup Android signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
+          umask 077
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/upload-keystore.jks
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/upload-keystore.jks
             echo "✓ Using custom keystore from secrets"
           else
-            echo "⚠ No ANDROID_KEYSTORE_BASE64 secret, build will fall back to debug signing"
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret, build will fall back to debug signing"
           fi
           if [ -n "$ANDROID_KEY_PROPERTIES" ]; then
-            echo "$ANDROID_KEY_PROPERTIES" > android/key.properties
+            printf '%s\n' "$ANDROID_KEY_PROPERTIES" > android/key.properties
           fi
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            echo "$GOOGLE_SERVICES_JSON" | base64 -d > android/app/google-services.json
+            printf '%s' "$GOOGLE_SERVICES_JSON" | base64 -d > android/app/google-services.json
           else
-            echo "⚠ No GOOGLE_SERVICES_JSON secret. build.gradle.kts still requires google-services plugin."
+            echo "::error::Missing GOOGLE_SERVICES_JSON secret; android/app/build.gradle.kts requires the google-services plugin."
+            exit 1
           fi
 
       - name: Build APK (${{ matrix.arch }})
+        env:
+          FLUTTER_TARGET: ${{ matrix.flutter-target }}
         run: |
           dart tool/flutterw.dart build apk --release \
-            --target-platform ${{ matrix.flutter-target }} \
+            --target-platform "$FLUTTER_TARGET" \
             --dart-define=cronetHttpNoPlay=true
 
       - name: Stage artifact
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           mkdir -p dist
-          VERSION="${GITHUB_REF#refs/tags/v}"
-          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            VERSION="${GITHUB_REF#refs/tags/v}"
+          else
             VERSION="dev-$(git rev-parse --short HEAD)"
           fi
-          TARGET="dist/fluxseek-${VERSION}-${{ matrix.arch }}.apk"
+          TARGET="dist/fluxseek-${VERSION}-${ARCH}.apk"
           mv build/app/outputs/flutter-apk/app-release.apk "$TARGET"
           echo "Staged: $TARGET"
-          echo "APK_VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -93,17 +157,22 @@ jobs:
           name: android-${{ matrix.arch }}
           path: dist/
           retention-days: 7
+          if-no-files-found: error
 
   release:
     name: Publish Release
     needs: build_android
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Download all artifacts
         uses: actions/download-artifact@v4
@@ -121,32 +190,40 @@ jobs:
           if [[ "$TAG" == *-* ]]; then
             IS_PRERELEASE=true
           fi
-          echo "TAG=$TAG" >> "$GITHUB_OUTPUT"
-          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "IS_PRERELEASE=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
+          {
+            echo "TAG=$TAG"
+            echo "VERSION=$VERSION"
+            echo "IS_PRERELEASE=$IS_PRERELEASE"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Generate SHA256 checksums
         working-directory: dist
         run: |
-          for file in $(find . -maxdepth 1 -type f -name "*.apk"); do
-            sha256sum "$file" | awk -v f="$(basename "$file")" '{print $1"  "f}' > "${file}.sha256"
+          shopt -s nullglob
+          apks=(./*.apk)
+          if [ "${#apks[@]}" -eq 0 ]; then
+            echo "::error::No APK artifacts found in dist/"
+            exit 1
+          fi
+          for file in "${apks[@]}"; do
+            name="$(basename "$file")"
+            sha256sum "$file" | awk -v f="$name" '{print $1"  "f}' > "${file}.sha256"
           done
           echo "Artifacts:"
           ls -la
 
       - name: Generate release notes
-        id: notes
+        env:
+          TAG: ${{ steps.meta.outputs.TAG }}
+          VERSION: ${{ steps.meta.outputs.VERSION }}
         run: |
-          TAG="${{ steps.meta.outputs.TAG }}"
-          VERSION="${{ steps.meta.outputs.VERSION }}"
-
           NOTES_FILE="release_notes.md"
           {
             echo "## fluxseek ${VERSION}"
             echo
 
             # 从 git log 生成提交清单（从上一个 tag 到当前 tag）
-            PREV_TAG=$(git tag --sort=-creatordate | grep -v "^${TAG}$" | head -n1)
+            PREV_TAG=$(git tag --sort=-creatordate | grep -v "^${TAG}$" | head -n1 || true)
             if [ -n "$PREV_TAG" ]; then
               echo "### 变更 (since ${PREV_TAG})"
               echo
@@ -169,7 +246,7 @@ jobs:
             echo "| [armeabi-v7a](https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/fluxseek-${VERSION}-armeabi-v7a.apk) | 老旧 32 位设备 |"
             echo "| [x86_64](https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/fluxseek-${VERSION}-x86_64.apk) | Android 模拟器 / x86 Chromebook |"
             echo
-            echo "> SHA256 校验文件与 APK 同包名 `.sha256`。"
+            echo "> SHA256 校验文件与 APK 同包名 \`.sha256\`。"
             echo
 
             # 致谢
@@ -195,41 +272,52 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Send Telegram notification
-        if: always() && steps.meta.outputs.TAG != ''
+        if: success() && steps.meta.outputs.TAG != ''
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TAG: ${{ steps.meta.outputs.TAG }}
+          VERSION: ${{ steps.meta.outputs.VERSION }}
+          IS_PRE: ${{ steps.meta.outputs.IS_PRERELEASE }}
+          REPO: ${{ github.repository }}
         run: |
           if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
             echo "Telegram secrets not configured, skipping notification."
             exit 0
           fi
 
-          TAG="${{ steps.meta.outputs.TAG }}"
-          VERSION="${{ steps.meta.outputs.VERSION }}"
-          IS_PRE="${{ steps.meta.outputs.IS_PRERELEASE }}"
-          REPO="${{ github.repository }}"
+          TEXT="$(python3 - <<'PY'
+          import html
+          import os
 
-          LABEL="Release"
-          if [ "$IS_PRE" = "true" ]; then
-            LABEL="Pre-release"
-          fi
+          tag = os.environ["TAG"]
+          version = os.environ["VERSION"]
+          repo = os.environ["REPO"]
+          label = "Pre-release" if os.environ.get("IS_PRE") == "true" else "Release"
 
-          TEXT=$(cat <<EOF
-          🚀 *fluxseek ${LABEL}* v${VERSION}
+          e_label = html.escape(label)
+          e_version = html.escape(version)
+          base_url = f"https://github.com/{repo}/releases"
+          release_url = html.escape(f"{base_url}/tag/{tag}", quote=True)
+          dl_prefix = f"{base_url}/download/{tag}/fluxseek-{version}-"
 
-          [GitHub Release](https://github.com/${REPO}/releases/tag/${TAG})
-
-          📦 下载:
-          • [arm64-v8a](https://github.com/${REPO}/releases/download/${TAG}/fluxseek-${VERSION}-arm64-v8a.apk)
-          • [armeabi-v7a](https://github.com/${REPO}/releases/download/${TAG}/fluxseek-${VERSION}-armeabi-v7a.apk)
-          • [x86\\_64](https://github.com/${REPO}/releases/download/${TAG}/fluxseek-${VERSION}-x86_64.apk)
-          EOF
-          )
+          lines = [
+              f"🚀 <b>fluxseek {e_label}</b> v{e_version}",
+              "",
+              f'<a href="{release_url}">GitHub Release</a>',
+              "",
+              "📦 下载:",
+              f'• <a href="{html.escape(dl_prefix + "arm64-v8a.apk", quote=True)}">arm64-v8a</a>',
+              f'• <a href="{html.escape(dl_prefix + "armeabi-v7a.apk", quote=True)}">armeabi-v7a</a>',
+              f'• <a href="{html.escape(dl_prefix + "x86_64.apk", quote=True)}">x86_64</a>',
+          ]
+          print("\n".join(lines))
+          PY
+          )"
 
           curl -sf "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
             -d chat_id="${TELEGRAM_CHAT_ID}" \
-            -d parse_mode=Markdown \
+            -d parse_mode=HTML \
             -d disable_web_page_preview=true \
             --data-urlencode "text=${TEXT}" \
             > /dev/null

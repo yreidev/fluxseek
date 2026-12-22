@@ -178,7 +178,7 @@ packages:
     source: hosted
     version: "2.0.4"
   chewie:
-    dependency: "direct main"
+    dependency: transitive
     description:
       name: chewie
       sha256: b4b0b9114c04142ffdbeea3890e0ae0280aef2cfaabb4d4c1d777b86cfb22496
@@ -393,22 +393,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "5.11.1"
-  dio_compatibility_layer:
-    dependency: "direct main"
-    description:
-      name: dio_compatibility_layer
-      sha256: "73ffce50133cc30a51a3b1ea20acf13b2df28e1671673188a04f671102e6fba1"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.1.1"
-  dio_cookie_manager:
-    dependency: "direct main"
-    description:
-      name: dio_cookie_manager
-      sha256: "4ed4669cacb11931517c1158876a2189f19386674b9dab498abcca063dbe4c61"
-      url: "https://pub.dev"
-    source: hosted
-    version: "3.5.0"
   dio_smart_retry:
     dependency: "direct main"
     description:
@@ -425,14 +409,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.2.2"
-  dns_client:
-    dependency: "direct main"
-    description:
-      name: dns_client
-      sha256: "7d32102c4064e880c6fb556c505aaf0a2bbd12a339c5c3be67699fab20dc1134"
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.3.1"
   dynamic_color:
     dependency: "direct main"
     description:
@@ -474,7 +450,7 @@ packages:
     source: hosted
     version: "1.3.3"
   ffi:
-    dependency: "direct main"
+    dependency: transitive
     description:
       name: ffi
       sha256: "6d7fd89431262d8f3125e81b50d3847a091d846eafcd4fdb88dd06f36d705a45"
@@ -980,14 +956,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "11.0.0"
-  freezed_annotation:
-    dependency: transitive
-    description:
-      name: freezed_annotation
-      sha256: "7294967ff0a6d98638e7acb774aac3af2550777accd8149c90af5b014e6d44d8"
-      url: "https://pub.dev"
-    source: hosted
-    version: "3.1.0"
   frontend_server_client:
     dependency: transitive
     description:
@@ -1100,14 +1068,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.7.0"
-  http2:
-    dependency: transitive
-    description:
-      name: http2
-      sha256: "382d3aefc5bd6dc68c6b892d7664f29b5beb3251611ae946a98d35158a82bbfa"
-      url: "https://pub.dev"
-    source: hosted
-    version: "2.3.1"
   http_client_helper:
     dependency: transitive
     description:
@@ -1613,7 +1573,7 @@ packages:
     source: hosted
     version: "9.6.4"
   octo_image:
-    dependency: "direct main"
+    dependency: transitive
     description:
       name: octo_image
       sha256: f585f78854a4f4fba325d7647591a2202c6fd2c005e96ed9fd4d3c8b49cb7452
