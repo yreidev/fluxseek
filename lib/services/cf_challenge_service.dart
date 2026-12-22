@@ -1,38 +1,113 @@
 import 'dart:async';
 import 'dart:io' as io;
-import 'package:material_ui/material_ui.dart';
+
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
 import '../constants.dart';
+import '../l10n/s.dart';
+import '../widgets/common/cf_verification_dialog.dart';
+import '../widgets/draggable_floating_pill.dart';
+import 'cf_challenge_logger.dart';
+import 'cf_clearance_authority.dart';
+import 'cf_clearance_refresh_service.dart';
+import 'cf_verification_page_palette.dart';
+import 'local_notification_service.dart'; // 用于获取全局 navigatorKey
 import 'network/cookie/boundary_sync_service.dart';
 import 'network/cookie/cookie_jar_service.dart';
-import 'local_notification_service.dart'; // 用于获取全局 navigatorKey
-import 'cf_challenge_logger.dart';
-import 'cf_clearance_refresh_service.dart';
 import 'toast_service.dart';
 import 'webview_settings.dart';
 import 'windows_webview_environment_service.dart';
-import '../l10n/s.dart';
-import '../widgets/draggable_floating_pill.dart';
+
+export '../widgets/common/cf_verification_dialog.dart'
+    show CfVerificationState, CfVerifyPresentation;
 
 CookieManager get _cfCookieManager =>
     WindowsWebViewEnvironmentService.instance.cookieManager;
 
+/// Cloudflare 验证详细结果（供设置页与拦截器做差异化提示）。
+enum CfVerifyOutcome {
+  /// 验证通过且已同步新 `cf_clearance`。
+  verified,
+
+  /// 手动入口未观察到验证盾（当前无需过盾）。
+  noChallengeObserved,
+
+  /// 验证失败（错误、同步失败或超时）。
+  failed,
+
+  /// 用户主动取消/关闭验证。
+  cancelled,
+
+  /// 冷却期内暂不可用。
+  cooldown,
+
+  /// 当前无可用 BuildContext / Overlay。
+  noContext,
+}
+
 /// CF 验证服务
-/// 处理 Cloudflare Turnstile 验证（仅手动模式）
+///
+/// 管理 Cloudflare Turnstile / 挑战页面验证流程、状态机、打扰分级、
+/// 验证期业务请求冻结通知及自动验证开关。
 class CfChallengeService {
   static final CfChallengeService _instance = CfChallengeService._internal();
   factory CfChallengeService() => _instance;
   CfChallengeService._internal();
 
+  static const String prefKeyAutoVerifyEnabled = 'pref_cf_auto_verify_enabled';
+
   bool _isVerifying = false;
 
-  /// CF 验证是否正在进行中（用于外部判断是否应忽略路由变化）
+  /// CF 验证是否正在进行中（用于外部判断是否应忽略路由变化）。
   bool get isVerifying => _isVerifying;
 
-  final _verifyCompleter = <Completer<bool>>[];
+  /// CF 验证进行中状态通知器（供 `RequestSchedulerInterceptor` 与 `PreheatGate` 监听）。
+  final ValueNotifier<bool> inProgressNotifier = ValueNotifier<bool>(false);
+
+  /// 11 态验证状态通知器。
+  final ValueNotifier<CfVerificationState> stateNotifier =
+      ValueNotifier<CfVerificationState>(CfVerificationState.idle);
+
+  /// 4 档打扰分级通知器（单次验证期间只升不降）。
+  final ValueNotifier<CfVerifyPresentation> presentationNotifier =
+      ValueNotifier<CfVerifyPresentation>(CfVerifyPresentation.hidden);
+
+  final _verifyCompleters = <Completer<CfVerifyOutcome>>[];
+  final _idleCompleters = <Completer<void>>[];
+
   BuildContext? _context;
   static DateTime? _lastToastAt;
   Completer<BuildContext>? _contextReadyCompleter;
+  GlobalKey<_CfChallengePageState>? _activePageKey;
+
+  CfVerifyOutcome _lastOutcome = CfVerifyOutcome.failed;
+  String? _lastErrorMessage;
+  String? _lastErrorCode;
+
+  CfVerifyOutcome get lastOutcome => _lastOutcome;
+  String? get lastErrorMessage => _lastErrorMessage;
+  String? get lastErrorCode => _lastErrorCode;
+
+  /// 自动弹出安全验证开关（默认开启）。
+  bool _autoVerifyEnabled = true;
+  SharedPreferences? _prefs;
+
+  bool get isAutoVerifyEnabled =>
+      _prefs?.getBool(prefKeyAutoVerifyEnabled) ?? _autoVerifyEnabled;
+
+  Future<void> ensurePrefsLoaded() async {
+    if (_prefs != null) return;
+    _prefs = await SharedPreferences.getInstance();
+    _autoVerifyEnabled = _prefs!.getBool(prefKeyAutoVerifyEnabled) ?? true;
+  }
+
+  Future<void> setAutoVerifyEnabled(bool enabled) async {
+    _autoVerifyEnabled = enabled;
+    _prefs ??= await SharedPreferences.getInstance();
+    await _prefs!.setBool(prefKeyAutoVerifyEnabled, enabled);
+  }
 
   /// 冷却机制：连续失败 N 次后进入冷却期
   DateTime? _cooldownUntil;
@@ -40,6 +115,36 @@ class CfChallengeService {
   static const _cooldownDuration = Duration(seconds: 30);
   static const _maxFailuresBeforeCooldown = 3;
   static const _toastCooldown = Duration(seconds: 2);
+
+  /// 等待当前 CF 验证结束（空闲时立即返回）。
+  Future<void> waitForIdle() {
+    if (!_isVerifying) return Future.value();
+    final completer = Completer<void>();
+    _idleCompleters.add(completer);
+    return completer.future;
+  }
+
+  /// 单调提升当前验证展示等级（只升不降）。
+  void escalatePresentation(CfVerifyPresentation requested) {
+    final next = CfVerifyPresentation.escalate(
+      presentationNotifier.value,
+      requested,
+    );
+    if (next == presentationNotifier.value) return;
+    presentationNotifier.value = next;
+    if (next.showsDialog) {
+      _activePageKey?.currentState?._promoteToForeground(
+        showTimeoutToast: false,
+      );
+    }
+  }
+
+  void _releaseIdleWaiters() {
+    for (final c in _idleCompleters) {
+      if (!c.isCompleted) c.complete();
+    }
+    _idleCompleters.clear();
+  }
 
   /// 检查是否在冷却期
   bool get isInCooldown {
@@ -98,17 +203,14 @@ class CfChallengeService {
     }
   }
 
-  /// 检测是否是 CF 验证页面（用于 403 响应体判断）
+  /// 检测是否是 CF 验证页面（用于 403/429 响应体判断）
   static bool isCfChallenge(dynamic responseData) {
     if (responseData == null) return false;
     final str = responseData.toString();
-    // cf_chl_opt 是 CF 验证页面的可靠标记（challenge options JS 变量）
     if (str.contains('cf_chl_opt')) return true;
-    // challenge-platform 路径需配合 cloudflare 标记，避免误匹配
     if (str.contains('challenge-platform') && str.contains('cloudflare')) {
       return true;
     }
-    // "Just a moment" 需配合 CF 特征，避免误匹配用户内容
     if (str.contains('Just a moment') &&
         (str.contains('cloudflare') || str.contains('cf-challenge'))) {
       return true;
@@ -117,7 +219,6 @@ class CfChallengeService {
   }
 
   /// 检测页面 HTML 中是否有活跃的 CF 验证盾
-  /// 用于判断已加载的页面是否仍在展示验证挑战
   static bool hasActiveCfChallenge(String html) {
     return html.contains('cf-turnstile') ||
         html.contains('challenge-running') ||
@@ -129,20 +230,42 @@ class CfChallengeService {
         html.contains('Just a moment');
   }
 
-  /// 显示手动验证页面
-  /// 返回值：true=验证成功, false=验证失败, null=冷却期内暂不可用或无 context
-  /// [forceForeground] 是否强制前台显示（默认为 true）
+  /// 兼容旧签名的手动验证入口。
+  /// 返回值：true=验证成功, false=验证失败/取消, null=冷却期或无 context。
   Future<bool?> showManualVerify(
     BuildContext? context, {
     bool forceForeground = true,
     String? verifyUrl,
     bool knownChallenge = false,
   }) async {
-    // 检查冷却期
+    final outcome = await showManualVerifyDetailed(
+      context,
+      forceForeground: forceForeground,
+      verifyUrl: verifyUrl,
+      knownChallenge: knownChallenge,
+    );
+    return switch (outcome) {
+      CfVerifyOutcome.verified => true,
+      CfVerifyOutcome.noChallengeObserved => null,
+      CfVerifyOutcome.cooldown => null,
+      CfVerifyOutcome.noContext => null,
+      CfVerifyOutcome.failed => false,
+      CfVerifyOutcome.cancelled => false,
+    };
+  }
+
+  /// 显示验证弹框并返回详细结果 [CfVerifyOutcome]。
+  Future<CfVerifyOutcome> showManualVerifyDetailed(
+    BuildContext? context, {
+    bool forceForeground = true,
+    String? verifyUrl,
+    bool knownChallenge = false,
+  }) async {
     if (isInCooldown) {
       debugPrint('[CfChallenge] In cooldown, skipping manual verify');
       CfChallengeLogger.log('[VERIFY] Skipped: in cooldown');
-      return null;
+      _lastOutcome = CfVerifyOutcome.cooldown;
+      return CfVerifyOutcome.cooldown;
     }
 
     final effectiveVerifyUrl = verifyUrl ?? AppConstants.baseUrl;
@@ -154,10 +277,8 @@ class CfChallengeService {
       ),
     );
 
-    // 尝试获取 context：传入的 > 已设置的 > 全局 navigatorKey
     BuildContext? ctx = context ?? _context;
     if (ctx == null || !ctx.mounted) {
-      // 使用全局 navigatorKey 作为备用
       final navState = navigatorKey.currentState;
       if (navState != null && navState.context.mounted) {
         ctx = navState.context;
@@ -165,7 +286,6 @@ class CfChallengeService {
       }
     }
 
-    // 启动时可能还没有可用的 context，等到 context 可用后立即弹出
     if (ctx == null || !ctx.mounted) {
       _contextReadyCompleter ??= Completer<BuildContext>();
       debugPrint('[CfChallenge] Waiting for context to be ready...');
@@ -173,29 +293,28 @@ class CfChallengeService {
     }
     if (!ctx.mounted) {
       debugPrint('[CfChallenge] Context no longer mounted');
-      return null;
+      _lastOutcome = CfVerifyOutcome.noContext;
+      return CfVerifyOutcome.noContext;
     }
 
-    // 如果已经在验证中 (Overlay 存在)
+    // 如果已经在验证中，复用当前验证并在需要时单调提升展示等级。
     if (_isVerifying) {
-      // 如果当前是后台模式，且请求强制前台，则提升为前台
       if (forceForeground) {
-        // 找到当前的 State 并调用 promoteToForeground
-        // 这里我们需要访问到 CfChallengePage 的 State
-        // 由于无法直接访问，我们将通过 EventBus 或简单的 GlobalKey/Callback 机制
-        // 在此简化处理：我们假设 _isVerifying 意味着正在运行
-        // 实际上，如果已经在运行，我们只需返回当前的 future
-        // 但我们需要通知 UI 切换到前台。
-        // FIXME: 这里简单的返回 future 可能无法触发 UI 变更。
-        // 由于 CfChallengeService 是单例，我们可以持有一个 key 或回调
+        escalatePresentation(CfVerifyPresentation.foreground);
       }
-
-      final completer = Completer<bool>();
-      _verifyCompleter.add(completer);
+      final completer = Completer<CfVerifyOutcome>();
+      _verifyCompleters.add(completer);
       return completer.future;
     }
 
     _isVerifying = true;
+    inProgressNotifier.value = true;
+    _lastErrorMessage = null;
+    _lastErrorCode = null;
+    stateNotifier.value = CfVerificationState.loading;
+    presentationNotifier.value = forceForeground
+        ? CfVerifyPresentation.foreground
+        : CfVerifyPresentation.pill;
 
     // ignore: use_build_context_synchronously
     final overlayState =
@@ -205,36 +324,45 @@ class CfChallengeService {
       debugPrint('[CfChallenge] No overlay available for manual verify');
       CfChallengeLogger.log('[VERIFY] No overlay available');
       _isVerifying = false;
-      return null;
+      inProgressNotifier.value = false;
+      presentationNotifier.value = CfVerifyPresentation.hidden;
+      _releaseIdleWaiters();
+      _lastOutcome = CfVerifyOutcome.noContext;
+      return CfVerifyOutcome.noContext;
     }
 
-    // 停止自动续期服务，避免与手动验证冲突
     CfClearanceRefreshService().stop();
 
-    // 备份旧 cf_clearance，验证失败时恢复（避免误删仍有效的值）
     final cookieJarService = CookieJarService();
     final backupCfClearance = await cookieJarService.getCfClearanceCookie();
+    if (knownChallenge) {
+      CfClearanceAuthority.instance.markChallengeHit(
+        challengedValue: backupCfClearance != null
+            ? CookieValueCodec.decode(backupCfClearance.value)
+            : null,
+      );
+    }
 
-    // Dio 请求已经 403，说明当前 cf_clearance 可能失效了。
-    // 必须确保 WebView 中也没有旧的 cf_clearance，否则 CF 直接放行不显示盾。
     await cookieJarService.deleteCookie('cf_clearance');
     await cookieJarService.deleteWebViewCookie('cf_clearance');
     if (!overlayState.mounted) {
       debugPrint('[CfChallenge] Overlay no longer mounted');
       CfChallengeLogger.log('[VERIFY] Overlay not mounted');
       _isVerifying = false;
-      return null;
+      inProgressNotifier.value = false;
+      presentationNotifier.value = CfVerifyPresentation.hidden;
+      _releaseIdleWaiters();
+      _lastOutcome = CfVerifyOutcome.noContext;
+      return CfVerifyOutcome.noContext;
     }
 
-    final resultCompleter = Completer<bool>();
+    final resultCompleter = Completer<CfVerifyOutcome>();
     late final OverlayEntry entry;
-    // 引用当前的拦截 Route，用于 cleanup
     ModalRoute? interceptorRoute;
 
-    // Page Key 用于触发内部弹窗
     final pageKey = GlobalKey<_CfChallengePageState>();
+    _activePageKey = pageKey;
 
-    // 清理资源
     void cleanup() {
       if (entry.mounted) {
         entry.remove();
@@ -242,24 +370,32 @@ class CfChallengeService {
       if (interceptorRoute?.isActive ?? false) {
         interceptorRoute?.navigator?.removeRoute(interceptorRoute!);
       }
+      _activePageKey = null;
       _isVerifying = false;
+      inProgressNotifier.value = false;
+      presentationNotifier.value = CfVerifyPresentation.hidden;
+      _releaseIdleWaiters();
     }
 
-    void finish(bool success) {
+    void finish(
+      CfVerifyOutcome outcome, {
+      String? errorMessage,
+      String? errorCode,
+    }) {
+      _lastOutcome = outcome;
+      _lastErrorMessage = errorMessage;
+      _lastErrorCode = errorCode;
       if (!resultCompleter.isCompleted) {
-        resultCompleter.complete(success);
+        resultCompleter.complete(outcome);
       }
       cleanup();
     }
 
-    // 创建 OverlayEntry
-    // 我们需要传递一个 promoteCallback 给 Page，让 Page 能调用 Service 来 push route
     void onPromoteToForeground(BuildContext pageContext) {
       if (interceptorRoute != null && interceptorRoute!.isActive) {
-        return; // 已经有 Route 了
+        return;
       }
 
-      // Push 透明 Route 用于拦截返回键
       interceptorRoute = PageRouteBuilder(
         opaque: false,
         barrierColor: Colors.transparent,
@@ -269,19 +405,14 @@ class CfChallengeService {
             onPopInvokedWithResult: (didPop, result) async {
               if (didPop) return;
               if (!_isVerifying) return;
-
-              // 触发内部弹窗 via GlobalKey
               pageKey.currentState?.showExitConfirmation();
             },
-            // 使用 IgnorePointer 让点击事件穿透到下层的 Overlay (WebView)
             child: const IgnorePointer(child: SizedBox.expand()),
           );
         },
       );
 
-      Navigator.of(pageContext).push(interceptorRoute!).then((_) {
-        // Route 被 pop
-      });
+      Navigator.of(pageContext).push(interceptorRoute!);
     }
 
     entry = OverlayEntry(
@@ -290,8 +421,13 @@ class CfChallengeService {
         verifyUrl: effectiveVerifyUrl,
         knownChallenge: knownChallenge,
         startInBackground: !forceForeground,
-        onResult: finish,
+        onOutcome: finish,
         onPromoteRequest: () => onPromoteToForeground(context),
+        onStateChanged: (nextState, {errorMessage, errorCode}) {
+          stateNotifier.value = nextState;
+          _lastErrorMessage = errorMessage;
+          _lastErrorCode = errorCode;
+        },
         oldCfClearanceValue: backupCfClearance != null
             ? CookieValueCodec.decode(backupCfClearance.value)
             : null,
@@ -299,57 +435,66 @@ class CfChallengeService {
     );
     overlayState.insert(entry);
 
-    // 如果初始就是前台，立即执行 promote
     if (forceForeground) {
-      // Post frame callback to ensure overlay is mounted and context is valid
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        // 注意：这里的 ctx 是 Service 传入的 ctx，可能不是 Overlay 的 context
-        // 但 Navigator.of(ctx) 应该能找到正确的 Navigator
-        // 我们最好使用 OverlayEntry builder 里的 context，但这里访问不到。
-        // 使用 ctx 应该是安全的。
-        onPromoteToForeground(ctx!);
+        if (ctx != null && ctx.mounted) {
+          onPromoteToForeground(ctx);
+        }
       });
     }
 
-    final result = await resultCompleter.future;
+    final outcome = await resultCompleter.future;
 
-    // 通知所有等待者
-    for (final c in _verifyCompleter) {
-      if (!c.isCompleted) c.complete(result);
+    for (final c in _verifyCompleters) {
+      if (!c.isCompleted) c.complete(outcome);
     }
-    _verifyCompleter.clear();
+    _verifyCompleters.clear();
 
-    // 验证成功后重置冷却期
-    if (result == true) {
+    if (outcome == CfVerifyOutcome.verified) {
       resetCooldown();
+      final newToken = await cookieJarService.getCfClearance();
+      if (newToken != null && newToken.isNotEmpty) {
+        CfClearanceAuthority.instance.record(
+          newToken,
+          source: CfClearanceSource.verified,
+        );
+      }
       CfChallengeLogger.logVerifyResult(
         success: true,
         reason: 'user completed',
       );
-      // 手动验证成功后重新启动自动续期
       CfClearanceRefreshService().start();
+    } else if (outcome == CfVerifyOutcome.noChallengeObserved) {
+      // 未观察到盾：恢复原值且不记为失败冷却。
+      if (backupCfClearance != null) {
+        await cookieJarService.restoreCfClearance(backupCfClearance);
+      }
+      CfChallengeLogger.logVerifyResult(
+        success: true,
+        reason: 'no challenge observed',
+      );
     } else {
-      // 验证失败，恢复备份的 cf_clearance（避免丢失可能仍有效的值）
       if (backupCfClearance != null) {
         await cookieJarService.restoreCfClearance(backupCfClearance);
         debugPrint('[CfChallenge] 验证失败，已恢复备份 cf_clearance');
       }
-      // 验证失败，启动冷却期
       startCooldown();
       debugPrint(
-        '[CfChallenge] Verification failed, cooldown until $_cooldownUntil',
+        '[CfChallenge] Verification failed ($outcome), cooldown until $_cooldownUntil',
       );
       CfChallengeLogger.logVerifyResult(
         success: false,
-        reason: 'user cancelled or timeout',
+        reason: outcome == CfVerifyOutcome.cancelled
+            ? 'user cancelled'
+            : (_lastErrorMessage ?? 'timeout or failed'),
       );
     }
 
-    return result;
+    return outcome;
   }
 }
 
-/// CF 验证页面
+/// CF 验证弹窗载体页面（保留原类名以兼容外部引用）。
 class CfChallengePage extends StatefulWidget {
   const CfChallengePage({
     super.key,
@@ -357,20 +502,29 @@ class CfChallengePage extends StatefulWidget {
     this.knownChallenge = false,
     this.startInBackground = false,
     this.onResult,
+    this.onOutcome,
     this.onPromoteRequest,
+    this.onStateChanged,
     this.oldCfClearanceValue,
   });
 
   final String verifyUrl;
   final bool knownChallenge;
-
-  /// 先后台尝试验证，超时后再切到前台
   final bool startInBackground;
   final ValueChanged<bool>? onResult;
+  final void Function(
+    CfVerifyOutcome outcome, {
+    String? errorMessage,
+    String? errorCode,
+  })?
+  onOutcome;
   final VoidCallback? onPromoteRequest;
-
-  /// showManualVerify 在删除前备份的旧 cf_clearance 值（已解码）
-  /// 用于可靠过滤 Windows 上 WebView 中未完全删除的残留旧值
+  final void Function(
+    CfVerificationState state, {
+    String? errorMessage,
+    String? errorCode,
+  })?
+  onStateChanged;
   final String? oldCfClearanceValue;
 
   @override
@@ -379,24 +533,27 @@ class CfChallengePage extends StatefulWidget {
 
 class _CfChallengePageState extends State<CfChallengePage> {
   InAppWebViewController? _controller;
-  bool _isLoading = true;
   double _progress = 0;
   bool _hasMarkedPageReady = false;
-  bool _hasPopped = false; // 防止重复 pop
+  bool _hasFinished = false;
   late bool _isBackground;
   int _checkCount = 0;
   Timer? _timeoutTimer;
   Timer? _noChallengeCheckTimer;
   Timer? _loadStopFallbackTimer;
   Timer? _pageReadyFallbackTimer;
+
+  CfVerificationState _state = CfVerificationState.loading;
+  CfDialogView _view = CfDialogView.verify;
+  String? _errorMessage;
+  String? _errorCode;
+
   static const _backgroundMaxCheckCount = 10;
   static const _foregroundMaxCheckCount = 60;
   static const _noChallengeCheckDelay = Duration(seconds: 5);
   static const _loadStopFallbackDelay = Duration(milliseconds: 1200);
   static const _pageReadyFallbackDelay = Duration(seconds: 4);
 
-  /// 验证页面加载时 WebView 中的 cf_clearance 快照
-  /// 用于区分「旧值残留」和「验证后新设的值」
   String? _initialCfClearance;
 
   int get _activeMaxCheckCount =>
@@ -409,12 +566,23 @@ class _CfChallengePageState extends State<CfChallengePage> {
     _snapshotInitialClearance();
   }
 
-  /// 记录验证开始时的旧 cf_clearance 值
-  /// 优先使用 showManualVerify 传入的备份值（可靠），WebView 读取作为补充
-  /// 解决 Windows 上 initState 时 controller 为 null 导致 _initialCfClearance
-  /// 为 null，进而无法过滤残留旧值、误判为验证成功的问题
+  void _setStateMachine(
+    CfVerificationState next, {
+    String? errorMessage,
+    String? errorCode,
+  }) {
+    _state = next;
+    _errorMessage = errorMessage;
+    _errorCode = errorCode;
+    widget.onStateChanged?.call(
+      next,
+      errorMessage: errorMessage,
+      errorCode: errorCode,
+    );
+    if (mounted) setState(() {});
+  }
+
   Future<void> _snapshotInitialClearance() async {
-    // 优先使用从 showManualVerify 传入的备份旧值（最可靠）
     if (widget.oldCfClearanceValue != null &&
         widget.oldCfClearanceValue!.isNotEmpty) {
       _initialCfClearance = widget.oldCfClearanceValue;
@@ -425,16 +593,9 @@ class _CfChallengePageState extends State<CfChallengePage> {
       return;
     }
 
-    // 兜底：从 WebView 读取（可能不可靠，但聊胜于无）
     try {
       final cookieValue = await _readCookieValue('cf_clearance');
       _initialCfClearance = cookieValue;
-      if (_initialCfClearance != null && _initialCfClearance!.isNotEmpty) {
-        debugPrint(
-          '[CfChallenge] ⚠️ 验证页加载时 WebView 仍存在旧 cf_clearance '
-          '(${_initialCfClearance!.length} chars)，将忽略该值',
-        );
-      }
     } catch (e) {
       debugPrint('[CfChallenge] 快照 cf_clearance 失败: $e');
     }
@@ -450,7 +611,26 @@ class _CfChallengePageState extends State<CfChallengePage> {
     super.dispose();
   }
 
-  /// 读取 cookie 值：先尝试 CookieManager，Windows 上 fallback 到 DevTools
+  Future<void> _injectPalette(InAppWebViewController controller) async {
+    if (!mounted) return;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    if (!isDark) return;
+
+    try {
+      await controller.evaluateJavascript(
+        source: cfVerificationPagePaletteScript(
+          background: theme.colorScheme.surfaceContainerLow,
+          foreground: theme.colorScheme.onSurface,
+          mutedForeground: theme.colorScheme.onSurfaceVariant,
+          isDark: true,
+        ),
+      );
+    } catch (e) {
+      debugPrint('[CfChallenge] 暗色配色注入失败: $e');
+    }
+  }
+
   Future<String?> _readCookieValue(String name) async {
     try {
       final cookie = await _cfCookieManager.getCookie(
@@ -464,7 +644,6 @@ class _CfChallengePageState extends State<CfChallengePage> {
       debugPrint('[CfChallenge] CookieManager 读取 $name 失败: $e');
     }
 
-    // Windows：通过当前页面 controller 读取实时 cookie，再回退到 CookieJar
     if (io.Platform.isWindows && _controller != null) {
       final liveValue = await CookieJarService().readCookieValueFromController(
         _controller!,
@@ -481,8 +660,6 @@ class _CfChallengePageState extends State<CfChallengePage> {
       return CookieJarService().getCookieValue(name);
     }
 
-    // Linux WPE: getCookie() 内部已调 getCookies(url) 做 URL 过滤，
-    // 若 URL 匹配有问题，改用 getAllCookies() 绕过 URL 过滤
     if (io.Platform.isLinux) {
       try {
         final allCookies = await _cfCookieManager.getAllCookies();
@@ -501,7 +678,6 @@ class _CfChallengePageState extends State<CfChallengePage> {
     return null;
   }
 
-  /// 将关键 cookie 从 WebView 同步到 CookieJar
   Future<void> _syncLiveCookiesToCookieJar() async {
     await BoundarySyncService.instance.syncFromWebView(
       currentUrl: widget.verifyUrl,
@@ -511,9 +687,6 @@ class _CfChallengePageState extends State<CfChallengePage> {
     await _persistReadableCfClearance();
   }
 
-  /// Linux WPE 有时 CookieManager 能读到 HttpOnly cf_clearance，
-  /// 但 getCookies(url) 边界同步拿不到可写入 CookieJar 的条目。
-  /// 这里用已读到的值做最后兜底，避免验证成功后请求层仍无 cookie。
   Future<void> _persistReadableCfClearance() async {
     final synced = await CookieJarService().getCfClearance();
     if (synced != null && synced.isNotEmpty) return;
@@ -526,6 +699,13 @@ class _CfChallengePageState extends State<CfChallengePage> {
       return;
     }
 
+    final decision = CfClearanceAuthority.instance.evaluateReplacement(
+      currentValue: synced,
+      candidateValue: cookieValue,
+      candidateSource: CfClearanceSource.verified,
+    );
+    if (!decision.shouldPersist) return;
+
     await CookieJarService().setCookie(
       'cf_clearance',
       cookieValue,
@@ -534,15 +714,12 @@ class _CfChallengePageState extends State<CfChallengePage> {
       secure: true,
       httpOnly: true,
     );
+    CfClearanceAuthority.instance.record(
+      cookieValue,
+      source: CfClearanceSource.verified,
+    );
   }
 
-  // ---------------------------------------------------------------------------
-  // JS 注入：拦截 XHR/fetch 对 cdn-cgi/challenge-platform 的响应
-  // 当 challenge-platform 请求完成时，通过 JS Handler 通知 Flutter 侧
-  // Flutter 侧用 CookieManager（可读 HttpOnly cookie）检查 cf_clearance
-  // ---------------------------------------------------------------------------
-
-  /// 注入 XHR/fetch 拦截脚本
   Future<void> _injectChallengeInterceptor(
     InAppWebViewController controller,
   ) async {
@@ -554,7 +731,6 @@ class _CfChallengePageState extends State<CfChallengePage> {
 
   var CP = 'cdn-cgi/challenge-platform';
 
-  // 拦截 XMLHttpRequest
   var origOpen = XMLHttpRequest.prototype.open;
   var origSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.open = function(method, url) {
@@ -573,7 +749,6 @@ class _CfChallengePageState extends State<CfChallengePage> {
     return origSend.apply(this, arguments);
   };
 
-  // 拦截 fetch
   var origFetch = window.fetch;
   window.fetch = function(input, init) {
     var url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
@@ -591,9 +766,8 @@ class _CfChallengePageState extends State<CfChallengePage> {
     );
   }
 
-  /// challenge-platform 响应到达时的回调
   Future<void> _onChallengeComplete(List<dynamic> args) async {
-    if (_hasPopped) return;
+    if (_hasFinished) return;
     final url = args.isNotEmpty ? args[0] : '';
     final status = args.length > 1 ? args[1] : 0;
     debugPrint('[CfChallenge] challenge-platform 响应: url=$url, status=$status');
@@ -603,34 +777,28 @@ class _CfChallengePageState extends State<CfChallengePage> {
 
     try {
       final cookieValue = await _readCookieValue('cf_clearance');
-
       if (cookieValue == null || cookieValue.isEmpty) {
-        debugPrint('[CfChallenge] 未检测到 cf_clearance，等待后续响应');
+        if (_state == CfVerificationState.autoChecking && _checkCount >= 4) {
+          _setStateMachine(CfVerificationState.interactionRequired);
+        }
         return;
       }
 
-      // 关键：对比初始快照，过滤掉未被清除干净的旧值
       if (_initialCfClearance != null &&
           _initialCfClearance!.isNotEmpty &&
           cookieValue == _initialCfClearance) {
-        debugPrint('[CfChallenge] cf_clearance 与初始值相同（旧值残留），忽略');
         return;
       }
 
-      // cf_clearance 是新值，但需要确认页面已真正通过验证
-      // challenge-platform 在验证过程中有多次请求（脚本加载、初始化、提交等），
-      // 只有最终完成时页面才不再包含验证标记
       final html = await _controller?.evaluateJavascript(
         source: 'document.body ? document.body.innerHTML : ""',
       );
       if (html != null && CfChallengeService.hasActiveCfChallenge(html)) {
-        debugPrint('[CfChallenge] 检测到新 cf_clearance 但页面仍在验证中，继续等待');
+        _setStateMachine(CfVerificationState.interactionRequired);
         return;
       }
 
-      debugPrint(
-        '[CfChallenge] ✓ 验证完成：新 cf_clearance (${cookieValue.length} chars) 且页面已通过',
-      );
+      _setStateMachine(CfVerificationState.unconfirmed);
       CfChallengeLogger.logVerifyResult(
         success: true,
         reason: 'new cf_clearance detected and page passed challenge',
@@ -639,29 +807,19 @@ class _CfChallengePageState extends State<CfChallengePage> {
       await BoundarySyncService.instance.syncFromWebView(
         currentUrl: widget.verifyUrl,
         controller: _controller,
-        cookieNames: {'cf_clearance'},
+        cookieNames: const {'cf_clearance'},
       );
-      // 验证 cf_clearance 是否真正写入了 CookieJar
-      final synced = await CookieJarService().getCfClearance();
-      if (synced != null && synced.isNotEmpty) {
-        debugPrint(
-          '[CfChallenge] cf_clearance 已同步到 CookieJar (${synced.length} chars)',
-        );
-      } else {
-        debugPrint(
-          '[CfChallenge] ⚠️ syncFromWebView 后 CookieJar 中未找到 cf_clearance',
-        );
-      }
+      CfClearanceAuthority.instance.record(
+        cookieValue,
+        source: CfClearanceSource.verified,
+      );
       _timeoutTimer?.cancel();
-      if (mounted) _finish(true);
+      _setStateMachine(CfVerificationState.challengeCleared);
+      if (mounted) _finish(CfVerifyOutcome.verified);
     } catch (e) {
       debugPrint('[CfChallenge] cookie 检查异常: $e');
     }
   }
-
-  // ---------------------------------------------------------------------------
-  // 超时计时器（兜底机制）
-  // ---------------------------------------------------------------------------
 
   void _startTimeout() {
     _timeoutTimer?.cancel();
@@ -672,11 +830,14 @@ class _CfChallengePageState extends State<CfChallengePage> {
         return;
       }
       _checkCount++;
-      if (!_isBackground) setState(() {}); // 更新计数显示
+      if (!_isBackground) {
+        if (_state == CfVerificationState.autoChecking && _checkCount >= 4) {
+          _setStateMachine(CfVerificationState.interactionRequired);
+        } else {
+          setState(() {});
+        }
+      }
 
-      // 兜底轮询：验证通过后页面重定向会销毁 JS 上下文，
-      // 导致 onChallengeComplete 回调丢失（macOS 上尤为明显），
-      // 每秒主动检查 cf_clearance 变化来弥补
       _pollCfClearance();
 
       if (_checkCount > _activeMaxCheckCount) {
@@ -684,89 +845,85 @@ class _CfChallengePageState extends State<CfChallengePage> {
           CfChallengeLogger.log(
             '[VERIFY] Background timeout after $_activeMaxCheckCount seconds, prompting manual verify',
           );
-          _promoteToForeground();
+          _promoteToForeground(showTimeoutToast: true);
           return;
         }
         timer.cancel();
-        CfChallengeLogger.logVerifyResult(
-          success: false,
-          reason: 'timeout after $_activeMaxCheckCount seconds',
+        final reason = 'timeout after $_activeMaxCheckCount seconds';
+        CfChallengeLogger.logVerifyResult(success: false, reason: reason);
+        _setStateMachine(
+          CfVerificationState.timedOut,
+          errorMessage: S.current.cf_verifyTimeout,
         );
         if (mounted) {
           _showError(S.current.cf_verifyTimeout);
           Future.delayed(const Duration(seconds: 2), () {
-            if (mounted) _finish(false);
+            if (mounted && !_hasFinished) {
+              _finish(
+                CfVerifyOutcome.failed,
+                errorMessage: S.current.cf_verifyTimeout,
+              );
+            }
           });
         }
       }
     });
   }
 
-  /// 延迟检测页面是否存在 CF 验证盾
-  /// 如果页面加载完成后没有盾，快速退出避免死等超时导致循环
   void _scheduleNoChallengeCheck(InAppWebViewController controller) {
     _noChallengeCheckTimer?.cancel();
     _noChallengeCheckTimer = Timer(_noChallengeCheckDelay, () async {
-      if (_hasPopped || !mounted) return;
+      if (_hasFinished || !mounted) return;
 
       try {
         final html = await controller.evaluateJavascript(
           source: 'document.body ? document.body.innerHTML : ""',
         );
-        if (_hasPopped) return;
-        if (html == null) return;
+        if (_hasFinished || html == null) return;
 
         final hasChallenge = CfChallengeService.hasActiveCfChallenge(
           html.toString(),
         );
-        if (hasChallenge) return; // 页面有盾，等待正常验证流程
+        if (hasChallenge) {
+          _setStateMachine(CfVerificationState.interactionRequired);
+          return;
+        }
 
-        // 页面没有盾，检查是否已有新的 cf_clearance（CF 可能自动放行了）
         final cookieValue = await _readCookieValue('cf_clearance');
-        if (_hasPopped) return;
+        if (_hasFinished) return;
 
         if (cookieValue != null &&
             cookieValue.isNotEmpty &&
             (_initialCfClearance == null ||
                 _initialCfClearance!.isEmpty ||
                 cookieValue != _initialCfClearance)) {
-          debugPrint('[CfChallenge] 页面无盾但检测到新 cf_clearance，自动完成');
-          CfChallengeLogger.logVerifyResult(
-            success: true,
-            reason: 'no challenge but new cf_clearance detected',
-          );
+          _setStateMachine(CfVerificationState.unconfirmed);
           await _syncLiveCookiesToCookieJar();
-          await BoundarySyncService.instance.syncFromWebView(
-            currentUrl: widget.verifyUrl,
-            controller: _controller,
-            cookieNames: {'cf_clearance'},
+          CfClearanceAuthority.instance.record(
+            cookieValue,
+            source: CfClearanceSource.verified,
           );
           _timeoutTimer?.cancel();
-          if (mounted) _finish(true);
-        } else {
-          // 已确认来自 CF Challenge 的请求，不要因为页面 HTML 结构未命中
-          // 本地特征检测就提前判失败。Linux WPE 上 Cloudflare 可能在
-          // onPageCommitVisible 后快速改写 DOM，继续轮询到超时更稳。
-          if (widget.knownChallenge) {
-            debugPrint('[CfChallenge] 页面暂未识别到盾且无新 cf_clearance，继续等待');
-            CfChallengeLogger.log(
-              '[VERIFY] No challenge marker yet, keep waiting',
-            );
-            if (_isBackground) {
-              _promoteToForeground();
-            }
-            return;
+          _setStateMachine(CfVerificationState.challengeCleared);
+          if (mounted) _finish(CfVerifyOutcome.verified);
+        } else if (widget.knownChallenge) {
+          CfChallengeLogger.log(
+            '[VERIFY] No challenge marker yet, keep waiting',
+          );
+          if (_isBackground) {
+            _promoteToForeground(showTimeoutToast: false);
+          } else {
+            _setStateMachine(CfVerificationState.autoChecking);
           }
-
-          // 手动入口没有明确 CF 403 证据时，仍保留快速退出，避免非验证页死等。
-          debugPrint('[CfChallenge] 页面无盾且无新 cf_clearance，快速退出');
+        } else {
           CfChallengeLogger.logVerifyResult(
-            success: false,
+            success: true,
             reason:
                 'no challenge detected after ${_noChallengeCheckDelay.inSeconds}s',
           );
           _timeoutTimer?.cancel();
-          if (mounted) _finish(false);
+          _setStateMachine(CfVerificationState.noChallengeObserved);
+          if (mounted) _finish(CfVerifyOutcome.noChallengeObserved);
         }
       } catch (e) {
         debugPrint('[CfChallenge] 检测 challenge 状态异常: $e');
@@ -774,38 +931,29 @@ class _CfChallengePageState extends State<CfChallengePage> {
     });
   }
 
-  /// 轮询检测 cf_clearance 变化（兜底 JS 回调被重定向吞掉的场景）
   bool _polling = false;
   Future<void> _pollCfClearance() async {
-    if (_hasPopped || _polling) return;
+    if (_hasFinished || _polling) return;
     _polling = true;
     try {
       final cookieValue = await _readCookieValue('cf_clearance');
-      if (_hasPopped) return;
-      if (cookieValue == null || cookieValue.isEmpty) return;
+      if (_hasFinished || cookieValue == null || cookieValue.isEmpty) return;
 
-      // 与初始快照对比，过滤旧值残留
       if (_initialCfClearance != null &&
           _initialCfClearance!.isNotEmpty &&
           cookieValue == _initialCfClearance) {
         return;
       }
 
-      debugPrint(
-        '[CfChallenge] ✓ 轮询检测到新 cf_clearance (${cookieValue.length} chars)',
-      );
-      CfChallengeLogger.logVerifyResult(
-        success: true,
-        reason: 'polling detected new cf_clearance',
-      );
+      _setStateMachine(CfVerificationState.unconfirmed);
       await _syncLiveCookiesToCookieJar();
-      await BoundarySyncService.instance.syncFromWebView(
-        currentUrl: widget.verifyUrl,
-        controller: _controller,
-        cookieNames: {'cf_clearance'},
+      CfClearanceAuthority.instance.record(
+        cookieValue,
+        source: CfClearanceSource.verified,
       );
       _timeoutTimer?.cancel();
-      if (mounted) _finish(true);
+      _setStateMachine(CfVerificationState.challengeCleared);
+      if (mounted) _finish(CfVerifyOutcome.verified);
     } catch (e) {
       debugPrint('[CfChallenge] 轮询检查异常: $e');
     } finally {
@@ -813,30 +961,23 @@ class _CfChallengePageState extends State<CfChallengePage> {
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // UI 操作
-  // ---------------------------------------------------------------------------
-
-  bool _showExitDialog = false;
-  bool _showHelpDialog = false;
-
   Future<void> showExitConfirmation() async {
     if (!mounted) return;
-    setState(() {
-      _showExitDialog = true;
-    });
+    if (_isBackground) {
+      _promoteToForeground(showTimeoutToast: false);
+    }
+    setState(() => _view = CfDialogView.confirmExit);
   }
 
   void _dismissExitConfirmation() {
     if (!mounted) return;
-    setState(() {
-      _showExitDialog = false;
-    });
+    setState(() => _view = CfDialogView.verify);
   }
 
   void _confirmExit() {
     if (!mounted) return;
-    _finish(false);
+    _setStateMachine(CfVerificationState.failed);
+    _finish(CfVerifyOutcome.cancelled);
   }
 
   void _refresh() {
@@ -846,56 +987,56 @@ class _CfChallengePageState extends State<CfChallengePage> {
     _pageReadyFallbackTimer?.cancel();
     _hasMarkedPageReady = false;
     _checkCount = 0;
-    setState(() {
-      _isLoading = true;
-      _progress = 0;
-    });
+    _progress = 0;
+    _view = CfDialogView.verify;
+    _setStateMachine(CfVerificationState.loading);
     _controller?.reload();
   }
 
-  void _promoteToForeground() {
+  void _promoteToForeground({bool showTimeoutToast = true}) {
     if (!_isBackground) return;
-    setState(() {
-      _isBackground = false;
-      _checkCount = 0;
-    });
+    _isBackground = false;
+    _checkCount = 0;
+    CfChallengeService().presentationNotifier.value =
+        CfVerifyPresentation.escalate(
+          CfChallengeService().presentationNotifier.value,
+          CfVerifyPresentation.foreground,
+        );
+    setState(() {});
     widget.onPromoteRequest?.call();
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _showInfo(S.current.cf_autoVerifyTimeout);
-    });
-  }
-
-  void _finish(bool success) {
-    if (_hasPopped) return;
-    _hasPopped = true;
-    _timeoutTimer?.cancel();
-    final handler = widget.onResult;
-    if (handler != null) {
-      handler(success);
-    } else {
-      Navigator.of(context).pop(success);
+    if (showTimeoutToast) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ToastService.showInfo(S.current.cf_autoVerifyTimeout);
+      });
     }
   }
 
-  void _showInfo(String message) {
-    if (!mounted) return;
-    ToastService.showInfo(message);
-  }
+  void _finish(
+    CfVerifyOutcome outcome, {
+    String? errorMessage,
+    String? errorCode,
+  }) {
+    if (_hasFinished) return;
+    _hasFinished = true;
+    _timeoutTimer?.cancel();
+    _noChallengeCheckTimer?.cancel();
+    _loadStopFallbackTimer?.cancel();
+    _pageReadyFallbackTimer?.cancel();
 
-  void _showHelp() {
-    if (!mounted) return;
-    setState(() {
-      _showHelpDialog = true;
-    });
-  }
-
-  void _dismissHelp() {
-    if (!mounted) return;
-    setState(() {
-      _showHelpDialog = false;
-    });
+    final onOutcome = widget.onOutcome;
+    if (onOutcome != null) {
+      onOutcome(outcome, errorMessage: errorMessage, errorCode: errorCode);
+      return;
+    }
+    final ok = outcome == CfVerifyOutcome.verified;
+    final handler = widget.onResult;
+    if (handler != null) {
+      handler(ok);
+    } else if (mounted) {
+      Navigator.of(context).pop(ok);
+    }
   }
 
   void _showError(String message) {
@@ -904,20 +1045,18 @@ class _CfChallengePageState extends State<CfChallengePage> {
   }
 
   void _handlePageReady(InAppWebViewController controller, {String? reason}) {
-    if (_hasMarkedPageReady || _hasPopped) return;
+    if (_hasMarkedPageReady || _hasFinished) return;
     _hasMarkedPageReady = true;
     _loadStopFallbackTimer?.cancel();
     _pageReadyFallbackTimer?.cancel();
-
-    if (mounted && _isLoading) {
-      setState(() => _isLoading = false);
-    }
 
     if (reason != null) {
       debugPrint('[CfChallenge] 页面进入可验证状态: $reason');
     }
 
+    _injectPalette(controller);
     _injectChallengeInterceptor(controller);
+    _setStateMachine(CfVerificationState.autoChecking);
     _startTimeout();
     _scheduleNoChallengeCheck(controller);
   }
@@ -930,9 +1069,7 @@ class _CfChallengePageState extends State<CfChallengePage> {
     _pageReadyFallbackTimer?.cancel();
     _pageReadyFallbackTimer = Timer(_pageReadyFallbackDelay, () {
       _pageReadyFallbackTimer = null;
-      if (_hasMarkedPageReady || _hasPopped) {
-        return;
-      }
+      if (_hasMarkedPageReady || _hasFinished) return;
       _handlePageReady(controller, reason: 'timed fallback');
     });
   }
@@ -948,265 +1085,146 @@ class _CfChallengePageState extends State<CfChallengePage> {
     }
     _loadStopFallbackTimer ??= Timer(_loadStopFallbackDelay, () {
       _loadStopFallbackTimer = null;
-      if (_hasMarkedPageReady || _hasPopped || _progress < 0.95) {
-        return;
-      }
+      if (_hasMarkedPageReady || _hasFinished || _progress < 0.95) return;
       _handlePageReady(controller, reason: 'progress fallback');
     });
   }
 
-  // ---------------------------------------------------------------------------
-  // build
-  // ---------------------------------------------------------------------------
-
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final showUi = !_isBackground;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final warningThreshold = _activeMaxCheckCount - 10;
+    final remainingWarning =
+        !_isBackground &&
+            _checkCount > warningThreshold &&
+            _checkCount <= _activeMaxCheckCount
+        ? _activeMaxCheckCount - _checkCount
+        : null;
+
+    final webViewWidget = WebViewSettings.wrapWithScrollFix(
+      InAppWebView(
+        webViewEnvironment: WindowsWebViewEnvironmentService.instance.environment,
+        initialUrlRequest: URLRequest(url: WebUri(widget.verifyUrl)),
+        initialSettings: InAppWebViewSettings(
+          javaScriptEnabled: true,
+          userAgent: AppConstants.webViewUserAgentOverride,
+          mediaPlaybackRequiresUserGesture: false,
+          transparentBackground: isDark,
+        ),
+        onReceivedServerTrustAuthRequest: (_, challenge) =>
+            WebViewSettings.handleServerTrustAuthRequest(challenge),
+        onWebViewCreated: (controller) {
+          _controller = controller;
+          controller.addJavaScriptHandler(
+            handlerName: 'onChallengeComplete',
+            callback: _onChallengeComplete,
+          );
+        },
+        onLoadStart: (controller, url) {
+          _loadStopFallbackTimer?.cancel();
+          _pageReadyFallbackTimer?.cancel();
+          _hasMarkedPageReady = false;
+          _progress = 0;
+          _injectPalette(controller);
+          _schedulePageReadyFallback(controller);
+          _setStateMachine(CfVerificationState.loading);
+        },
+        onPageCommitVisible: (controller, url) {
+          _handlePageReady(controller, reason: 'onPageCommitVisible');
+        },
+        onProgressChanged: (controller, progress) {
+          _progress = progress / 100;
+          _scheduleLoadStopFallback(controller, progress);
+          if (!_isBackground && mounted) {
+            setState(() {});
+          }
+        },
+        onLoadStop: (controller, url) {
+          WebViewSettings.injectScrollFix(controller);
+          _injectPalette(controller);
+          _handlePageReady(controller, reason: 'onLoadStop');
+        },
+        onReceivedError: (controller, request, error) {
+          _pageReadyFallbackTimer?.cancel();
+          if (request.isForMainFrame == false) return;
+          final msg = S.current.cf_loadFailed(error.description);
+          _setStateMachine(
+            CfVerificationState.widgetError,
+            errorMessage: msg,
+            errorCode: error.type.toString(),
+          );
+          if (!_isBackground) _showError(msg);
+        },
+      ),
+      getController: () => _controller,
+    );
 
     return Stack(
       children: [
-        // 内容层：显示 WebView UI
-        IgnorePointer(
-          ignoring: _isBackground || _showExitDialog,
-          child: Opacity(
-            opacity: _isBackground ? 0 : 1,
-            child: Scaffold(
-              backgroundColor: showUi
-                  ? theme.colorScheme.surface
-                  : Colors.transparent,
-              appBar: showUi
-                  ? AppBar(
-                      title: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(context.l10n.cf_securityVerifyTitle),
-                          if (_checkCount > 0)
-                            Text(
-                              context.l10n.cf_verifying(_checkCount),
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                        ],
-                      ),
-                      leading: IconButton(
-                        icon: const Icon(Icons.close),
-                        onPressed: showExitConfirmation,
-                      ),
-                      actions: [
-                        IconButton(
-                          icon: const Icon(Icons.refresh),
-                          onPressed: _refresh,
-                          tooltip: context.l10n.common_refresh,
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.help_outline),
-                          onPressed: _showHelp,
-                          tooltip: context.l10n.common_help,
-                        ),
-                      ],
-                    )
-                  : null,
-              body: Column(
-                children: [
-                  if (showUi && _isLoading)
-                    LinearProgressIndicator(
-                      value: _progress > 0 ? _progress : null,
-                      backgroundColor:
-                          theme.colorScheme.surfaceContainerHighest,
-                    ),
-                  Expanded(
-                    child: Stack(
-                      children: [
-                        IgnorePointer(
-                          ignoring: _isBackground,
-                          child: WebViewSettings.wrapWithScrollFix(
-                            InAppWebView(
-                              webViewEnvironment:
-                                  WindowsWebViewEnvironmentService
-                                      .instance
-                                      .environment,
-                              initialUrlRequest: URLRequest(
-                                url: WebUri(widget.verifyUrl),
-                              ),
-                              initialSettings: InAppWebViewSettings(
-                                javaScriptEnabled: true,
-                                userAgent:
-                                    AppConstants.webViewUserAgentOverride,
-                                mediaPlaybackRequiresUserGesture: false,
-                              ),
-                              onReceivedServerTrustAuthRequest: (_, challenge) =>
-                                  WebViewSettings.handleServerTrustAuthRequest(
-                                    challenge,
-                                  ),
-                              onWebViewCreated: (controller) {
-                                _controller = controller;
-                                // 注册 JS Handler，challenge-platform 响应到达时触发
-                                controller.addJavaScriptHandler(
-                                  handlerName: 'onChallengeComplete',
-                                  callback: _onChallengeComplete,
-                                );
-                              },
-                              onLoadStart: (controller, url) {
-                                _loadStopFallbackTimer?.cancel();
-                                _pageReadyFallbackTimer?.cancel();
-                                _hasMarkedPageReady = false;
-                                _schedulePageReadyFallback(controller);
-                                setState(() {
-                                  _isLoading = true;
-                                  _progress = 0;
-                                });
-                              },
-                              onPageCommitVisible: (controller, url) {
-                                _handlePageReady(
-                                  controller,
-                                  reason: 'onPageCommitVisible',
-                                );
-                              },
-                              onProgressChanged: (controller, progress) {
-                                _progress = progress / 100;
-                                _scheduleLoadStopFallback(controller, progress);
-                                if (showUi) {
-                                  setState(() {});
-                                }
-                              },
-                              onLoadStop: (controller, url) {
-                                WebViewSettings.injectScrollFix(controller);
-                                _handlePageReady(
-                                  controller,
-                                  reason: 'onLoadStop',
-                                );
-                              },
-                              onReceivedError: (controller, request, error) {
-                                _pageReadyFallbackTimer?.cancel();
-                                if (mounted) {
-                                  setState(() => _isLoading = false);
-                                }
-                                if (showUi) {
-                                  _showError(
-                                    context.l10n.cf_loadFailed(
-                                      error.description,
-                                    ),
-                                  );
-                                }
-                              },
-                            ),
-                            getController: () => _controller,
-                          ),
-                        ),
+        // 遮罩层（仅在前台验证框显示时拦截点击）。
+        if (!_isBackground)
+          Positioned.fill(
+            child: GestureDetector(
+              onTap: _view == CfDialogView.verify ? null : _dismissExitConfirmation,
+              child: ColoredBox(
+                color: Colors.black.withValues(alpha: isDark ? 0.56 : 0.42),
+              ),
+            ),
+          ),
 
-                        // 警告卡片
-                        if (showUi &&
-                            _checkCount > _activeMaxCheckCount - 10 &&
-                            _checkCount <= _activeMaxCheckCount)
-                          Positioned(
-                            bottom: 16,
-                            left: 16,
-                            right: 16,
-                            child: Card(
-                              color: theme.colorScheme.errorContainer,
-                              child: Padding(
-                                padding: const EdgeInsets.all(12),
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      Icons.warning_amber_rounded,
-                                      color: theme.colorScheme.onErrorContainer,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        context.l10n.cf_verifyLonger(
-                                          _activeMaxCheckCount - _checkCount,
-                                        ),
-                                        style: TextStyle(
-                                          color: theme
-                                              .colorScheme
-                                              .onErrorContainer,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
+        // 验证弹框：后台模式下保持挂载以持续运行自动过盾，通过 Offstage 隐身。
+        Positioned.fill(
+          child: IgnorePointer(
+            ignoring: _isBackground,
+            child: Opacity(
+              opacity: _isBackground ? 0 : 1,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: SafeArea(
+                  child: CfVerificationPanelReveal(
+                    visible: !_isBackground,
+                    child: CfVerificationDialog(
+                      state: _state,
+                      view: _view,
+                      progress: _progress,
+                      elapsedSeconds: _checkCount,
+                      remainingWarningSeconds: remainingWarning,
+                      errorCode: _errorCode,
+                      errorMessage: _errorMessage,
+                      webViewChild: webViewWidget,
+                      onRefresh: _refresh,
+                      onRetry: _refresh,
+                      onShowHelp: () => setState(() => _view = CfDialogView.help),
+                      onBackToVerify: () =>
+                          setState(() => _view = CfDialogView.verify),
+                      onRequestExit: showExitConfirmation,
+                      onCancelExit: _dismissExitConfirmation,
+                      onConfirmExit: _confirmExit,
                     ),
                   ),
-                ],
+                ),
               ),
             ),
           ),
         ),
 
-        // 内部弹窗层
-        if (_showExitDialog)
-          Stack(
-            children: [
-              GestureDetector(
-                onTap: _dismissExitConfirmation,
-                child: Container(
-                  color: Colors.black54,
-                  width: double.infinity,
-                  height: double.infinity,
-                ),
-              ),
-              Center(
-                child: AlertDialog(
-                  title: Text(context.l10n.cf_abandonVerifyTitle),
-                  content: Text(context.l10n.cf_abandonVerifyMessage),
-                  actions: [
-                    TextButton(
-                      onPressed: _dismissExitConfirmation,
-                      child: Text(context.l10n.cf_continueVerify),
-                    ),
-                    TextButton(
-                      onPressed: _confirmExit,
-                      child: Text(
-                        context.l10n.common_exit,
-                        style: TextStyle(color: theme.colorScheme.error),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-
-        if (_showHelpDialog)
-          Stack(
-            children: [
-              GestureDetector(
-                onTap: _dismissHelp,
-                child: Container(
-                  color: Colors.black54,
-                  width: double.infinity,
-                  height: double.infinity,
-                ),
-              ),
-              Center(
-                child: AlertDialog(
-                  title: Text(context.l10n.cf_helpTitle),
-                  content: Text(context.l10n.cf_helpContent),
-                  actions: [
-                    TextButton(
-                      onPressed: _dismissHelp,
-                      child: Text(context.l10n.common_gotIt),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-
-        // 悬浮验证胶囊
+        // 后台模式悬浮胶囊（可拖拽，点击立刻提升为前台验证框）。
         if (_isBackground)
           DraggableFloatingPill(
             initialTop: 100,
-            onTap: _promoteToForeground,
-            child: Text(S.current.cf_backgroundVerifying),
+            onTap: () => _promoteToForeground(showTimeoutToast: false),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CloudflareMark(size: 16),
+                const SizedBox(width: 8),
+                Text(
+                  _state.requiresUserAttention
+                      ? S.current.cfDialog_pillActionRequired
+                      : S.current.cfDialog_pillChecking,
+                ),
+              ],
+            ),
           ),
       ],
     );

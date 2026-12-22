@@ -8,12 +8,19 @@ import '../providers/shortcut_provider.dart';
 import '../widgets/desktop_refresh_indicator.dart';
 import '../services/app_cache_manager.dart';
 import 'webview_page.dart';
-import 'webview_login_page.dart';
+import 'login_page.dart';
 import 'bookmarks_page.dart';
+import 'drafts_page.dart';
+import 'export_history_page.dart';
+import 'download_list_page.dart';
+import 'my_browser_page.dart';
 import 'web_history_page.dart';
 import 'my_topics_page.dart';
 import 'user_profile_page.dart';
 import 'settings_page.dart';
+import '../providers/message_bus/notification_providers.dart';
+import '../providers/message_bus/topic_tracking_providers.dart';
+import '../providers/pinned_categories_provider.dart';
 import '../widgets/common/loading_spinner.dart';
 import '../widgets/common/loading_dialog.dart';
 import '../widgets/common/notification_icon_button.dart';
@@ -158,23 +165,24 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   Future<void> _goToLogin() async {
     final result = await Navigator.of(
       context,
-    ).push<bool>(MaterialPageRoute(builder: (_) => const WebViewLoginPage()));
+    ).push<bool>(MaterialPageRoute(builder: (_) => const LoginPage()));
     if (result == true && mounted) {
-      LoadingDialog.show(context, message: context.l10n.profile_loadingData);
-
-      AppStateRefresher.refreshAll(ref);
+      final container = ProviderScope.containerOf(context, listen: false);
+      final loading = LoadingDialog.show(
+        context,
+        message: context.l10n.profile_loadingData,
+      );
 
       try {
+        AppStateRefresher.refreshAll(ref);
         await Future.wait([
-          ref.read(currentUserProvider.future),
-          ref.read(userSummaryProvider.future),
+          container.read(currentUserProvider.future),
+          container.read(userSummaryProvider.future),
         ]).timeout(const Duration(seconds: 10));
       } catch (_) {
         // 超时或错误时继续
-      }
-
-      if (mounted) {
-        LoadingDialog.hide(context);
+      } finally {
+        loading.hide();
       }
     }
   }
@@ -198,10 +206,17 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       ),
     );
 
-    if (confirmed == true && mounted) {
-      LoadingDialog.show(context, message: context.l10n.profile_loggingOut);
+    if (confirmed != true || !mounted) return;
 
-      // 记录主动退出日志
+    // 在 await 前预取 ProviderContainer 与持有 NavigatorState 的控制器，
+    // 防止 provider 树 invalidate 销毁当前页后弹窗永久卡在「正在退出…」。
+    final container = ProviderScope.containerOf(context, listen: false);
+    final loading = LoadingDialog.show(
+      context,
+      message: context.l10n.profile_loggingOut,
+    );
+
+    try {
       LogWriter.instance.write({
         'timestamp': DateTime.now().toIso8601String(),
         'level': 'info',
@@ -210,15 +225,51 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         'message': '用户主动退出登录',
       });
 
-      await ref.read(nodeSeekClientProvider).logout(callApi: true);
-      if (mounted) {
-        await AppStateRefresher.resetForLogout(ref);
-      }
-
-      if (mounted) {
-        LoadingDialog.hide(context);
-      }
+      await container.read(nodeSeekClientProvider).logout(callApi: true);
+      _resetForLogoutWithContainer(container);
+    } finally {
+      loading.hide();
     }
+  }
+
+  void _resetForLogoutWithContainer(ProviderContainer container) {
+    container.read(currentUserProvider.notifier).clearCache();
+    container.read(userSummaryProvider.notifier).clearCache();
+
+    container.invalidate(currentUserProvider);
+    container.invalidate(categoriesProvider);
+    container.invalidate(topicTrackingStateMetaProvider);
+    container.invalidate(topicTrackingStateProvider);
+    container.invalidate(userSummaryProvider);
+    container.invalidate(notificationListProvider);
+    container.invalidate(tagsProvider);
+    container.invalidate(canTagTopicsProvider);
+    final activeSlugs = container.read(activeCategorySlugsProvider);
+    for (final slug in activeSlugs) {
+      container.invalidate(categoryTopicsProvider(slug));
+    }
+    container.invalidate(browsingHistoryProvider);
+    container.invalidate(bookmarksProvider);
+    container.invalidate(myTopicsProvider);
+    container.invalidate(notificationCountStateProvider);
+    container.invalidate(notificationChannelProvider);
+    container.invalidate(notificationAlertChannelProvider);
+    container.invalidate(latestChannelProvider);
+    container.invalidate(messageBusInitProvider);
+
+    container
+        .read(topicFilterProvider.notifier)
+        .setFilter(TopicListFilter.latest);
+    container
+        .read(topicSortOrderProvider.notifier)
+        .setOrder(TopicSortOrder.defaultOrder);
+    container.read(topicSortAscendingProvider.notifier).setAscending(false);
+    final pinnedIds = container.read(pinnedCategoriesProvider);
+    container.read(tabTagsProvider(null).notifier).state = [];
+    for (final id in pinnedIds) {
+      container.read(tabTagsProvider(id).notifier).state = [];
+    }
+    container.read(activeCategorySlugsProvider.notifier).reset();
   }
 
   Future<void> _openProfileEdit() async {
@@ -601,6 +652,15 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           ),
         ),
       ),
+      (
+        icon: Icons.drafts_rounded,
+        iconColor: Colors.teal,
+        title: context.l10n.profileQuick_drafts,
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const DraftsPage()),
+        ),
+      ),
     ];
 
     return Card(
@@ -611,7 +671,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         child: LayoutBuilder(
           builder: (context, constraints) {
             const spacing = 8.0;
-            const columns = 3;
+            const columns = 4;
             final itemWidth =
                 (constraints.maxWidth - spacing * (columns - 1)) / columns;
 
@@ -714,6 +774,33 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       clipBehavior: Clip.antiAlias,
       child: Column(
         children: [
+          _buildOptionTile(
+            icon: Icons.history_edu_rounded,
+            iconColor: Colors.deepPurple,
+            title: context.l10n.profileQuick_exportHistory,
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const ExportHistoryPage()),
+            ),
+          ),
+          _buildOptionTile(
+            icon: Icons.download_rounded,
+            iconColor: Colors.indigo,
+            title: context.l10n.profileQuick_downloads,
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const DownloadListPage()),
+            ),
+          ),
+          _buildOptionTile(
+            icon: Icons.public_rounded,
+            iconColor: Colors.teal,
+            title: context.l10n.profileQuick_myBrowser,
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const MyBrowserPage()),
+            ),
+          ),
           _buildOptionTile(
             icon: Icons.smart_toy_rounded,
             iconColor: Colors.cyan,

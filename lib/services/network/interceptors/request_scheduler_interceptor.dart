@@ -5,6 +5,7 @@ import 'package:collection/collection.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../cf_challenge_service.dart';
 import '../request_scheduler_config.dart';
 
 /// 请求优先级
@@ -58,7 +59,6 @@ class _PriorityQueue {
 class _RateLimiter {
   final _timestamps = Queue<DateTime>();
 
-  /// 驱逐过期时间戳
   void _evict(DateTime now) {
     final cutoff = now.subtract(
       Duration(seconds: RequestSchedulerConfig.windowSeconds),
@@ -68,26 +68,22 @@ class _RateLimiter {
     }
   }
 
-  /// 是否可以发出请求
   bool canProceed() {
     _evict(DateTime.now());
     return _timestamps.length < RequestSchedulerConfig.maxPerWindow;
   }
 
-  /// 需要等待的时间（队列未满时返回 Duration.zero）
   Duration get waitDuration {
     final now = DateTime.now();
     _evict(now);
     if (_timestamps.length < RequestSchedulerConfig.maxPerWindow) {
       return Duration.zero;
     }
-    // 最早的时间戳 + 窗口大小 - 当前时间
     return _timestamps.first
         .add(Duration(seconds: RequestSchedulerConfig.windowSeconds))
         .difference(now);
   }
 
-  /// 记录一个请求发出
   void record() {
     _timestamps.add(DateTime.now());
   }
@@ -95,13 +91,32 @@ class _RateLimiter {
 
 /// 请求调度拦截器
 ///
-/// 替代 ConcurrencyInterceptor，增加：
 /// - 优先级调度：用户操作 > 普通 GET > 后台静默请求
 /// - 取消过时请求：排队中的请求被 cancelToken 取消时自动跳过
 /// - 滑动窗口速率限制：防止密集请求触发服务端 429
-///
-/// 并发数和速率限制从 [RequestSchedulerConfig] 动态读取。
+/// - Cloudflare 验证期冻结业务流量：
+///   - `skipCfBlock == true`（内部重试请求）直接放行
+///   - 静默请求直接 cancel，防止过盾瞬间触发 429 洪峰
+///   - 用户可见请求抬升验证展示等级至 `blocking` 并等待验证结束
 class RequestSchedulerInterceptor extends Interceptor {
+  RequestSchedulerInterceptor({
+    bool Function()? isCfVerifying,
+    Future<void> Function()? waitForCfIdle,
+    VoidCallback? onVisibleRequestBlocked,
+  }) : _isCfVerifying =
+           isCfVerifying ?? (() => CfChallengeService().inProgressNotifier.value),
+       _waitForCfIdle =
+           waitForCfIdle ?? (() => CfChallengeService().waitForIdle()),
+       _onVisibleRequestBlocked =
+           onVisibleRequestBlocked ??
+           (() => CfChallengeService().escalatePresentation(
+             CfVerifyPresentation.blocking,
+           ));
+
+  final bool Function() _isCfVerifying;
+  final Future<void> Function() _waitForCfIdle;
+  final VoidCallback _onVisibleRequestBlocked;
+
   int _running = 0;
   int _sequence = 0;
   Timer? _pendingTimer;
@@ -109,9 +124,7 @@ class RequestSchedulerInterceptor extends Interceptor {
   late final _PriorityQueue _queue = _PriorityQueue();
   late final _RateLimiter _rateLimiter = _RateLimiter();
 
-  /// 推断请求优先级
   _Priority _inferPriority(RequestOptions options) {
-    // 显式指定优先级
     final explicit = options.extra['priority'];
     if (explicit is String) {
       switch (explicit) {
@@ -124,12 +137,10 @@ class RequestSchedulerInterceptor extends Interceptor {
       }
     }
 
-    // isSilent 标记 → low
     if (options.extra['isSilent'] == true) {
       return _Priority.low;
     }
 
-    // 写操作 → high
     final method = options.method.toUpperCase();
     if (method == 'POST' ||
         method == 'PUT' ||
@@ -138,9 +149,11 @@ class RequestSchedulerInterceptor extends Interceptor {
       return _Priority.high;
     }
 
-    // 其他 GET → normal
     return _Priority.normal;
   }
+
+  bool _isSilentRequest(RequestOptions options, _Priority priority) =>
+      options.extra['isSilent'] == true || priority == _Priority.low;
 
   @override
   void onRequest(
@@ -154,7 +167,7 @@ class RequestSchedulerInterceptor extends Interceptor {
     }
 
     final priority = _inferPriority(options);
-    final maxConcurrent = RequestSchedulerConfig.maxConcurrent;
+    final skipCfBlock = options.extra['skipCfBlock'] == true;
 
     // cancelToken 已取消，直接拒绝
     if (options.cancelToken?.isCancelled ?? false) {
@@ -168,7 +181,42 @@ class RequestSchedulerInterceptor extends Interceptor {
       return;
     }
 
-    // 有空闲槽位且速率限制允许 → 直接放行
+    // CF 验证期间冻结业务流量，避免旧 cf_clearance 持续撞 403/429
+    if (!skipCfBlock && _isCfVerifying()) {
+      if (_isSilentRequest(options, priority)) {
+        debugPrint(
+          '[Scheduler] CF 验证中，取消静默请求: ${options.method} ${options.path}',
+        );
+        handler.reject(
+          DioException.requestCancelled(
+            requestOptions: options,
+            reason: 'CF 安全验证进行中，已取消后台静默请求',
+          ),
+          false,
+        );
+        return;
+      }
+
+      debugPrint(
+        '[Scheduler] CF 验证中，挂起可见请求等待过盾: ${options.method} ${options.path}',
+      );
+      _onVisibleRequestBlocked();
+      await _waitForCfIdle();
+
+      if (options.cancelToken?.isCancelled ?? false) {
+        handler.reject(
+          DioException.requestCancelled(
+            requestOptions: options,
+            reason: '请求在等待 CF 验证期间被取消',
+          ),
+          true,
+        );
+        return;
+      }
+    }
+
+    final maxConcurrent = RequestSchedulerConfig.maxConcurrent;
+
     if (_running < maxConcurrent && _rateLimiter.canProceed()) {
       _running++;
       _rateLimiter.record();
@@ -177,7 +225,6 @@ class RequestSchedulerInterceptor extends Interceptor {
       return;
     }
 
-    // 排队等待
     final entry = _RequestEntry(
       options: options,
       handler: handler,
@@ -186,7 +233,6 @@ class RequestSchedulerInterceptor extends Interceptor {
     );
     _queue.add(entry);
 
-    // 注册 cancelToken 取消回调
     options.cancelToken?.whenCancel.then((_) {
       if (!entry.completer.isCompleted) {
         entry.isCancelled = true;
@@ -201,7 +247,6 @@ class RequestSchedulerInterceptor extends Interceptor {
 
     await entry.completer.future;
 
-    // 被唤醒后检查是否已取消
     if (entry.isCancelled) {
       handler.reject(
         DioException.requestCancelled(
@@ -242,14 +287,11 @@ class RequestSchedulerInterceptor extends Interceptor {
     while (_queue.isNotEmpty && _running < maxConcurrent) {
       final entry = _queue.removeFirst();
 
-      // 跳过已取消的 entry
       if (entry.isCancelled || entry.completer.isCompleted) {
         continue;
       }
 
-      // 检查速率限制
       if (!_rateLimiter.canProceed()) {
-        // 放回队列等速率窗口，设置 Timer 延迟重调度
         _queue.add(entry);
         _scheduleDelayed();
         return;
@@ -262,7 +304,6 @@ class RequestSchedulerInterceptor extends Interceptor {
     }
   }
 
-  /// 用 Timer 延迟重调度，避免多个 Timer 同时存在
   void _scheduleDelayed() {
     if (_pendingTimer?.isActive ?? false) return;
     final wait = _rateLimiter.waitDuration;

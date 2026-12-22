@@ -587,35 +587,57 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
         var hooked = false;
         var attempts = 0;
         var timer = setInterval(function() {
-          var userInput = document.getElementById('login-account-name') ||
-            document.querySelector('input[name="username"], input[name="account"], input[type="email"], input[type="text"]');
-          var passInput = document.getElementById('login-account-password') ||
-            document.querySelector('input[name="password"], input[type="password"]');
+          function findUserInput() {
+            return document.querySelector(
+              'input[name="username"], input[name="account"], input[name="email"], input[autocomplete="username"], #login-account-name, input[type="email"], input[type="text"]'
+            );
+          }
+          function findPassInput() {
+            return document.querySelector(
+              'input[name="password"], input[autocomplete="current-password"], #login-account-password, input[type="password"]'
+            );
+          }
+          function setNativeValue(input, value) {
+            var proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+            if (proto && proto.set) {
+              proto.set.call(input, value);
+            } else {
+              input.value = value;
+            }
+            input.dispatchEvent(new Event('input', {bubbles: true}));
+            input.dispatchEvent(new Event('change', {bubbles: true}));
+          }
+          function captureCredentials() {
+            var u = findUserInput();
+            var p = findPassInput();
+            if (u && p && u.value && p.value) {
+              window.flutter_inappwebview.callHandler('onLoginCredentials', {
+                username: u.value,
+                password: p.value
+              });
+            }
+          }
+          var userInput = findUserInput();
+          var passInput = findPassInput();
           if (userInput && passInput) {
-            // 自动填充（仅一次）
+            // 自动填充（仅一次，使用原生 setter 兼容受控输入组件）
             if (!filled && savedUser && savedPass) {
               filled = true;
-              userInput.value = savedUser;
-              passInput.value = savedPass;
-              userInput.dispatchEvent(new Event('input', {bubbles: true}));
-              passInput.dispatchEvent(new Event('input', {bubbles: true}));
+              setNativeValue(userInput, savedUser);
+              setNativeValue(passInput, savedPass);
             }
-            // 监听登录按钮点击，在提交前捕获凭证
+            // 监听表单提交与提交按钮点击，在提交前捕获 NodeSeek 输入凭证
             if (!hooked) {
               hooked = true;
-              var loginBtn = document.getElementById('login-button') ||
-                document.querySelector('button[type="submit"], input[type="submit"], button');
+              var form = passInput.closest('form') || userInput.closest('form');
+              if (form) {
+                form.addEventListener('submit', captureCredentials, true);
+              }
+              var submitSelector = 'button[type="submit"], input[type="submit"], #login-button';
+              var loginBtn = (form && form.querySelector(submitSelector)) ||
+                document.querySelector(submitSelector);
               if (loginBtn) {
-                loginBtn.addEventListener('click', function() {
-                  var u = document.getElementById('login-account-name');
-                  var p = document.getElementById('login-account-password');
-                  if (u && p && u.value && p.value) {
-                    window.flutter_inappwebview.callHandler('onLoginCredentials', {
-                      username: u.value,
-                      password: p.value
-                    });
-                  }
-                }, true);
+                loginBtn.addEventListener('click', captureCredentials, true);
               }
             }
             clearInterval(timer);

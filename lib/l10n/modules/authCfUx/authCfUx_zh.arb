@@ -1,0 +1,120 @@
+{
+  "@@locale": "zh",
+  "authCf_backTooltip": "返回",
+  "authCf_clearSavedCredentials": "清除已保存账号",
+  "authCf_clearSavedCredentialsConfirm": "确定要清除本地保存的登录账号和密码吗？",
+  "authCf_clearSavedCredentialsDone": "已清除已保存的登录信息",
+  "authCf_orDivider": "或",
+  "authCf_webViewLogin": "网页登录（推荐）",
+  "authCf_nativeLogin": "账号 / 邮箱登录",
+  "authCf_nativeLoginHint": "直接登录如遇风控或校验失败，可随时切换回网页登录",
+  "authCf_cookieImport": "导入浏览器 Cookie",
+  "authCf_modePassword": "密码登录",
+  "authCf_modeEmail": "邮箱验证码",
+  "authCf_usernameLabel": "用户名或邮箱",
+  "authCf_usernameHint": "请输入 NodeSeek 用户名或邮箱",
+  "authCf_usernameRequired": "请输入用户名或邮箱",
+  "authCf_passwordLabel": "密码",
+  "authCf_passwordHint": "请输入密码",
+  "authCf_passwordRequired": "请输入密码",
+  "authCf_emailLabel": "邮箱地址",
+  "authCf_emailHint": "请输入绑定邮箱",
+  "authCf_emailInvalid": "请输入有效的邮箱地址",
+  "authCf_emailCodeLabel": "验证码",
+  "authCf_emailCodeHint": "请输入邮件验证码",
+  "authCf_emailCodeRequired": "请输入邮件验证码",
+  "authCf_sendCode": "发送验证码",
+  "authCf_resendCode": "{seconds}s 后重发",
+  "@authCf_resendCode": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "authCf_codeSent": "验证码已发送，请查收邮件",
+  "authCf_rememberPassword": "记住密码",
+  "authCf_showPassword": "显示密码",
+  "authCf_hidePassword": "隐藏密码",
+  "authCf_verifyingProgress": "正在验证…",
+  "authCf_signingInProgress": "正在登录…",
+  "authCf_signInAction": "登录",
+  "authCf_useWebViewFallback": "改用网页登录",
+  "authCf_loginFailed": "登录失败，请检查账号信息或改用网页登录",
+  "authCf_twoFactorTitle": "双因素验证",
+  "authCf_twoFactorDesc": "请输入身份验证器中的 6 位动态验证码",
+  "authCf_twoFactorHint": "6 位验证码",
+  "authCf_twoFactorInvalid": "请输入 6 位数字验证码",
+  "authCf_twoFactorFallback": "改用网页验证 / 备用方式",
+  "authCf_twoFactorSubmit": "验证并登录",
+  "authCf_captchaTitle": "人机验证",
+  "authCf_captchaLoading": "正在加载验证组件…",
+  "authCf_captchaCheckboxHint": "请点击下方复选框完成验证",
+  "authCf_captchaChallengeHint": "请完成安全挑战",
+  "authCf_captchaSubmitting": "正在提交验证结果…",
+  "authCf_captchaFailed": "验证加载或校验失败，请重试",
+  "authCf_captchaRetry": "重新加载",
+  "manualCookie_title": "导入浏览器 Cookie",
+  "manualCookie_desc": "先在系统浏览器正常登录 NodeSeek，然后复制 www.nodeseek.com 请求里的 Cookie header。这里只会读取 session、smac、hmti_、fog、cf_clearance 等 Cookie，不要粘贴密码。",
+  "manualCookie_hint": "Cookie: session=...; smac=...; cf_clearance=...",
+  "manualCookie_paste": "粘贴",
+  "manualCookie_cancel": "取消",
+  "manualCookie_import": "导入",
+  "manualCookie_emptyClipboard": "剪贴板里没有 Cookie",
+  "manualCookie_emptyInput": "请先粘贴 Cookie",
+  "manualCookie_success": "已登录 @{username}",
+  "@manualCookie_success": {
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "profileQuick_drafts": "草稿箱",
+  "profileQuick_exportHistory": "导出记录",
+  "profileQuick_downloads": "下载管理",
+  "profileQuick_myBrowser": "我的浏览器",
+  "preheatUx_connecting": "正在连接 NodeSeek…",
+  "preheatUx_slow": "连接较慢，请稍候…",
+  "preheatUx_offline": "网络已断开，正在等待恢复…",
+  "preheatUx_verifyingCf": "正在通过安全验证…",
+  "preheatUx_failed": "连接失败",
+  "cfDialog_autoVerifyTitle": "自动弹出安全验证",
+  "cfDialog_autoVerifyDesc": "遇到 Cloudflare 挑战时自动打开验证框，关闭后需手动验证",
+  "cfDialog_autoVerifyDisabled": "已关闭自动安全验证，请前往网络设置手动过盾",
+  "cfDialog_manualVerifyAction": "立即验证",
+  "cfDialog_noChallengeObserved": "当前未检测到安全验证，无需过盾",
+  "cfDialog_reachedOrigin": "已通过安全验证并连通站点",
+  "cfDialog_failedWithStage": "验证未完成（{stage}）",
+  "@cfDialog_failedWithStage": {
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      }
+    }
+  },
+  "cfDialog_stateIdle": "准备就绪",
+  "cfDialog_stateLoading": "正在加载验证页面…",
+  "cfDialog_stateAutoChecking": "正在自动检查安全状态…",
+  "cfDialog_stateInteractionRequired": "需要你手动完成验证",
+  "cfDialog_stateInteractionExpired": "验证已过期，请点击重试",
+  "cfDialog_stateWidgetError": "验证组件加载异常",
+  "cfDialog_stateNoChallenge": "未检测到验证挑战",
+  "cfDialog_stateUnconfirmed": "验证结果尚未确认，正在复核…",
+  "cfDialog_stateCleared": "验证已通过",
+  "cfDialog_stateFailed": "验证失败",
+  "cfDialog_stateTimedOut": "验证超时，请重试",
+  "cfDialog_errorCode": "错误码：{code}",
+  "@cfDialog_errorCode": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "cfDialog_help": "帮助",
+  "cfDialog_retry": "重试",
+  "cfDialog_backToVerify": "返回验证",
+  "cfDialog_pillChecking": "安全验证中…",
+  "cfDialog_pillActionRequired": "需要点击完成验证"
+}

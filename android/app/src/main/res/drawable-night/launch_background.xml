@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 夜间模式启动底色：避免深色主题冷启动时闪白 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <color android:color="#121316" />
+    </item>
+</layer-list>

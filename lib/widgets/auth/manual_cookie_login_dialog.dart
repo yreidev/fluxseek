@@ -1,17 +1,19 @@
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/s.dart';
 import '../../services/nodeseek/node_seek_client.dart';
 import '../../services/toast_service.dart';
+import '../../utils/dialog_utils.dart';
 
 class ManualCookieLoginDialog extends StatefulWidget {
   const ManualCookieLoginDialog({super.key});
 
   static Future<bool> show(BuildContext context) async {
     if (!Platform.isLinux) return false;
-    final result = await showDialog<bool>(
+    final result = await showAppDialog<bool>(
       context: context,
       builder: (_) => const ManualCookieLoginDialog(),
     );
@@ -37,7 +39,7 @@ class _ManualCookieLoginDialogState extends State<ManualCookieLoginDialog> {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final text = data?.text?.trim();
     if (text == null || text.isEmpty) {
-      ToastService.showError('剪贴板里没有 Cookie');
+      ToastService.showError(S.current.manualCookie_emptyClipboard);
       return;
     }
     setState(() => _controller.text = text);
@@ -46,7 +48,7 @@ class _ManualCookieLoginDialogState extends State<ManualCookieLoginDialog> {
   Future<void> _submit() async {
     final text = _controller.text.trim();
     if (text.isEmpty) {
-      ToastService.showError('请先粘贴 Cookie');
+      ToastService.showError(S.current.manualCookie_emptyInput);
       return;
     }
 
@@ -54,7 +56,7 @@ class _ManualCookieLoginDialogState extends State<ManualCookieLoginDialog> {
     try {
       final user = await NodeSeekClient().importBrowserCookieHeader(text);
       if (!mounted) return;
-      ToastService.showSuccess('已登录 @${user.username}');
+      ToastService.showSuccess(S.current.manualCookie_success(user.username));
       Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
@@ -65,41 +67,42 @@ class _ManualCookieLoginDialogState extends State<ManualCookieLoginDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return AlertDialog(
-      title: const Text('导入浏览器 Cookie'),
-      content: SizedBox(
-        width: 560,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              '先在系统浏览器正常登录 NodeSeek，然后复制 www.nodeseek.com 请求里的 Cookie header。这里只会读取 session、smac、hmti_、fog、cf_clearance 等 Cookie，不要粘贴密码。',
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _controller,
-              minLines: 5,
-              maxLines: 8,
-              enabled: !_submitting,
-              decoration: const InputDecoration(
-                border: OutlineInputBorder(),
-                hintText: 'Cookie: session=...; smac=...; cf_clearance=...',
+      title: Text(l10n.manualCookie_title),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.manualCookie_desc),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _controller,
+                minLines: 5,
+                maxLines: 8,
+                enabled: !_submitting,
+                decoration: InputDecoration(
+                  border: const OutlineInputBorder(),
+                  hintText: l10n.manualCookie_hint,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
       actions: [
         TextButton(
           onPressed: _submitting ? null : _pasteFromClipboard,
-          child: const Text('粘贴'),
+          child: Text(l10n.manualCookie_paste),
         ),
         TextButton(
           onPressed: _submitting
               ? null
               : () => Navigator.of(context).pop(false),
-          child: const Text('取消'),
+          child: Text(l10n.manualCookie_cancel),
         ),
         FilledButton(
           onPressed: _submitting ? null : _submit,
@@ -108,7 +111,7 @@ class _ManualCookieLoginDialogState extends State<ManualCookieLoginDialog> {
                   dimension: 18,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Text('导入'),
+              : Text(l10n.manualCookie_import),
         ),
       ],
     );
