@@ -18,6 +18,7 @@ concurrency:
 
 env:
   FLUTTER_VERSION: '3.50.3'
+  FLUXSEEK_DISABLE_OCR_NATIVE: '1'
 
 jobs:
   verify:
@@ -46,6 +47,15 @@ jobs:
           key: pub-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock', 'packages/*/pubspec.yaml') }}
           restore-keys: |
             pub-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-
+
+      - name: Install Linux build hook dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libgtk-3-dev \
+            libx11-dev \
+            libxi-dev
 
       - name: Install dependencies
         run: flutter pub get --enforce-lockfile
