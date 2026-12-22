@@ -129,7 +129,7 @@ UpdateService _buildPagedService({
 Map<String, dynamic> _release(String tag, {required bool prerelease}) {
   return {
     'tag_name': tag,
-    'html_url': 'https://github.com/Akuma-real/fluxseek/releases/tag/$tag',
+    'html_url': 'https://github.com/yreidev/fluxseek/releases/tag/$tag',
     'body': '- test release',
     'draft': false,
     'prerelease': prerelease,

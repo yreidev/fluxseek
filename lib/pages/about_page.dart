@@ -305,7 +305,7 @@ class _AboutPageState extends State<AboutPage> {
             title: context.l10n.about_sourceCode,
             subtitle: 'GitHub',
             onTap: () => launchUrl(
-              Uri.parse('https://github.com/Akuma-real/fluxseek'),
+              Uri.parse('https://github.com/yreidev/fluxseek'),
               mode: LaunchMode.externalApplication,
             ),
           ),
@@ -323,7 +323,7 @@ class _AboutPageState extends State<AboutPage> {
             icon: Icons.bug_report_outlined,
             title: context.l10n.about_feedback,
             onTap: () => launchUrl(
-              Uri.parse('https://github.com/Akuma-real/fluxseek/issues'),
+              Uri.parse('https://github.com/yreidev/fluxseek/issues'),
               mode: LaunchMode.externalApplication,
             ),
           ),

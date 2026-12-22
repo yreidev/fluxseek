@@ -66,7 +66,7 @@ void main() {
         ..httpClientAdapter = _SingleJsonAdapter([
           {
             'tag_name': 'v1.2.0',
-            'html_url': 'https://github.com/Akuma-real/fluxseek/releases/v1.2.0',
+            'html_url': 'https://github.com/yreidev/fluxseek/releases/v1.2.0',
             'body': 'notes',
             'draft': false,
             'prerelease': false,

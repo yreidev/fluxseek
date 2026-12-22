@@ -88,7 +88,7 @@ class UpdateInfo {
 
 /// 应用更新检查服务
 class UpdateService {
-  static const String _repository = 'Akuma-real/fluxseek';
+  static const String _repository = 'yreidev/fluxseek';
   static const String _apiUrl =
       'https://api.github.com/repos/$_repository/releases';
   static const int _releasePageSize = 100;

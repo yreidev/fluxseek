@@ -138,9 +138,9 @@ Future<void> main(List<String> args) async {
   stdout.writeln('==========================================');
   stdout.writeln('Tag: $tagName');
   stdout.writeln(
-    'GitHub Actions: https://github.com/Akuma-real/fluxseek/actions',
+    'GitHub Actions: https://github.com/yreidev/fluxseek/actions',
   );
-  stdout.writeln('Releases: https://github.com/Akuma-real/fluxseek/releases');
+  stdout.writeln('Releases: https://github.com/yreidev/fluxseek/releases');
   stdout.writeln('==========================================');
   stdout.writeln('');
   stdout.writeln(

@@ -3,7 +3,7 @@
 > 面向 [NodeSeek](https://www.nodeseek.com/) 的第三方 Android 客户端
 
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![GitHub Releases](https://img.shields.io/github/v/release/Akuma-real/fluxseek?logo=github&label=release&include_prereleases)](https://github.com/Akuma-real/fluxseek/releases)
+[![GitHub Releases](https://img.shields.io/github/v/release/yreidev/fluxseek?logo=github&label=release&include_prereleases)](https://github.com/yreidev/fluxseek/releases)
 
 fluxseek 是为 NodeSeek 社区打造的 Flutter 客户端。
 
