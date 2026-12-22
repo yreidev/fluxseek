@@ -50,5 +50,8 @@
   "feedSocialUx_jumpToPost": "跳轉樓層",
   "feedSocialUx_blockedHiddenCount": "已隱藏 {count} 條已封鎖用戶的話題",
   "feedSocialUx_blockedShow": "顯示",
-  "feedSocialUx_blockedHide": "隱藏"
+  "feedSocialUx_blockedHide": "隱藏",
+  "feedSocialUx_filterHiddenCount": "已隱藏 {count} 條話題",
+  "feedSocialUx_filterManage": "管理",
+  "feedSocialUx_readLaterReadAt": "讀到 #{postNumber}"
 }

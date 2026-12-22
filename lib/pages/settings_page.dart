@@ -1,5 +1,6 @@
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,18 +11,17 @@ import '../providers/shortcut_provider.dart';
 import '../providers/theme_provider.dart';
 import '../settings/search/settings_search_index.dart';
 import '../theme/app_colors.dart';
+import '../theme/app_palettes.dart';
+import '../theme/seed_color_scheme.dart';
 import '../theme/theme_preview_cache.dart';
 import '../theme/theme_registry.dart';
 import '../utils/platform_utils.dart';
+import '../widgets/esc_fallback_observer.dart';
 import '../widgets/layout/master_detail_layout.dart';
 import 'about_page.dart';
 import 'appearance_page.dart';
 import 'bottom_nav_settings_page.dart';
 import 'data_management_page.dart';
-import 'download_list_page.dart';
-import 'drafts_page.dart';
-import 'export_history_page.dart';
-import 'my_browser_page.dart';
 import 'network_settings_page/network_settings_page.dart';
 import 'notion_settings_page.dart';
 import 'preferences_page.dart';
@@ -29,59 +29,141 @@ import 'reading_settings_page.dart';
 import 'shortcut_settings_page.dart';
 import 'webdav_bookmark_settings_page.dart';
 
-/// 预热主题画廊配色缓存，消除首次进入外观页时的种子色计算卡顿。
+/// 外观设置页首帧开销的空闲预热（与 FluxDO 1:1 保持一致）。
+///
+/// 趁界面静止按 idle 优先级逐项预热 `SeedColorScheme` 与 `ThemePreviewCache`，
+/// 消除首次进入外观页时几十套配色计算的掉帧。
 class AppearanceWarmup {
   AppearanceWarmup._();
 
-  static bool _warmed = false;
+  static Object? _lastSignature;
 
-  static void schedule(BuildContext context, WidgetRef ref) {
-    if (_warmed) return;
-    _warmed = true;
-    final themeState = ref.read(themeProvider);
-    final brightness = Theme.of(context).brightness;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      for (final spec in ThemeRegistry.all) {
-        ThemePreviewCache.schemeOf(
+  static void schedule({
+    required ThemeState themeState,
+    required Brightness brightness,
+  }) {
+    final variant = themeState.schemeVariant;
+    final signature = (
+      themeState.useDynamicColor,
+      themeState.effectiveSeedColor.toARGB32(),
+      variant.index,
+      brightness.index,
+      themeState.selectedThemeId,
+      Object.hashAllUnordered(
+        themeState.themeAccents.entries.map((e) => '${e.key}=${e.value}'),
+      ),
+      themeState.pureBlack,
+      themeState.neutralSurface,
+    );
+    if (signature == _lastSignature) return;
+    _lastSignature = signature;
+
+    final scheduler = SchedulerBinding.instance;
+    void queue(void Function() task) =>
+        scheduler.scheduleTask(task, Priority.idle);
+
+    // 色卡网格：动态色 + 内置调色板（跟随当前配色风格）
+    for (final seed in <Color>{
+      themeState.effectiveSeedColor,
+      ...AppPalettes.builtins.map((p) => p.seedColor),
+    }) {
+      queue(
+        () => SeedColorScheme.from(
+          seedColor: seed,
+          brightness: brightness,
+          variant: variant,
+        ),
+      );
+    }
+
+    // 色卡网格：自定义色
+    for (final seed in themeState.customColors) {
+      queue(
+        () => SeedColorScheme.from(
+          seedColor: seed,
+          brightness: brightness,
+          variant: variant,
+        ),
+      );
+    }
+
+    // 主题模式卡的亮/暗预览
+    for (final previewBrightness in Brightness.values) {
+      queue(
+        () => SeedColorScheme.from(
+          seedColor: themeState.effectiveSeedColor,
+          brightness: previewBrightness,
+          variant: variant,
+        ),
+      );
+    }
+
+    // 配色风格卡：当前生效种子 × 9 种风格
+    for (final previewVariant in DynamicSchemeVariant.values) {
+      queue(
+        () => SeedColorScheme.from(
+          seedColor: themeState.effectiveSeedColor,
+          brightness: brightness,
+          variant: previewVariant,
+        ),
+      );
+    }
+
+    // 主题画廊：全部主题缩略图配色
+    for (final spec in ThemeRegistry.all) {
+      queue(
+        () => ThemePreviewCache.schemeOf(
           spec: spec,
           brightness: brightness,
           accentId: themeState.themeAccents[spec.familyId],
           seed: themeState.effectiveSeedColor,
-          variant: themeState.schemeVariant,
+          variant: variant,
           black: themeState.pureBlack,
-        );
-      }
-    });
+        ),
+      );
+    }
   }
 }
 
-class _SettingsEntry {
-  const _SettingsEntry({
-    required this.id,
-    required this.icon,
-    required this.iconColor,
-    required this.title,
-    required this.pageBuilder,
+class SettingsPage extends ConsumerStatefulWidget {
+  static const double parallelMasterWidth = 380;
+  static const double parallelMinDetailWidth = 480;
+
+  /// 平行视界嵌入模式：AppBar 用 [onEmbeddedBack] 关闭当前层，而不是
+  /// Navigator pop（嵌入面板不在 Navigator 路由栈里）。
+  final bool embeddedMode;
+  final VoidCallback? onEmbeddedBack;
+
+  /// 宿主 tab 是否活跃（嵌入模式下用于 surface 注册失活）。
+  final bool parentActive;
+
+  const SettingsPage({
+    super.key,
+    this.embeddedMode = false,
+    this.onEmbeddedBack,
+    this.parentActive = true,
   });
 
-  final String id;
-  final IconData icon;
-  final Color iconColor;
-  final String title;
-  final Widget Function() pageBuilder;
-}
-
-class SettingsPage extends ConsumerStatefulWidget {
-  const SettingsPage({super.key});
+  @visibleForTesting
+  static bool canShowParallelFor(BuildContext context) {
+    return MasterDetailLayout.canShowBothPanesFor(
+      context,
+      masterWidth: parallelMasterWidth,
+      minDetailWidth: parallelMinDetailWidth,
+    );
+  }
 
   @override
   ConsumerState<SettingsPage> createState() => _SettingsPageState();
 }
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
+  final _routeInteractionObserver = RouteInteractionObserver();
+  EscFallbackObserver? _escFallbackObserver;
   final _searchController = TextEditingController();
   final _focusNode = FocusNode();
   final _detailNavigatorKey = GlobalKey<NavigatorState>();
+  bool _hasParallelNavigator = false;
   late final ShortcutSurfaceBinding _shortcutSurfaceBinding =
       ShortcutSurfaceBinding(
         ref: ref,
@@ -93,13 +175,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       );
   ModalRoute<dynamic>? _route;
   String _query = '';
-  String _selectedId = 'appearance';
-  Widget Function()? _detailBuilder;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    AppearanceWarmup.schedule(context, ref);
+    AppearanceWarmup.schedule(
+      themeState: ref.read(themeProvider),
+      brightness: Theme.of(context).brightness,
+    );
     final route = ModalRoute.of(context);
     if (route == null || identical(route, _route)) return;
     _route = route;
@@ -117,193 +200,69 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     navigator.popUntil((candidate) => identical(candidate, route));
   }
 
+  void _disposeDetailEscFallbackObserver() {
+    _escFallbackObserver?.dispose();
+    _escFallbackObserver = null;
+  }
+
   @override
   void dispose() {
+    _disposeDetailEscFallbackObserver();
     _shortcutSurfaceBinding.disposeDeferred();
     _searchController.dispose();
     _focusNode.dispose();
     super.dispose();
   }
 
-  void _openDetail({
-    required bool wideScreen,
-    required String id,
-    required Widget Function() builder,
-  }) {
-    if (!wideScreen) {
-      Navigator.push(context, InteractionPageRoute(builder: (_) => builder()));
-      return;
-    }
-    setState(() {
-      _selectedId = id;
-      _detailBuilder = builder;
-    });
-    _detailNavigatorKey.currentState?.pushAndRemoveUntil(
-      InteractionPageRoute(builder: (_) => builder()),
-      (_) => false,
-    );
-  }
-
-  List<_SettingsEntry> _mainEntries(
-    BuildContext context,
-    AppLocalizations l10n,
-  ) => [
-    _SettingsEntry(
-      id: 'appearance',
-      icon: Symbols.color_lens_rounded,
-      iconColor: context.appColors.teal,
-      title: l10n.settings_appearance,
-      pageBuilder: () => const AppearancePage(),
-    ),
-    _SettingsEntry(
-      id: 'reading',
-      icon: Symbols.auto_stories_rounded,
-      iconColor: context.appColors.deepOrange,
-      title: l10n.settings_reading,
-      pageBuilder: () => const ReadingSettingsPage(),
-    ),
-    _SettingsEntry(
-      id: 'network',
-      icon: Symbols.network_check_rounded,
-      iconColor: context.appColors.blueGrey,
-      title: l10n.settings_network,
-      pageBuilder: () => const NetworkSettingsPage(),
-    ),
-    _SettingsEntry(
-      id: 'preferences',
-      icon: Symbols.tune_rounded,
-      iconColor: context.appColors.deepPurple,
-      title: l10n.settings_preferences,
-      pageBuilder: () => const PreferencesPage(),
-    ),
-    _SettingsEntry(
-      id: 'bottom_nav',
-      icon: Symbols.view_day_rounded,
-      iconColor: context.appColors.amber,
-      title: l10n.settings_bottomNav,
-      pageBuilder: () => const BottomNavSettingsPage(),
-    ),
-    _SettingsEntry(
-      id: 'data_management',
-      icon: Symbols.storage_rounded,
-      iconColor: context.appColors.brown,
-      title: l10n.settings_dataManagement,
-      pageBuilder: () => const DataManagementPage(),
-    ),
-    _SettingsEntry(
-      id: 'webdav',
-      icon: Symbols.cloud_sync_rounded,
-      iconColor: context.appColors.blue,
-      title: l10n.webdav_title,
-      pageBuilder: () => const WebDavBookmarkSettingsPage(),
-    ),
-    _SettingsEntry(
-      id: 'notion',
-      icon: Symbols.table_chart_rounded,
-      iconColor: context.appColors.blueGrey,
-      title: l10n.notion_title,
-      pageBuilder: () => const NotionSettingsPage(),
-    ),
-    if (PlatformUtils.isDesktop)
-      _SettingsEntry(
-        id: 'shortcuts',
-        icon: Symbols.keyboard_rounded,
-        iconColor: context.appColors.cyan,
-        title: l10n.settings_shortcuts,
-        pageBuilder: () => const ShortcutSettingsPage(),
-      ),
-    _SettingsEntry(
-      id: 'about',
-      icon: Symbols.info_rounded,
-      iconColor: context.appColors.indigo,
-      title: l10n.settings_about,
-      pageBuilder: () => const AboutPage(),
-    ),
-  ];
-
-  List<_SettingsEntry> _toolEntries(
-    BuildContext context,
-    AppLocalizations l10n,
-  ) => [
-    _SettingsEntry(
-      id: 'drafts',
-      icon: Symbols.drafts_rounded,
-      iconColor: context.appColors.orange,
-      title: l10n.settingsExportUx_drafts,
-      pageBuilder: () => const DraftsPage(),
-    ),
-    _SettingsEntry(
-      id: 'export_history',
-      icon: Symbols.history_edu_rounded,
-      iconColor: context.appColors.deepPurple,
-      title: l10n.settingsExportUx_exportHistory,
-      pageBuilder: () => const ExportHistoryPage(),
-    ),
-    _SettingsEntry(
-      id: 'downloads',
-      icon: Symbols.download_rounded,
-      iconColor: context.appColors.teal,
-      title: l10n.settingsExportUx_downloads,
-      pageBuilder: () => const DownloadListPage(),
-    ),
-    _SettingsEntry(
-      id: 'my_browser',
-      icon: Symbols.language_rounded,
-      iconColor: context.appColors.blue,
-      title: l10n.settingsExportUx_myBrowser,
-      pageBuilder: () => const MyBrowserPage(),
-    ),
-  ];
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
-    final wideScreen = MasterDetailLayout.canShowBothPanesFor(context);
+    final isSearching = _query.isNotEmpty;
 
-    final master = _buildMasterPane(theme, l10n, wideScreen: wideScreen);
-
-    if (!wideScreen) {
+    final master = _buildSettingsScaffold(theme, l10n, isSearching);
+    final canShowParallel = SettingsPage.canShowParallelFor(context);
+    if (!canShowParallel) {
+      if (_hasParallelNavigator) {
+        _hasParallelNavigator = false;
+        _disposeDetailEscFallbackObserver();
+      }
       return master;
     }
+    _hasParallelNavigator = true;
+    final escObserver = _escFallbackObserver ??= EscFallbackObserver();
 
-    return PopScope(
-      canPop: !(_detailNavigatorKey.currentState?.canPop() ?? false),
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        _detailNavigatorKey.currentState?.maybePop();
-      },
-      child: MasterDetailLayout(
-        master: master,
-        detail: Navigator(
-          key: _detailNavigatorKey,
-          onGenerateRoute: (_) => InteractionPageRoute(
-            builder: (_) => _detailBuilder?.call() ?? const AppearancePage(),
-          ),
-        ),
-        emptyDetail: Center(
-          child: Text(
-            l10n.settingsExportUx_selectSettingHint,
-            style: theme.textTheme.bodyLarge?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
+    return MasterDetailLayout(
+      masterWidth: SettingsPage.parallelMasterWidth,
+      minDetailWidth: SettingsPage.parallelMinDetailWidth,
+      master: master,
+      detail: Navigator(
+        key: _detailNavigatorKey,
+        observers: [_routeInteractionObserver, escObserver],
+        onGenerateRoute: (_) => InteractionPageRoute(
+          settings: const RouteSettings(name: 'settings-detail-empty'),
+          builder: (_) => _buildDetailEmptyState(theme),
         ),
       ),
     );
   }
 
-  Widget _buildMasterPane(
+  Widget _buildSettingsScaffold(
     ThemeData theme,
-    AppLocalizations l10n, {
-    required bool wideScreen,
-  }) {
-    final isSearching = _query.isNotEmpty;
-
+    AppLocalizations l10n,
+    bool isSearching,
+  ) {
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.settings_title)),
+      appBar: AppBar(
+        title: Text(l10n.settings_title),
+        automaticallyImplyLeading: !widget.embeddedMode,
+        leading: widget.embeddedMode && widget.onEmbeddedBack != null
+            ? BackButton(onPressed: widget.onEmbeddedBack)
+            : null,
+      ),
       body: Column(
         children: [
+          // 搜索栏
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: InputFieldShell(
@@ -339,17 +298,68 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ),
             ),
           ),
+          // 内容区域
           Expanded(
             child: isSearching
-                ? _buildSearchResults(theme, wideScreen: wideScreen)
-                : _buildCategoryList(theme, l10n, wideScreen: wideScreen),
+                ? _buildSearchResults(theme)
+                : _buildCategoryList(theme, l10n),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildSearchResults(ThemeData theme, {required bool wideScreen}) {
+  Widget _buildDetailEmptyState(ThemeData theme) {
+    return Scaffold(
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Symbols.settings_rounded,
+              size: 56,
+              color: theme.colorScheme.outlineVariant,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              context.l10n.settingsExportUx_selectSettingHint,
+              style: theme.textTheme.bodyLarge?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openSettingsPage(WidgetBuilder builder) {
+    final canShowParallel = SettingsPage.canShowParallelFor(context);
+    if (!canShowParallel) {
+      Navigator.push(context, InteractionPageRoute(builder: builder));
+      return;
+    }
+
+    void pushIntoDetail() {
+      final navigator = _detailNavigatorKey.currentState;
+      if (navigator == null) return;
+      navigator.pushAndRemoveUntil(
+        InteractionPageRoute(builder: builder),
+        (route) => route.isFirst,
+      );
+    }
+
+    if (_detailNavigatorKey.currentState == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) pushIntoDetail();
+      });
+    } else {
+      pushIntoDetail();
+    }
+  }
+
+  /// 搜索结果（自动从数据声明派生）
+  Widget _buildSearchResults(ThemeData theme) {
     final allResults = buildSearchIndex(context);
     final q = _query.toLowerCase();
     final filtered = allResults.where((r) => r.model.matchesQuery(q)).toList();
@@ -389,7 +399,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             leading: Container(
               padding: const EdgeInsets.all(6),
               decoration: ShapeDecoration(
-                color: result.categoryColor.withValues(alpha: 0.12),
+                color: result.categoryColor.withValues(alpha: 0.1),
                 shape: RoundedSuperellipseBorder(
                   borderRadius: context.shapes.borderRadius(8),
                 ),
@@ -419,10 +429,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               size: 18,
             ),
             dense: true,
-            onTap: () => _openDetail(
-              wideScreen: wideScreen,
-              id: 'search_${result.model.id}',
-              builder: () => result.pageBuilder(highlightId: result.model.id),
+            onTap: () => _openSettingsPage(
+              (_) => result.pageBuilder(highlightId: result.model.id),
             ),
           ),
         );
@@ -430,95 +438,128 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
-  Widget _buildCategoryList(
-    ThemeData theme,
-    AppLocalizations l10n, {
-    required bool wideScreen,
-  }) {
-    final main = _mainEntries(context, l10n);
-    final tools = _toolEntries(context, l10n);
-
+  /// 默认分类列表（与 FluxDO 1:1 保持一致）
+  Widget _buildCategoryList(ThemeData theme, AppLocalizations l10n) {
     return ListView(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       children: [
         SegmentedCardGroup(
-          gap: 3,
           children: [
-            for (final entry in main)
-              _buildOptionTile(theme, entry, wideScreen: wideScreen),
-          ],
-        ),
-        const SizedBox(height: 20),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-          child: Text(
-            l10n.settingsExportUx_toolsSection,
-            style: theme.textTheme.labelLarge?.copyWith(
-              color: theme.colorScheme.primary,
-              fontWeight: FontWeight.w600,
+            _buildOptionTile(
+              icon: Symbols.color_lens_rounded,
+              iconColor: context.appColors.teal,
+              title: l10n.settings_appearance,
+              onTap: () => _openSettingsPage((_) => const AppearancePage()),
             ),
-          ),
-        ),
-        SegmentedCardGroup(
-          gap: 3,
-          children: [
-            for (final entry in tools)
-              _buildOptionTile(theme, entry, wideScreen: wideScreen),
+            _buildOptionTile(
+              icon: Symbols.auto_stories_rounded,
+              iconColor: context.appColors.deepOrange,
+              title: l10n.settings_reading,
+              onTap: () =>
+                  _openSettingsPage((_) => const ReadingSettingsPage()),
+            ),
+            _buildOptionTile(
+              icon: Symbols.network_check_rounded,
+              iconColor: context.appColors.blueGrey,
+              title: l10n.settings_network,
+              onTap: () =>
+                  _openSettingsPage((_) => const NetworkSettingsPage()),
+            ),
+            _buildOptionTile(
+              icon: Symbols.tune_rounded,
+              iconColor: context.appColors.deepPurple,
+              title: l10n.settings_preferences,
+              onTap: () => _openSettingsPage((_) => const PreferencesPage()),
+            ),
+            _buildOptionTile(
+              icon: Symbols.view_day_rounded,
+              iconColor: context.appColors.amber,
+              title: l10n.settings_bottomNav,
+              onTap: () =>
+                  _openSettingsPage((_) => const BottomNavSettingsPage()),
+            ),
+            _buildOptionTile(
+              icon: Symbols.storage_rounded,
+              iconColor: context.appColors.brown,
+              title: l10n.settings_dataManagement,
+              onTap: () => _openSettingsPage((_) => const DataManagementPage()),
+            ),
+            _buildOptionTile(
+              icon: Symbols.bookmarks_rounded,
+              iconColor: context.appColors.deepPurple,
+              title: l10n.webdav_title,
+              onTap: () => _openSettingsPage(
+                (_) => const WebDavBookmarkSettingsPage(),
+              ),
+            ),
+            _buildOptionTile(
+              icon: Symbols.table_chart_rounded,
+              iconColor: context.appColors.blueGrey,
+              title: l10n.notion_title,
+              onTap: () => _openSettingsPage((_) => const NotionSettingsPage()),
+            ),
+            // 快捷键（仅桌面端）
+            if (PlatformUtils.isDesktop)
+              _buildOptionTile(
+                icon: Symbols.keyboard_rounded,
+                iconColor: context.appColors.cyan,
+                title: l10n.settings_shortcuts,
+                onTap: () =>
+                    _openSettingsPage((_) => const ShortcutSettingsPage()),
+              ),
+            _buildOptionTile(
+              icon: Symbols.info_rounded,
+              iconColor: context.appColors.indigo,
+              title: l10n.settings_about,
+              onTap: () => _openSettingsPage((_) => const AboutPage()),
+            ),
           ],
         ),
-        const SizedBox(height: 16),
       ],
     );
   }
 
-  Widget _buildOptionTile(
-    ThemeData theme,
-    _SettingsEntry entry, {
-    required bool wideScreen,
+  Widget _buildOptionTile({
+    required IconData icon,
+    Color? iconColor,
+    required String title,
+    required VoidCallback onTap,
   }) {
-    final selected = wideScreen && _selectedId == entry.id;
-    return ColoredBox(
-      key: ValueKey('settings_row_${entry.id}'),
-      color: selected
-          ? theme.colorScheme.secondaryContainer.withValues(alpha: 0.55)
-          : Colors.transparent,
-      child: InkWell(
-        onTap: () => _openDetail(
-          wideScreen: wideScreen,
-          id: entry.id,
-          builder: entry.pageBuilder,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
-          child: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: ShapeDecoration(
-                  color: entry.iconColor.withValues(alpha: 0.12),
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: context.shapes.borderRadius(10),
-                  ),
-                ),
-                child: Icon(entry.icon, color: entry.iconColor, size: 20),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Text(
-                  entry.title,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontSize: 15,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  ),
+    final theme = Theme.of(context);
+    final finalIconColor = iconColor ?? theme.colorScheme.primary;
+
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: ShapeDecoration(
+                color: finalIconColor.withValues(alpha: 0.1),
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: context.shapes.borderRadius(10),
                 ),
               ),
-              Icon(
-                Symbols.chevron_right_rounded,
-                color: theme.colorScheme.outline.withValues(alpha: 0.4),
-                size: 20,
+              child: Icon(icon, color: finalIconColor, size: 20),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Text(
+                title,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
-            ],
-          ),
+            ),
+            Icon(
+              Symbols.chevron_right_rounded,
+              color: theme.colorScheme.outline.withValues(alpha: 0.4),
+              size: 20,
+            ),
+          ],
         ),
       ),
     );

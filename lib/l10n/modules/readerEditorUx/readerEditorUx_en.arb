@@ -169,5 +169,14 @@
   "readerEditorUx_cryptoEmptyKey": "Please enter a passphrase",
   "readerEditorUx_cryptoNoMatch": "No obvious encoding or encryption format detected",
   "readerEditorUx_cryptoInputLabel": "Input",
-  "readerEditorUx_cryptoKeyLabel": "Passphrase / Key"
+  "readerEditorUx_cryptoKeyLabel": "Passphrase / Key",
+  "readerEditorUx_blockUser": "Block user",
+  "readerEditorUx_unblockUser": "Unblock user",
+  "readerEditorUx_userBlockedBadge": "Blocked",
+  "readerEditorUx_userBlockedSuccess": "User blocked locally",
+  "readerEditorUx_userUnblockedSuccess": "User unblocked",
+  "readerEditorUx_viewCover": "View cover",
+  "readerEditorUx_toolsFormat": "Format",
+  "readerEditorUx_toolsInsert": "Insert",
+  "readerEditorUx_toolsEditing": "Editing"
 }

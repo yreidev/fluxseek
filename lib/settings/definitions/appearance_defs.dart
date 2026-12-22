@@ -1,72 +1,71 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
-import 'package:ai_model_manager/ai_model_manager.dart';
 import 'package:app_icons/app_icons.dart';
 import 'package:common_ui/common_ui.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ignore: depend_on_referenced_packages
 import 'package:flutter_riverpod/legacy.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../l10n/s.dart';
+import '../../pages/topic_card_style_settings_page.dart';
 import '../../providers/app_icon_provider.dart';
-import '../../providers/locale_provider.dart';
 import '../../providers/preferences_provider.dart';
 import '../../providers/theme_provider.dart';
+import '../../services/data_management/cache_size_service.dart';
+import '../../services/fonts/font_catalog.dart';
+import '../../services/fonts/font_download_service.dart';
+import '../../services/fonts/font_sources.dart';
 import '../../services/toast_service.dart';
 import '../../theme/app_background.dart';
+import '../../theme/app_colors.dart' show AppHue;
+import '../../theme/app_palettes.dart';
+import '../../theme/color_contrast.dart';
+import '../../theme/custom_themes.dart';
+import '../../theme/seed_color_scheme.dart';
+import '../../theme/shape_presets.dart';
+import '../../theme/theme_preview_cache.dart';
+import '../../theme/theme_registry.dart';
+import '../../theme/theme_resolver.dart';
+import '../../theme/theme_spec.dart';
+import '../../theme/theme_style.dart';
 import '../../utils/dialog_utils.dart';
-import '../../utils/platform_utils.dart';
+import '../../widgets/common/app_background_layer.dart';
+import '../../widgets/settings/settings_group_page.dart';
 import '../settings_model.dart';
 
-/// 外观设置 5 大板块（不包含节日板块）。
-enum AppearanceSection {
-  themeGallery,
-  colors,
-  fonts,
-  backgroundMotion,
-  interface,
-}
+part 'appearance_custom_theme_editor.dart';
+part 'appearance_font_section.dart';
+part 'appearance_theme_section.dart';
+part 'appearance_layout.dart';
+part 'appearance_press_surface.dart';
+part 'appearance_choice_card.dart';
 
-/// 根据设置项 ID 映射到所属外观板块，兼容设置搜索精确跳转高亮。
-AppearanceSection sectionForAppearanceHighlightId(String? highlightId) {
-  return switch (highlightId) {
-    'themeMode' || 'appIcon' || 'themeGallery' => AppearanceSection.themeGallery,
-    'themeColor' || 'pureBlack' || 'neutralSurface' => AppearanceSection.colors,
-    'font' || 'fontMono' || 'fontSource' => AppearanceSection.fonts,
-    'glassEnabled' ||
-    'glassEffectLevel' ||
-    'pageTransition' ||
-    'predictiveBackMode' ||
-    'fullscreenSwipeBack' ||
-    'dialogBlur' ||
-    'backgroundImage' ||
-    'paperTexture' ||
-    'm3eEnabled' => AppearanceSection.backgroundMotion,
-    'language' || 'shapePreset' || 'topicCard' => AppearanceSection.interface,
-    _ => AppearanceSection.themeGallery,
-  };
-}
-
-String _shellMotionText(
+String _uxText(
   BuildContext context,
   String snakeKey,
   String zhFallback,
   String enFallback,
 ) {
-  final dynamic value = context.l10n['shell_motion_ux.$snakeKey'];
+  final dynamic value = context.l10n['settings_export_ux.$snakeKey'];
   if (value is String && value.isNotEmpty) return value;
   return Localizations.localeOf(context).languageCode == 'en'
       ? enFallback
       : zhFallback;
 }
 
-/// 背景图与纸张纹理持久化管理（不修改 `theme_provider.dart`）。
+/// 背景图与纸张纹理持久化管理（保持 `lib/main.dart` 零修改兼容）。
 class AppBackgroundNotifier extends StateNotifier<AppBackground> {
   static const _pathKey = 'app_bg_image_path';
   static const _scrimLightKey = 'app_bg_scrim_light';
@@ -182,499 +181,596 @@ final paperTextureEnabledProvider =
       return PaperTextureNotifier(prefs);
     });
 
-/// 按板块构建外观设置分组（保留全部原 `settingIds` 供搜索与高亮定位）。
-List<SettingsGroup> buildAppearanceGroupsForSection(
-  BuildContext context,
-  AppearanceSection section,
-) {
+class _DisplayModeRefreshRateNotifier extends StateNotifier<int> {
+  static const _key = 'pref_display_mode_refresh_rate';
+  final SharedPreferences _prefs;
+
+  _DisplayModeRefreshRateNotifier(this._prefs)
+    : super(_prefs.getInt(_key) ?? 0);
+
+  Future<void> setRate(int rate) async {
+    state = rate;
+    await _prefs.setInt(_key, rate);
+  }
+}
+
+final _displayModeRefreshRateProvider =
+    StateNotifierProvider<_DisplayModeRefreshRateNotifier, int>((ref) {
+      final prefs = ref.watch(sharedPreferencesProvider);
+      return _DisplayModeRefreshRateNotifier(prefs);
+    });
+
+/// 完整外观设置目录，供搜索索引、主页面和详情页面复用。
+List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
   final l10n = context.l10n;
-  return switch (section) {
-    AppearanceSection.themeGallery => [
-      // ── 主题模式 ─────────────────────────────────────────────────
-      SettingsGroup(
-        title: l10n.appearance_themeMode,
-        icon: Symbols.brightness_6_rounded,
-        wrapInCard: false,
-        items: [
-          CustomModel(
-            id: 'themeMode',
-            title: l10n.appearance_themeMode,
-            builder: _buildThemeModeBuilder,
+  final themeTitle = _uxText(
+    context,
+    'settings_export_ux_appearance_theme',
+    '主题',
+    'Theme',
+  );
+  return [
+    // ── 主题模式 ───────────────────────────────────────────────────
+    SettingsGroup(
+      title: l10n.appearance_themeMode,
+      icon: Symbols.brightness_6_rounded,
+      wrapInCard: false,
+      items: [
+        CustomModel(
+          id: 'themePreview',
+          title: themeTitle,
+          builder: (context, ref) => const _ThemeLivePreview(),
+        ),
+        CustomModel(
+          id: 'themeMode',
+          title: l10n.appearance_themeMode,
+          builder: (context, ref) {
+            final themeState = ref.watch(themeProvider);
+            final currentMode = themeState.mode;
+            final l10n = context.l10n;
+            final activeSpec = themeState.activeThemeSpec;
+
+            // 卡片预览实时反映主题与纯黑开关
+            final preview = ThemeResolver.resolve(
+              spec: activeSpec,
+              accentId: themeState.themeAccents[activeSpec.familyId],
+              mode: currentMode,
+              black: themeState.pureBlack,
+              seed: themeState.effectiveSeedColor,
+              variant: themeState.schemeVariant,
+            );
+            final lightScheme = preview.light;
+            final darkScheme = preview.dark;
+
+            final modes = [
+              (ThemeMode.system, l10n.appearance_modeAuto, null),
+              (ThemeMode.light, l10n.appearance_modeLight, lightScheme),
+              (ThemeMode.dark, l10n.appearance_modeDark, darkScheme),
+            ];
+
+            return Row(
+              children: [
+                for (int i = 0; i < modes.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 12),
+                  Expanded(
+                    child: _ThemeModeCard(
+                      mode: modes[i].$1,
+                      label: modes[i].$2,
+                      previewScheme: modes[i].$3,
+                      lightScheme: lightScheme,
+                      darkScheme: darkScheme,
+                      isSelected: modes[i].$1 == currentMode,
+                      onTap: () => ref
+                          .read(themeProvider.notifier)
+                          .setThemeMode(modes[i].$1),
+                    ),
+                  ),
+                ],
+              ],
+            );
+          },
+        ),
+      ],
+    ),
+
+    // ── 主题 ───────────────────────────────────────────────────────
+    SettingsGroup(
+      title: themeTitle,
+      icon: Symbols.color_lens_rounded,
+      wrapInCard: false,
+      items: [
+        CustomModel(
+          id: 'themeGallery',
+          title: themeTitle,
+          builder: (context, ref) => const _ThemeGallery(),
+        ),
+        CustomModel(
+          id: 'themeOptions',
+          title: l10n.themeGallery_accentColors,
+          builder: (context, ref) => const Padding(
+            padding: EdgeInsets.only(top: 16),
+            child: _ThemeOptionsSection(),
           ),
-        ],
+        ),
+      ],
+    ),
+
+    // ── 圆角风格 ───────────────────────────────────────────────────
+    SettingsGroup(
+      title: l10n.themeGallery_shapePreset,
+      icon: Symbols.rounded_corner_rounded,
+      wrapInCard: false,
+      items: [
+        CustomModel(
+          id: 'shapePreset',
+          title: l10n.themeGallery_shapePreset,
+          builder: (context, ref) => const _ShapeSelector(),
+        ),
+      ],
+    ),
+
+    // ── 表面质感 ───────────────────────────────────────────────────
+    SettingsGroup(
+      title: _uxText(
+        context,
+        'settings_export_ux_appearance_surface_style',
+        '表面质感',
+        'Surface style',
       ),
-      // ── 应用图标（仅 iOS/Android）────────────────────────────────
-      SettingsGroup(
-        title: l10n.appearance_appIcon,
-        icon: Symbols.app_shortcut_rounded,
-        wrapInCard: false,
-        items: [
-          PlatformConditionalModel(
-            condition: () => !kIsWeb && (Platform.isIOS || Platform.isAndroid),
-            inner: CustomModel(
-              id: 'appIcon',
-              title: l10n.appearance_appIcon,
-              builder: _buildAppIconBuilder,
-            ),
+      icon: Symbols.contrast_rounded,
+      items: [
+        SwitchModel(
+          id: 'pureBlack',
+          title: l10n.themeGallery_pureBlack,
+          subtitle: l10n.themeGallery_pureBlackDesc,
+          icon: Symbols.dark_mode_rounded,
+          enabledWhen: (ref) =>
+              ref.watch(themeProvider).activeThemeSpec.supportsPureBlack,
+          getValue: (ref) => ref.watch(themeProvider).pureBlack,
+          onChanged: (ref, v) =>
+              ref.read(themeProvider.notifier).setPureBlack(v),
+        ),
+        SwitchModel(
+          id: 'neutralSurface',
+          title: l10n.themeGallery_neutralSurface,
+          subtitle: l10n.themeGallery_neutralSurfaceDesc,
+          icon: Symbols.grain_rounded,
+          enabledWhen: (ref) =>
+              ref.watch(themeProvider).activeThemeSpec.isGenerated,
+          getValue: (ref) => ref.watch(themeProvider).neutralSurface,
+          onChanged: (ref, v) =>
+              ref.read(themeProvider.notifier).setNeutralSurface(v),
+        ),
+      ],
+    ),
+
+    // ── 自定义背景 ──────────────────────────────────────────────────
+    SettingsGroup(
+      title: _uxText(
+        context,
+        'settings_export_ux_appearance_custom_background',
+        '自定义背景',
+        'Custom background',
+      ),
+      icon: Symbols.wallpaper_rounded,
+      wrapInCard: false,
+      items: [
+        CustomModel(
+          id: 'customBackground',
+          title: _uxText(
+            context,
+            'settings_export_ux_appearance_custom_background',
+            '自定义背景',
+            'Custom background',
           ),
-        ],
-      ),
-    ],
-    AppearanceSection.colors => [
-      SettingsGroup(
-        title: l10n.appearance_themeColor,
-        icon: Symbols.color_lens_rounded,
-        wrapInCard: false,
-        items: [
-          CustomModel(
-            id: 'themeColor',
-            title: l10n.appearance_themeColor,
-            builder: (context, ref) => const _ThemeColorSection(),
-          ),
-        ],
-      ),
-    ],
-    AppearanceSection.fonts => [
-      SettingsGroup(
-        title: l10n.appearance_font,
-        icon: Symbols.font_download_rounded,
-        items: [
-          CustomModel(
-            id: 'font',
-            title: l10n.appearance_font,
+          builder: (context, ref) => const BackgroundSection(),
+        ),
+      ],
+    ),
+
+    // ── 纸张纹理 ────────────────────────────────────────────────────
+    SettingsGroup(
+      title: l10n.settingsExportUx_paperTexture,
+      icon: Symbols.texture_rounded,
+      items: [
+        SwitchModel(
+          id: 'paperTexture',
+          title: l10n.settingsExportUx_paperTexture,
+          subtitle: l10n.settingsExportUx_paperTextureDesc,
+          icon: Symbols.texture_rounded,
+          getValue: (ref) => ref.watch(paperTextureEnabledProvider),
+          onChanged: (ref, v) =>
+              ref.read(paperTextureEnabledProvider.notifier).setEnabled(v),
+        ),
+      ],
+    ),
+
+    // ── 应用图标（仅 iOS/Android）────────────────────────────────
+    SettingsGroup(
+      title: l10n.appearance_appIcon,
+      icon: Symbols.app_shortcut_rounded,
+      wrapInCard: false,
+      items: [
+        PlatformConditionalModel(
+          condition: () => !kIsWeb && (Platform.isIOS || Platform.isAndroid),
+          inner: CustomModel(
+            id: 'appIcon',
+            title: l10n.appearance_appIcon,
             builder: (context, ref) {
-              final fontFamily = ref.watch(
-                themeProvider.select((s) => s.fontFamily),
-              );
+              final iconState = ref.watch(appIconProvider);
+              final theme = Theme.of(context);
+              final isDark = theme.brightness == Brightness.dark;
               final l10n = context.l10n;
-              final options = <(String, AppFontFamily)>[
-                (l10n.appearance_fontSystem, AppFontFamily.system),
+
+              final options = [
+                (
+                  AppIconStyle.classic,
+                  l10n.appearance_iconClassic,
+                  isDark
+                      ? 'assets/images/icon_default_dark_preview.png'
+                      : 'assets/images/icon_default_preview.png',
+                ),
+                (
+                  AppIconStyle.modern,
+                  l10n.appearance_iconModern,
+                  isDark
+                      ? 'assets/images/icon_modern_preview.png'
+                      : 'assets/images/icon_modern_light_preview.png',
+                ),
               ];
 
-              return RadioGroup<AppFontFamily>(
-                groupValue: fontFamily,
-                onChanged: (value) {
-                  if (value != null) {
-                    HapticFeedback.selectionClick();
-                    ref.read(themeProvider.notifier).setFontFamily(value);
-                  }
+              // 沿用主题模式的三列宽度，两个图标选项靠左排列。
+              return LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = (constraints.maxWidth - 24) / 3;
+                  return Row(
+                    children: [
+                      for (int i = 0; i < options.length; i++) ...[
+                        if (i > 0) const SizedBox(width: 12),
+                        SizedBox(
+                          width: width,
+                          child: _AppIconCard(
+                            label: options[i].$2,
+                            assetPath: options[i].$3,
+                            isSelected: iconState.currentStyle == options[i].$1,
+                            isChanging: iconState.isChanging,
+                            onTap: () async {
+                              final success = await ref
+                                  .read(appIconProvider.notifier)
+                                  .setIconStyle(options[i].$1);
+                              if (!success) {
+                                ToastService.showError(
+                                  l10n.appearance_switchIconFailed,
+                                );
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ],
+                  );
                 },
-                child: Column(
-                  children: [
-                    for (final (label, ff) in options)
-                      RadioListTile<AppFontFamily>(
-                        title: Text(label),
-                        value: ff,
-                      ),
-                  ],
-                ),
               );
             },
           ),
-        ],
-      ),
-    ],
-    AppearanceSection.backgroundMotion => [
-      // ── 柔光玻璃 ─────────────────────────────────────────────────
-      SettingsGroup(
-        title: _shellMotionText(
-          context,
-          'shell_motion_ux_glass',
-          '柔光玻璃',
-          'Glass effects',
         ),
-        icon: Symbols.blur_on_rounded,
-        items: [
-          SwitchModel(
-            id: 'glassEnabled',
-            title: _shellMotionText(
-              context,
-              'shell_motion_ux_glass_enabled',
-              '启用柔光玻璃',
-              'Enable glass effects',
-            ),
-            subtitle: _shellMotionText(
-              context,
-              'shell_motion_ux_glass_scope',
-              '统一控制底栏与浮层的柔光玻璃效果，不影响顶栏、弹窗模糊或壁纸模糊。关闭后使用实色表面。',
-              'Applies to the bottom navigation bar and floating surfaces only. Does not affect the top bar, dialog blur, or wallpaper blur. Uses solid surfaces when off.',
-            ),
-            icon: Symbols.blur_on_rounded,
-            getValue: (ref) =>
-                ref.watch(preferencesProvider.select((p) => p.glassEnabled)),
-            onChanged: (ref, value) =>
-                ref.read(preferencesProvider.notifier).setGlassEnabled(value),
-          ),
-          CustomModel(
-            id: 'glassEffectLevel',
-            title: _shellMotionText(
-              context,
-              'shell_motion_ux_glass_effect_level',
-              '玻璃效果档位',
-              'Effect level',
-            ),
-            subtitle: _shellMotionText(
-              context,
-              'shell_motion_ux_glass_auto_desc',
-              '默认选项：根据当前渲染后端和主题选择完整玻璃或基础磨砂，不评估设备性能。',
-              'Default: selects full glass or basic frost based on the current rendering backend and theme, without assessing device performance.',
-            ),
-            builder: _buildGlassEffectLevelBuilder,
-          ),
-        ],
-      ),
-      // ── 转场与手势 ───────────────────────────────────────────────
-      SettingsGroup(
-        title: _shellMotionText(
-          context,
-          'shell_motion_ux_motion',
-          '转场与手势',
-          'Transitions & gestures',
+      ],
+    ),
+
+    // ── 字体 ──────────────────────────────────────────────────────
+    SettingsGroup(
+      title: l10n.appearance_font,
+      icon: Symbols.font_download_rounded,
+      items: [
+        CustomModel(
+          id: 'fontBody',
+          title: l10n.settingsExportUx_fontBodySlot,
+          builder: (context, ref) => const _FontSlotSection(FontSlot.body),
         ),
-        icon: Symbols.swipe_right_rounded,
-        items: [
-          ActionModel(
-            id: 'pageTransition',
-            title: _shellMotionText(
-              context,
-              'shell_motion_ux_page_transition',
-              '页面转场风格',
-              'Page transition',
-            ),
-            subtitle: _shellMotionText(
-              context,
-              'shell_motion_ux_page_transition_desc',
-              '切换页面进出动效，所有风格均支持侧滑跟手',
-              'Choose page transition style; all styles track swipe gestures',
-            ),
-            icon: Symbols.animation_rounded,
-            getDynamicSubtitle: (ref) => _pageTransitionLabel(
-              context,
-              ref.watch(
-                preferencesProvider.select((p) => p.pageTransitionStyle),
-              ),
-            ),
-            onTap: (ctx, ref) => _showPageTransitionDialog(ctx, ref),
-          ),
-          PlatformConditionalModel(
-            condition: () => !kIsWeb && (Platform.isIOS || Platform.isAndroid),
-            inner: SwitchModel(
-              id: 'fullscreenSwipeBack',
-              title: _shellMotionText(
-                context,
-                'shell_motion_ux_fullscreen_swipe_back',
-                '全屏侧滑返回',
-                'Full-screen swipe back',
-              ),
-              subtitle: _shellMotionText(
-                context,
-                'shell_motion_ux_fullscreen_swipe_back_desc',
-                '在页面任意位置右滑即可返回上一页；关闭时仅屏幕左缘可侧滑',
-                'Swipe right anywhere on a page to go back; when off, only the left edge responds',
-              ),
-              icon: Symbols.swipe_right_rounded,
-              getValue: (ref) => ref.watch(
-                preferencesProvider.select((p) => p.fullscreenSwipeBack),
-              ),
-              onChanged: (ref, v) => ref
-                  .read(preferencesProvider.notifier)
-                  .setFullscreenSwipeBack(v),
-            ),
-          ),
-          PlatformConditionalModel(
-            condition: () => !kIsWeb && Platform.isAndroid,
-            inner: ActionModel(
-              id: 'predictiveBackMode',
-              title: _shellMotionText(
-                context,
-                'shell_motion_ux_predictive_back',
-                '预测式返回模式',
-                'Predictive back',
-              ),
-              subtitle: _shellMotionText(
-                context,
-                'shell_motion_ux_predictive_back_desc',
-                '控制 Android 系统边缘侧滑返回时的实时预演方式',
-                'Choose how Android system edge back gestures preview the previous screen',
-              ),
-              icon: Symbols.arrow_back_ios_new_rounded,
-              getDynamicSubtitle: (ref) => _predictiveBackModeLabel(
-                context,
-                ref.watch(
-                  preferencesProvider.select((p) => p.predictiveBackMode),
-                ),
-              ),
-              onTap: (ctx, ref) => _showPredictiveBackModeDialog(ctx, ref),
-            ),
-          ),
-        ],
+        CustomModel(
+          id: 'fontMono',
+          title: l10n.settingsExportUx_fontMonoSlot,
+          builder: (context, ref) => const _FontSlotSection(FontSlot.mono),
+        ),
+        CustomModel(
+          id: 'fontSource',
+          title: l10n.settingsExportUx_fontMirrorSource,
+          builder: (context, ref) => const _FontSourceTile(),
+        ),
+      ],
+    ),
+
+    // ── 屏幕帧率（仅 Android）──────────────────────────────────────
+    SettingsGroup(
+      title: _uxText(
+        context,
+        'settings_export_ux_appearance_display_mode',
+        '屏幕帧率',
+        'Display refresh rate',
       ),
-      // ── 对话框模糊 ───────────────────────────────────────────────
-      SettingsGroup(
-        title: l10n.appearance_dialogBlur,
-        icon: Symbols.blur_on_rounded,
-        items: [
-          SwitchModel(
-            id: 'dialogBlur',
-            title: l10n.appearance_dialogBlur,
-            subtitle: l10n.appearance_dialogBlurDesc,
-            icon: Symbols.blur_on_rounded,
-            getValue: (ref) => ref.watch(preferencesProvider).dialogBlur,
-            onChanged: (ref, v) =>
-                ref.read(preferencesProvider.notifier).setDialogBlur(v),
-          ),
-        ],
-      ),
-    ],
-    AppearanceSection.interface => [
-      SettingsGroup(
-        title: l10n.appearance_language,
-        icon: Symbols.language_rounded,
-        items: [
-          CustomModel(
-            id: 'language',
-            title: l10n.appearance_language,
-            builder: (context, ref) {
-              final locale = ref.watch(localeProvider);
-              final label = _localeLabel(context.l10n, locale);
-              return ListTile(
-                leading: Icon(
-                  Symbols.translate_rounded,
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-                title: Text(label),
-                trailing: const Icon(Symbols.chevron_right_rounded),
-                onTap: () => _showLanguagePicker(context, ref, locale),
-              );
+      icon: Symbols.monitor_rounded,
+      items: [
+        PlatformConditionalModel(
+          condition: () => !kIsWeb && Platform.isAndroid,
+          inner: ActionModel(
+            id: 'displayMode',
+            title: _uxText(
+              context,
+              'settings_export_ux_appearance_display_mode',
+              '屏幕帧率',
+              'Display refresh rate',
+            ),
+            icon: Symbols.monitor_heart_rounded,
+            getDynamicSubtitle: (ref) {
+              final rate = ref.watch(_displayModeRefreshRateProvider);
+              return rate == 0
+                  ? _uxText(
+                      context,
+                      'settings_export_ux_appearance_display_mode_auto',
+                      '自动',
+                      'Auto',
+                    )
+                  : '${rate}Hz';
             },
+            onTap: (context, ref) => _showDisplayModeSheet(context, ref),
           ),
-        ],
-      ),
-    ],
-  };
-}
-
-/// 聚合全部外观设置声明（供 `settings_search_index.dart` 全量索引）。
-List<SettingsGroup> buildAppearanceGroups(BuildContext context) {
-  return [
-    for (final section in AppearanceSection.values)
-      ...buildAppearanceGroupsForSection(context, section),
-  ];
-}
-
-Widget _buildGlassEffectLevelBuilder(BuildContext context, WidgetRef ref) {
-  final preferences = ref.watch(preferencesProvider);
-  final theme = Theme.of(context);
-  final options = [
-    (
-      GlassEffectLevel.auto,
-      _shellMotionText(context, 'shell_motion_ux_glass_auto', '自动', 'Auto'),
-      _shellMotionText(
-        context,
-        'shell_motion_ux_glass_auto_desc',
-        '默认选项：根据当前渲染后端和主题选择完整玻璃或基础磨砂，不评估设备性能。',
-        'Default: selects full glass or basic frost based on the current rendering backend and theme, without assessing device performance.',
-      ),
+        ),
+      ],
     ),
-    (
-      GlassEffectLevel.basic,
-      _shellMotionText(
-        context,
-        'shell_motion_ux_glass_basic',
-        '基础磨砂',
-        'Basic frost',
-      ),
-      _shellMotionText(
-        context,
-        'shell_motion_ux_glass_basic_desc',
-        '保留背景模糊与色罩，不使用光学折射。',
-        'Keeps background blur and tint without optical refraction.',
-      ),
-    ),
-    (
-      GlassEffectLevel.full,
-      _shellMotionText(
-        context,
-        'shell_motion_ux_glass_full',
-        '完整玻璃',
-        'Full glass',
-      ),
-      _shellMotionText(
-        context,
-        'shell_motion_ux_glass_full_desc',
-        '启用光学折射；后端不支持或着色器不可用时回退到基础磨砂。',
-        'Enables optical refraction; falls back to basic frost when the backend is unsupported or the shader is unavailable.',
-      ),
-    ),
-  ];
 
-  return Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-        child: Text(
-          _shellMotionText(
+    // ── 卡片样式 ──────────────────────────────────────────────────
+    SettingsGroup(
+      title: _uxText(
+        context,
+        'settings_export_ux_appearance_card_style_group',
+        '卡片样式',
+        'Card styles',
+      ),
+      icon: Symbols.style_rounded,
+      items: [
+        ActionModel(
+          id: 'topicCardStyle',
+          title: _uxText(
             context,
-            'shell_motion_ux_glass_effect_level',
-            '玻璃效果档位',
-            'Effect level',
+            'settings_export_ux_topic_card_style_title',
+            '话题卡片样式',
+            'Topic card style',
           ),
-          style: theme.textTheme.titleSmall,
+          subtitle: _uxText(
+            context,
+            'settings_export_ux_topic_card_style_desc',
+            '自定义卡片显示的信息与布局',
+            'Customize card info fields and layout',
+          ),
+          icon: Symbols.view_agenda_rounded,
+          onTap: (context, ref) => Navigator.push(
+            context,
+            InteractionPageRoute(
+              builder: (_) => const TopicCardStyleSettingsPage(),
+            ),
+          ),
         ),
-      ),
-      RadioGroup<GlassEffectLevel>(
-        groupValue: preferences.glassEffectLevel,
-        onChanged: (value) {
-          if (value == null || !preferences.glassEnabled) return;
-          HapticFeedback.selectionClick();
-          ref.read(preferencesProvider.notifier).setGlassEffectLevel(value);
-        },
-        child: Column(
-          children: [
-            for (final (level, title, description) in options)
-              RadioListTile<GlassEffectLevel>(
-                value: level,
-                title: Text(title),
-                subtitle: Text(description),
-                enabled: preferences.glassEnabled,
+      ],
+    ),
+
+    // ── 转场与手势 ──────────────────────────────────────────────────
+    SettingsGroup(
+      title: l10n.shellMotionUx_motion,
+      icon: Symbols.swipe_right_rounded,
+      items: [
+        ActionModel(
+          id: 'pageTransition',
+          title: l10n.shellMotionUx_pageTransition,
+          subtitle: l10n.shellMotionUx_pageTransitionDesc,
+          icon: Symbols.animation_rounded,
+          getDynamicSubtitle: (ref) => _pageTransitionLabel(
+            context.l10n,
+            ref.watch(preferencesProvider).pageTransitionStyle,
+          ),
+          onTap: (context, ref) => _showPageTransitionDialog(context, ref),
+        ),
+        PlatformConditionalModel(
+          condition: () => !kIsWeb && Platform.isAndroid,
+          inner: ActionModel(
+            id: 'predictiveBackMode',
+            title: l10n.shellMotionUx_predictiveBack,
+            subtitle: l10n.shellMotionUx_predictiveBackDesc,
+            icon: Symbols.arrow_back_ios_new_rounded,
+            getDynamicSubtitle: (ref) => _predictiveBackModeLabel(
+              context.l10n,
+              ref.watch(preferencesProvider).predictiveBackMode,
+            ),
+            onTap: (context, ref) =>
+                _showPredictiveBackModeDialog(context, ref),
+          ),
+        ),
+        PlatformConditionalModel(
+          condition: () => !kIsWeb && (Platform.isIOS || Platform.isAndroid),
+          inner: SwitchModel(
+            id: 'fullscreenSwipeBack',
+            title: l10n.shellMotionUx_fullscreenSwipeBack,
+            subtitle: l10n.shellMotionUx_fullscreenSwipeBackDesc,
+            icon: Symbols.swipe_right_rounded,
+            getValue: (ref) =>
+                ref.watch(preferencesProvider).fullscreenSwipeBack,
+            onChanged: (ref, v) => ref
+                .read(preferencesProvider.notifier)
+                .setFullscreenSwipeBack(v),
+          ),
+        ),
+      ],
+    ),
+
+    // ── M3E 风格 ─────────────────────────────────────────────────
+    SettingsGroup(
+      title: l10n.themeGallery_m3eEnabled,
+      icon: Symbols.animation_rounded,
+      items: [
+        SwitchModel(
+          id: 'm3eStyle',
+          title: l10n.themeGallery_m3eEnabled,
+          subtitle: l10n.themeGallery_m3eEnabledDesc,
+          icon: Symbols.animation_rounded,
+          getValue: (ref) => ref.watch(themeProvider).m3eEnabled,
+          onChanged: (ref, v) =>
+              ref.read(themeProvider.notifier).setM3eEnabled(v),
+        ),
+      ],
+    ),
+
+    // ── 玻璃组件 ──────────────────────────────────────────────────
+    SettingsGroup(
+      title: l10n.shellMotionUx_glass,
+      icon: Symbols.blur_on_rounded,
+      items: [
+        SwitchModel(
+          id: 'glassEnabled',
+          title: l10n.shellMotionUx_glassEnabled,
+          subtitle: l10n.shellMotionUx_glassScope,
+          icon: Symbols.blur_on_rounded,
+          getValue: (ref) => ref.watch(preferencesProvider).glassEnabled,
+          onChanged: (ref, value) =>
+              ref.read(preferencesProvider.notifier).setGlassEnabled(value),
+        ),
+        CustomModel(
+          id: 'glassEffectLevel',
+          title: l10n.shellMotionUx_glassEffectLevel,
+          subtitle: l10n.shellMotionUx_glassAutoDesc,
+          builder: (context, ref) {
+            final preferences = ref.watch(preferencesProvider);
+            final l10n = context.l10n;
+            final theme = Theme.of(context);
+            final options = [
+              (
+                GlassEffectLevel.auto,
+                l10n.shellMotionUx_glassAuto,
+                l10n.shellMotionUx_glassAutoDesc,
               ),
-          ],
+              (
+                GlassEffectLevel.basic,
+                l10n.shellMotionUx_glassBasic,
+                l10n.shellMotionUx_glassBasicDesc,
+              ),
+              (
+                GlassEffectLevel.full,
+                l10n.shellMotionUx_glassFull,
+                l10n.shellMotionUx_glassFullDesc,
+              ),
+            ];
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+                  child: Text(
+                    l10n.shellMotionUx_glassEffectLevel,
+                    style: theme.textTheme.titleSmall,
+                  ),
+                ),
+                RadioGroup<GlassEffectLevel>(
+                  groupValue: preferences.glassEffectLevel,
+                  onChanged: (value) {
+                    if (value == null || !preferences.glassEnabled) return;
+                    ref
+                        .read(preferencesProvider.notifier)
+                        .setGlassEffectLevel(value);
+                  },
+                  child: Column(
+                    children: [
+                      for (final (level, title, description) in options)
+                        RadioListTile<GlassEffectLevel>(
+                          value: level,
+                          title: Text(title),
+                          subtitle: Text(description),
+                          enabled: preferences.glassEnabled,
+                        ),
+                    ],
+                  ),
+                ),
+                if (!GlassSurface.opticalEdgeAvailable)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                    child: Text(
+                      l10n.shellMotionUx_glassUnsupported,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
         ),
-      ),
-      if (!GlassSurface.opticalEdgeAvailable)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-          child: Text(
-            _shellMotionText(
-              context,
-              'shell_motion_ux_glass_unsupported',
-              '当前渲染后端不支持着色器滤镜，自动和完整玻璃均使用基础磨砂。',
-              'The current rendering backend does not support shader filters. Auto and Full glass both use basic frost.',
-            ),
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
+      ],
+    ),
+
+    // ── 对话框模糊 ──────────────────────────────────────────────────
+    SettingsGroup(
+      title: l10n.appearance_dialogBlur,
+      icon: Symbols.blur_on_rounded,
+      items: [
+        SwitchModel(
+          id: 'dialogBlur',
+          title: l10n.appearance_dialogBlur,
+          subtitle: l10n.appearance_dialogBlurDesc,
+          icon: Symbols.blur_on_rounded,
+          getValue: (ref) => ref.watch(preferencesProvider).dialogBlur,
+          onChanged: (ref, v) =>
+              ref.read(preferencesProvider.notifier).setDialogBlur(v),
         ),
-    ],
-  );
+      ],
+    ),
+  ];
 }
 
-String _pageTransitionLabel(BuildContext context, PageTransitionStyle style) =>
-    switch (style) {
-      PageTransitionStyle.slideParallax => _shellMotionText(
-        context,
-        'shell_motion_ux_page_transition_slide_parallax',
-        '横向视差',
-        'Slide parallax',
-      ),
-      PageTransitionStyle.depthCard => _shellMotionText(
-        context,
-        'shell_motion_ux_page_transition_depth_card',
-        '景深卡片',
-        'Depth card',
-      ),
-      PageTransitionStyle.coverSlide => _shellMotionText(
-        context,
-        'shell_motion_ux_page_transition_cover_slide',
-        '静止覆盖',
-        'Cover slide',
-      ),
-      PageTransitionStyle.zoomFade => _shellMotionText(
-        context,
-        'shell_motion_ux_page_transition_zoom_fade',
-        '缩放淡入',
-        'Zoom & fade',
-      ),
-      PageTransitionStyle.none => _shellMotionText(
-        context,
-        'shell_motion_ux_page_transition_none',
-        '无动画',
-        'None',
-      ),
-    };
+// ── 转场与预测式返回辅助函数 ──────────────────────────────────────
 
-String _pageTransitionDesc(BuildContext context, PageTransitionStyle style) =>
-    switch (style) {
-      PageTransitionStyle.slideParallax => _shellMotionText(
-        context,
-        'shell_motion_ux_page_transition_slide_parallax_desc',
-        '右侧滑入，下层页面线性左移联动',
-        'Slide in from right with parallax shift on the page below',
-      ),
-      PageTransitionStyle.depthCard => _shellMotionText(
-        context,
-        'shell_motion_ux_page_transition_depth_card_desc',
-        '右侧滑入覆盖，下层微缩压暗呈现层次',
-        'Slide in over a subtly scaled and dimmed page below',
-      ),
-      PageTransitionStyle.coverSlide => _shellMotionText(
-        context,
-        'shell_motion_ux_page_transition_cover_slide_desc',
-        '右侧滑入覆盖，下层保持静止不裁切内容',
-        'Slide in over a stationary page without shifting its content',
-      ),
-      PageTransitionStyle.zoomFade => _shellMotionText(
-        context,
-        'shell_motion_ux_page_transition_zoom_fade_desc',
-        '原地缩放并渐显，拖动时线性缩放淡出',
-        'Scale and fade in place with linear gesture tracking',
-      ),
-      PageTransitionStyle.none => _shellMotionText(
-        context,
-        'shell_motion_ux_page_transition_none_desc',
-        '点击瞬间切换，全屏侧滑时仍保留跟手平移',
-        'Instant switch on tap while keeping swipe tracking',
-      ),
-    };
+String _pageTransitionLabel(
+  AppLocalizations l10n,
+  PageTransitionStyle style,
+) => switch (style) {
+  PageTransitionStyle.slideParallax =>
+    l10n.shellMotionUx_pageTransitionSlideParallax,
+  PageTransitionStyle.depthCard => l10n.shellMotionUx_pageTransitionDepthCard,
+  PageTransitionStyle.coverSlide => l10n.shellMotionUx_pageTransitionCoverSlide,
+  PageTransitionStyle.zoomFade => l10n.shellMotionUx_pageTransitionZoomFade,
+  PageTransitionStyle.none => l10n.shellMotionUx_pageTransitionNone,
+};
+
+String _pageTransitionDesc(
+  AppLocalizations l10n,
+  PageTransitionStyle style,
+) => switch (style) {
+  PageTransitionStyle.slideParallax =>
+    l10n.shellMotionUx_pageTransitionSlideParallaxDesc,
+  PageTransitionStyle.depthCard =>
+    l10n.shellMotionUx_pageTransitionDepthCardDesc,
+  PageTransitionStyle.coverSlide =>
+    l10n.shellMotionUx_pageTransitionCoverSlideDesc,
+  PageTransitionStyle.zoomFade => l10n.shellMotionUx_pageTransitionZoomFadeDesc,
+  PageTransitionStyle.none => l10n.shellMotionUx_pageTransitionNoneDesc,
+};
 
 String _predictiveBackModeLabel(
-  BuildContext context,
+  AppLocalizations l10n,
   PredictiveBackMode mode,
 ) => switch (mode) {
-  PredictiveBackMode.nativeCard => _shellMotionText(
-    context,
-    'shell_motion_ux_predictive_back_native_card',
-    '原生卡片',
-    'Native card',
-  ),
-  PredictiveBackMode.followTransition => _shellMotionText(
-    context,
-    'shell_motion_ux_predictive_back_follow_transition',
-    '跟随转场',
-    'Follow transition',
-  ),
-  PredictiveBackMode.off => _shellMotionText(
-    context,
-    'shell_motion_ux_predictive_back_off',
-    '关闭',
-    'Off',
-  ),
+  PredictiveBackMode.nativeCard => l10n.shellMotionUx_predictiveBackNativeCard,
+  PredictiveBackMode.followTransition =>
+    l10n.shellMotionUx_predictiveBackFollowTransition,
+  PredictiveBackMode.off => l10n.shellMotionUx_predictiveBackOff,
 };
 
 String _predictiveBackModeDesc(
-  BuildContext context,
+  AppLocalizations l10n,
   PredictiveBackMode mode,
 ) => switch (mode) {
-  PredictiveBackMode.nativeCard => _shellMotionText(
-    context,
-    'shell_motion_ux_predictive_back_native_card_desc',
-    '整页微缩圆角卡片并透出下层页面与暗幕',
-    'Shrink into a rounded card revealing the dimmed page underneath',
-  ),
-  PredictiveBackMode.followTransition => _shellMotionText(
-    context,
-    'shell_motion_ux_predictive_back_follow_transition_desc',
-    '边缘侧滑 1:1 线性跟手驱动当前所选的页面转场',
-    'Drive the selected page transition linearly with the edge gesture',
-  ),
-  PredictiveBackMode.off => _shellMotionText(
-    context,
-    'shell_motion_ux_predictive_back_off_desc',
-    '关闭应用内与退回桌面的预测预演，松手后直接返回',
-    'Disable in-app and back-to-home previews; pop directly on release',
-  ),
+  PredictiveBackMode.nativeCard =>
+    l10n.shellMotionUx_predictiveBackNativeCardDesc,
+  PredictiveBackMode.followTransition =>
+    l10n.shellMotionUx_predictiveBackFollowTransitionDesc,
+  PredictiveBackMode.off => l10n.shellMotionUx_predictiveBackOffDesc,
 };
 
 Future<void> _showPageTransitionDialog(
@@ -682,22 +778,16 @@ Future<void> _showPageTransitionDialog(
   WidgetRef ref,
 ) async {
   final current = ref.read(preferencesProvider).pageTransitionStyle;
+  final l10n = context.l10n;
   final selected = await showAppDialog<PageTransitionStyle>(
     context: context,
     builder: (ctx) => SimpleDialog(
-      title: Text(
-        _shellMotionText(
-          ctx,
-          'shell_motion_ux_page_transition',
-          '页面转场风格',
-          'Page transition',
-        ),
-      ),
+      title: Text(l10n.shellMotionUx_pageTransition),
       children: [
         for (final option in PageTransitionStyle.values)
           ListTile(
-            title: Text(_pageTransitionLabel(ctx, option)),
-            subtitle: Text(_pageTransitionDesc(ctx, option)),
+            title: Text(_pageTransitionLabel(l10n, option)),
+            subtitle: Text(_pageTransitionDesc(l10n, option)),
             trailing: option == current
                 ? Icon(Symbols.check_rounded, color: ctx.emphasis.accent)
                 : null,
@@ -718,22 +808,16 @@ Future<void> _showPredictiveBackModeDialog(
   WidgetRef ref,
 ) async {
   final current = ref.read(preferencesProvider).predictiveBackMode;
+  final l10n = context.l10n;
   final selected = await showAppDialog<PredictiveBackMode>(
     context: context,
     builder: (ctx) => SimpleDialog(
-      title: Text(
-        _shellMotionText(
-          ctx,
-          'shell_motion_ux_predictive_back',
-          '预测式返回模式',
-          'Predictive back',
-        ),
-      ),
+      title: Text(l10n.shellMotionUx_predictiveBack),
       children: [
         for (final option in PredictiveBackMode.values)
           ListTile(
-            title: Text(_predictiveBackModeLabel(ctx, option)),
-            subtitle: Text(_predictiveBackModeDesc(ctx, option)),
+            title: Text(_predictiveBackModeLabel(l10n, option)),
+            subtitle: Text(_predictiveBackModeDesc(l10n, option)),
             trailing: option == current
                 ? Icon(Symbols.check_rounded, color: ctx.emphasis.accent)
                 : null,
@@ -749,373 +833,373 @@ Future<void> _showPredictiveBackModeDialog(
   }
 }
 
-Widget _buildThemeModeBuilder(BuildContext context, WidgetRef ref) {
-  final themeState = ref.watch(themeProvider);
-  final currentMode = themeState.mode;
-  final effectiveSeed = themeState.useDynamicColor
-      ? (themeState.dynamicPrimary ?? themeState.seedColor)
-      : themeState.seedColor;
-  final theme = Theme.of(context);
-  final l10n = context.l10n;
+// ── 屏幕帧率选择器（仅 Android）────────────────────────────────
 
-  final variant = themeState.schemeVariant;
-  final lightScheme = ColorScheme.fromSeed(
-    seedColor: effectiveSeed,
-    brightness: Brightness.light,
-    dynamicSchemeVariant: variant,
-  );
-  final darkScheme = ColorScheme.fromSeed(
-    seedColor: effectiveSeed,
-    brightness: Brightness.dark,
-    dynamicSchemeVariant: variant,
-  );
-
-  final modes = [
-    (ThemeMode.system, Symbols.auto_mode_rounded, l10n.appearance_modeAuto, null),
-    (
-      ThemeMode.light,
-      Symbols.light_mode_rounded,
-      l10n.appearance_modeLight,
-      lightScheme,
-    ),
-    (
-      ThemeMode.dark,
-      Symbols.dark_mode_rounded,
-      l10n.appearance_modeDark,
-      darkScheme,
-    ),
-  ];
-
-  return Align(
-    alignment: Alignment.centerLeft,
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 400),
-      child: Row(
-        children: [
-          for (int i = 0; i < modes.length; i++) ...[
-            if (i > 0) const SizedBox(width: 12),
-            Expanded(
-              child: _ThemeModeCard(
-                mode: modes[i].$1,
-                icon: modes[i].$2,
-                label: modes[i].$3,
-                previewScheme: modes[i].$4,
-                lightScheme: lightScheme,
-                darkScheme: darkScheme,
-                isSelected: modes[i].$1 == currentMode,
-                currentTheme: theme,
-                onTap: () => ref
-                    .read(themeProvider.notifier)
-                    .setThemeMode(modes[i].$1),
-              ),
-            ),
-          ],
-        ],
-      ),
-    ),
-  );
-}
-
-Widget _buildAppIconBuilder(BuildContext context, WidgetRef ref) {
-  final iconState = ref.watch(appIconProvider);
-  final theme = Theme.of(context);
-  final isDark = theme.brightness == Brightness.dark;
-
-  return Padding(
-    padding: const EdgeInsets.all(16),
-    child: Row(
-      children: [
-        _buildIconOption(
-          context,
-          ref,
-          style: AppIconStyle.classic,
-          label: context.l10n.appearance_iconClassic,
-          assetPath: isDark
-              ? 'assets/images/icon_default_dark_preview.png'
-              : 'assets/images/icon_default_preview.png',
-          isSelected: iconState.currentStyle == AppIconStyle.classic,
-          isChanging: iconState.isChanging,
-          theme: theme,
-        ),
-        const SizedBox(width: 20),
-        _buildIconOption(
-          context,
-          ref,
-          style: AppIconStyle.modern,
-          label: context.l10n.appearance_iconModern,
-          assetPath: isDark
-              ? 'assets/images/icon_modern_preview.png'
-              : 'assets/images/icon_modern_light_preview.png',
-          isSelected: iconState.currentStyle == AppIconStyle.modern,
-          isChanging: iconState.isChanging,
-          theme: theme,
-        ),
-      ],
-    ),
-  );
-}
-
-// ── 语言选择器辅助函数 ───────────────────────────────────────────
-
-void _showLanguagePicker(
-  BuildContext context,
-  WidgetRef ref,
-  Locale? currentLocale,
-) {
-  final l10n = context.l10n;
-  final options = <(String, Locale?)>[
-    (l10n.appearance_languageSystem, null),
-    (l10n.appearance_languageZhCN, const Locale('zh', 'CN')),
-    (l10n.appearance_languageZhTW, const Locale('zh', 'TW')),
-    (l10n.appearance_languageZhHK, const Locale('zh', 'HK')),
-    (l10n.appearance_languageEn, const Locale('en', 'US')),
-  ];
-
-  showAppBottomSheet<void>(
+Future<void> _showDisplayModeSheet(BuildContext context, WidgetRef ref) async {
+  await showAppBottomSheet<void>(
     context: context,
     showDragHandle: true,
-    builder: (sheetContext) {
-      return SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final (label, locale) in options)
-              ListTile(
-                title: Text(label),
-                trailing: _localeKey(locale) == _localeKey(currentLocale)
-                    ? Icon(
-                        Symbols.check_rounded,
-                        color: Theme.of(sheetContext).colorScheme.primary,
-                      )
-                    : null,
-                onTap: () {
-                  ref.read(localeProvider.notifier).setLocale(locale);
-                  final effectiveLocale =
-                      locale ??
-                      WidgetsBinding.instance.platformDispatcher.locale;
-                  AiL10n.configureLocale(effectiveLocale);
-                  Navigator.pop(sheetContext);
-                },
-              ),
-          ],
-        ),
-      );
-    },
+    isScrollControlled: true,
+    builder: (sheetContext) => const _DisplayModeSheetBody(),
   );
 }
 
-String _localeLabel(AppLocalizations l10n, Locale? locale) {
-  if (locale == null) return l10n.appearance_languageSystem;
-  switch ('${locale.languageCode}_${locale.countryCode}') {
-    case 'zh_CN':
-      return l10n.appearance_languageZhCN;
-    case 'zh_TW':
-      return l10n.appearance_languageZhTW;
-    case 'zh_HK':
-      return l10n.appearance_languageZhHK;
-    case 'en_US':
-      return l10n.appearance_languageEn;
-    default:
-      return l10n.appearance_languageSystem;
+class _DisplayModeSheetBody extends ConsumerStatefulWidget {
+  const _DisplayModeSheetBody();
+
+  @override
+  ConsumerState<_DisplayModeSheetBody> createState() =>
+      _DisplayModeSheetBodyState();
+}
+
+class _DisplayModeSheetBodyState extends ConsumerState<_DisplayModeSheetBody> {
+  late Future<_DisplayModeData> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _load();
+  }
+
+  Future<_DisplayModeData> _load() async {
+    final modes = await FlutterDisplayMode.supported;
+    final active = await FlutterDisplayMode.active;
+    return _DisplayModeData(modes: modes, active: active);
+  }
+
+  Future<void> _apply(
+    int rate,
+    List<DisplayMode> modes,
+    DisplayMode active,
+  ) async {
+    await ref.read(_displayModeRefreshRateProvider.notifier).setRate(rate);
+    try {
+      if (rate == 0) {
+        await FlutterDisplayMode.setPreferredMode(DisplayMode.auto);
+      } else {
+        final matches = modes
+            .where((m) => m.refreshRate.round() == rate)
+            .toList();
+        if (matches.isNotEmpty) {
+          final picked = matches.firstWhere(
+            (m) => m.width == active.width && m.height == active.height,
+            orElse: () => matches.first,
+          );
+          await FlutterDisplayMode.setPreferredMode(picked);
+        }
+      }
+    } catch (e) {
+      debugPrint('[DisplayMode] 切换刷新率失败: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+
+    return SafeArea(
+      child: FutureBuilder<_DisplayModeData>(
+        future: _future,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const SizedBox(
+              height: 200,
+              child: Center(child: LoadingSpinner()),
+            );
+          }
+          if (snapshot.hasError || snapshot.data == null) {
+            return Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                snapshot.error?.toString() ?? 'unknown error',
+                style: theme.textTheme.bodyMedium,
+              ),
+            );
+          }
+
+          final data = snapshot.data!;
+          final currentRate = ref.watch(_displayModeRefreshRateProvider);
+
+          final uniqueRates = <int>{};
+          for (final m in data.modes) {
+            final rate = m.refreshRate.round();
+            if (rate > 0) uniqueRates.add(rate);
+          }
+          final sortedRates = uniqueRates.toList()
+            ..sort((a, b) => b.compareTo(a));
+
+          final activeRate = data.active.refreshRate.round();
+
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                child: Text(
+                  _uxText(
+                    context,
+                    'settings_export_ux_appearance_display_mode',
+                    '屏幕帧率',
+                    'Display refresh rate',
+                  ),
+                  style: theme.textTheme.titleMedium,
+                ),
+              ),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(context).size.height * 0.5,
+                ),
+                child: SingleChildScrollView(
+                  child: RadioGroup<int>(
+                    groupValue: currentRate,
+                    onChanged: (value) async {
+                      if (value == null) return;
+                      await _apply(value, data.modes, data.active);
+                    },
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        RadioListTile<int>(
+                          value: 0,
+                          title: Text(
+                            _uxText(
+                              context,
+                              'settings_export_ux_appearance_display_mode_auto',
+                              '自动',
+                              'Auto',
+                            ),
+                          ),
+                        ),
+                        for (final rate in sortedRates)
+                          RadioListTile<int>(
+                            value: rate,
+                            title: Text(
+                              rate == activeRate
+                                  ? '${rate}Hz  ·  [${l10n.appearance_languageSystem}]'
+                                  : '${rate}Hz',
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                child: Text(
+                  _uxText(
+                    context,
+                    'settings_export_ux_appearance_display_mode_restart_hint',
+                    '部分设备需重启应用后生效',
+                    'May require app restart on some devices',
+                  ),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.outline,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
   }
 }
 
-String _localeKey(Locale? locale) {
-  if (locale == null) return 'system';
-  return locale.countryCode != null
-      ? '${locale.languageCode}_${locale.countryCode}'
-      : locale.languageCode;
+class _DisplayModeData {
+  final List<DisplayMode> modes;
+  final DisplayMode active;
+
+  _DisplayModeData({required this.modes, required this.active});
 }
 
-// ── 应用图标辅助函数 ──────────────────────────────────────────────
+// ── 应用图标选择卡片 ─────────────────────────────────────────────
 
-Widget _buildIconOption(
-  BuildContext context,
-  WidgetRef ref, {
-  required AppIconStyle style,
-  required String label,
-  required String assetPath,
-  required bool isSelected,
-  required bool isChanging,
-  required ThemeData theme,
-}) {
-  return GestureDetector(
-    onTap: isChanging
-        ? null
-        : () async {
-            final l10n = context.l10n;
-            final success = await ref
-                .read(appIconProvider.notifier)
-                .setIconStyle(style);
-            if (!success) {
-              ToastService.showError(l10n.appearance_switchIconFailed);
-            }
-          },
-    child: Column(
-      children: [
-        AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          width: 72,
-          height: 72,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: isSelected
-                  ? theme.colorScheme.primary
-                  : Colors.transparent,
-              width: 2.5,
-            ),
-            boxShadow: isSelected
-                ? [
-                    BoxShadow(
-                      color: theme.colorScheme.primary.withValues(alpha: 0.3),
-                      blurRadius: 8,
-                      spreadRadius: 1,
-                    ),
-                  ]
-                : null,
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(14),
-            child: Stack(
-              children: [
-                Image.asset(
-                  assetPath,
-                  width: 72,
-                  height: 72,
-                  fit: BoxFit.cover,
-                ),
-                if (isChanging && isSelected)
-                  Container(
-                    width: 72,
-                    height: 72,
-                    color: Colors.black26,
-                    child: const Center(
-                      child: SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          label,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: isSelected
-                ? theme.colorScheme.primary
-                : theme.colorScheme.onSurfaceVariant,
-            fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-          ),
-        ),
-      ],
-    ),
-  );
+/// 图标设计稿背景：细网格 + 中心十字线 + keyline 参考形状（圆 / 圆角方），
+/// 模拟 icon 设计工具的规格线稿。
+class _IconKeylinePainter extends CustomPainter {
+  final Color backgroundColor;
+  final Color gridColor;
+  final Color accentColor;
+
+  _IconKeylinePainter({
+    required this.backgroundColor,
+    required this.gridColor,
+    required this.accentColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint();
+
+    // 底色
+    paint.color = backgroundColor;
+    canvas.drawRect(Offset.zero & size, paint);
+
+    final center = Offset(size.width / 2, size.height / 2);
+
+    // ── 细网格 ──
+    paint
+      ..color = gridColor.withValues(alpha: 0.08)
+      ..strokeWidth = 0.5
+      ..style = PaintingStyle.stroke;
+    const step = 8.0;
+    for (double x = center.dx % step; x < size.width; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
+    }
+    for (double y = center.dy % step; y < size.height; y += step) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+    }
+
+    // ── 中心十字线 ──
+    paint.color = accentColor.withValues(alpha: 0.25);
+    canvas.drawLine(
+      Offset(center.dx, 0),
+      Offset(center.dx, size.height),
+      paint,
+    );
+    canvas.drawLine(Offset(0, center.dy), Offset(size.width, center.dy), paint);
+
+    // ── keyline 参考形状（略大于图标，露出图标四周）──
+    paint
+      ..color = accentColor.withValues(alpha: 0.35)
+      ..strokeWidth = 1;
+    canvas.drawCircle(center, 27, paint);
+    canvas.drawRSuperellipse(
+      RSuperellipse.fromRectAndRadius(
+        Rect.fromCenter(center: center, width: 54, height: 54),
+        UiShapes.current.radius(12),
+      ),
+      paint,
+    );
+
+    // ── 四角对角短线 ──
+    paint.color = accentColor.withValues(alpha: 0.2);
+    const d = 19.0;
+    const len = 6.0;
+    for (final (sx, sy) in [(-1, -1), (1, -1), (-1, 1), (1, 1)]) {
+      final from = center + Offset(sx * d, sy * d);
+      final to = center + Offset(sx * (d + len), sy * (d + len));
+      canvas.drawLine(from, to, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _IconKeylinePainter oldDelegate) {
+    return oldDelegate.backgroundColor != backgroundColor ||
+        oldDelegate.gridColor != gridColor ||
+        oldDelegate.accentColor != accentColor;
+  }
 }
 
-/// 主题模式选择卡片
-///
-/// 顶部绘制一个迷你 "屏幕" 模拟该模式下的配色，
-/// 底部显示图标和文字，选中态高亮边框 + 勾选角标。
-class _ThemeModeCard extends StatelessWidget {
-  final ThemeMode mode;
-  final IconData icon;
+/// 复用统一选择卡，保留网格线稿和完整的启动器图标预览。
+class _AppIconCard extends StatelessWidget {
   final String label;
-
-  /// 该模式对应的配色方案，system 模式为 null（需同时展示 light + dark）
-  final ColorScheme? previewScheme;
-  final ColorScheme lightScheme;
-  final ColorScheme darkScheme;
+  final String assetPath;
   final bool isSelected;
-  final ThemeData currentTheme;
-  final VoidCallback onTap;
+  final bool isChanging;
+  final FutureOr<void> Function() onTap;
 
-  const _ThemeModeCard({
-    required this.mode,
-    required this.icon,
+  const _AppIconCard({
     required this.label,
-    required this.previewScheme,
-    required this.lightScheme,
-    required this.darkScheme,
+    required this.assetPath,
     required this.isSelected,
-    required this.currentTheme,
+    required this.isChanging,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final cs = currentTheme.colorScheme;
+    final cs = Theme.of(context).colorScheme;
 
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 250),
-        curve: Curves.easeOutCubic,
-        decoration: BoxDecoration(
-          color: isSelected
-              ? cs.secondaryContainer.withValues(alpha: 0.5)
-              : cs.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: isSelected
-                ? cs.primary
-                : cs.outlineVariant.withValues(alpha: 0.3),
-            width: isSelected ? 2 : 1,
-          ),
-        ),
-        child: Column(
-          children: [
-            // 迷你屏幕预览
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
-              child: _buildPreview(),
-            ),
-            const SizedBox(height: 8),
-            // 图标 + 文字
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    icon,
-                    size: 14,
-                    color: isSelected ? cs.primary : cs.onSurfaceVariant,
+    return _AppearanceChoiceCard(
+      label: label,
+      selected: isSelected,
+      onTap: isChanging ? null : onTap,
+      preview: ClipRSuperellipse(
+        borderRadius: context.shapes.borderRadius(10),
+        child: SizedBox(
+          height: 80,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              CustomPaint(
+                painter: _IconKeylinePainter(
+                  backgroundColor: cs.surfaceContainerHighest.withValues(
+                    alpha: 0.35,
                   ),
-                  const SizedBox(width: 4),
-                  Text(
-                    label,
-                    style: currentTheme.textTheme.labelSmall?.copyWith(
-                      color: isSelected ? cs.primary : cs.onSurfaceVariant,
-                      fontWeight: isSelected
-                          ? FontWeight.w600
-                          : FontWeight.normal,
-                    ),
-                  ),
-                ],
+                  gridColor: cs.outline,
+                  accentColor: isSelected ? cs.primary : cs.outline,
+                ),
               ),
-            ),
-          ],
+              Center(
+                child: ClipOval(
+                  child: Image.asset(
+                    assetPath,
+                    width: 52,
+                    height: 52,
+                    fit: BoxFit.contain,
+                  ),
+                ),
+              ),
+              if (isChanging && isSelected)
+                Container(
+                  color: Colors.black26,
+                  child: const Center(
+                    child: LoadingSpinner(size: 24, color: Colors.white),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
   }
+}
 
-  /// 绘制迷你屏幕预览
+// ══════════════════════════════════════════════════════════════════
+// 主题模式卡片（浅色/深色/跟随系统）
+// ══════════════════════════════════════════════════════════════════
+
+class _ThemeModeCard extends StatelessWidget {
+  final ThemeMode mode;
+  final String label;
+  final ColorScheme? previewScheme;
+  final ColorScheme lightScheme;
+  final ColorScheme darkScheme;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  const _ThemeModeCard({
+    required this.mode,
+    required this.label,
+    required this.previewScheme,
+    required this.lightScheme,
+    required this.darkScheme,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) => _AppearanceChoiceCard(
+    label: label,
+    labelIcon: switch (mode) {
+      ThemeMode.system => Symbols.auto_mode_rounded,
+      ThemeMode.light => Symbols.light_mode_rounded,
+      ThemeMode.dark => Symbols.dark_mode_rounded,
+    },
+    preview: _buildPreview(),
+    selected: isSelected,
+    onTap: onTap,
+  );
+
   Widget _buildPreview() {
     if (mode == ThemeMode.system) {
-      // 跟随系统：同一个屏幕，左半亮色右半暗色
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(10),
+      return ClipRSuperellipse(
+        borderRadius: UiShapes.current.borderRadius(10),
         child: SizedBox(
-          height: 64,
+          height: 56,
           child: CustomPaint(
             painter: _SplitThemePreviewPainter(
               lightScheme: lightScheme,
@@ -1127,13 +1211,12 @@ class _ThemeModeCard extends StatelessWidget {
       );
     }
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(10),
-      child: SizedBox(height: 64, child: _buildMiniScreen(previewScheme!)),
+    return ClipRSuperellipse(
+      borderRadius: UiShapes.current.borderRadius(10),
+      child: SizedBox(height: 56, child: _buildMiniScreen(previewScheme!)),
     );
   }
 
-  /// 单个迷你屏幕：模拟 app bar + 内容行
   Widget _buildMiniScreen(ColorScheme scheme) {
     return Container(
       color: scheme.surface,
@@ -1141,12 +1224,13 @@ class _ThemeModeCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 模拟 app bar
           Container(
             height: 10,
-            decoration: BoxDecoration(
+            decoration: ShapeDecoration(
               color: scheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(3),
+              shape: RoundedSuperellipseBorder(
+                borderRadius: UiShapes.current.borderRadius(3),
+              ),
             ),
             child: Row(
               children: [
@@ -1154,29 +1238,31 @@ class _ThemeModeCard extends StatelessWidget {
                 Container(
                   width: 16,
                   height: 5,
-                  decoration: BoxDecoration(
+                  decoration: ShapeDecoration(
                     color: scheme.onSurface.withValues(alpha: 0.6),
-                    borderRadius: BorderRadius.circular(2),
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: UiShapes.current.borderRadius(2),
+                    ),
                   ),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 3),
-          // 模拟内容行
           _buildContentLine(scheme, 0.7),
           const SizedBox(height: 2),
           _buildContentLine(scheme, 0.5),
-          const SizedBox(height: 2),
-          // 模拟按钮
+          const Spacer(),
           Align(
             alignment: Alignment.centerRight,
             child: Container(
               width: 14,
               height: 6,
-              decoration: BoxDecoration(
+              decoration: ShapeDecoration(
                 color: scheme.primary,
-                borderRadius: BorderRadius.circular(3),
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: UiShapes.current.borderRadius(3),
+                ),
               ),
             ),
           ),
@@ -1190,9 +1276,11 @@ class _ThemeModeCard extends StatelessWidget {
       widthFactor: widthFactor,
       child: Container(
         height: 4,
-        decoration: BoxDecoration(
+        decoration: ShapeDecoration(
           color: scheme.onSurface.withValues(alpha: 0.15),
-          borderRadius: BorderRadius.circular(2),
+          shape: RoundedSuperellipseBorder(
+            borderRadius: UiShapes.current.borderRadius(2),
+          ),
         ),
       ),
     );
@@ -1215,15 +1303,13 @@ class _SplitThemePreviewPainter extends CustomPainter {
     final midX = size.width / 2;
     final paint = Paint();
 
-    // ── 背景：左亮右暗 ──
     paint.color = lightScheme.surface;
     canvas.drawRect(Rect.fromLTRB(0, 0, midX, size.height), paint);
     paint.color = darkScheme.surface;
     canvas.drawRect(Rect.fromLTRB(midX, 0, size.width, size.height), paint);
 
-    final pad = 4.0;
+    const pad = 4.0;
 
-    // ── app bar 背景条 ──
     _drawSplitRRect(
       canvas,
       size,
@@ -1233,7 +1319,6 @@ class _SplitThemePreviewPainter extends CustomPainter {
       darkColor: darkScheme.surfaceContainerHighest,
     );
 
-    // ── app bar 标题 ──
     _drawSplitRRect(
       canvas,
       size,
@@ -1243,8 +1328,7 @@ class _SplitThemePreviewPainter extends CustomPainter {
       darkColor: darkScheme.onSurface.withValues(alpha: 0.6),
     );
 
-    // ── 内容行 1 ──
-    final y1 = pad + 13.0;
+    const y1 = pad + 13.0;
     _drawSplitRRect(
       canvas,
       size,
@@ -1254,8 +1338,7 @@ class _SplitThemePreviewPainter extends CustomPainter {
       darkColor: darkScheme.onSurface.withValues(alpha: 0.15),
     );
 
-    // ── 内容行 2 ──
-    final y2 = y1 + 6;
+    const y2 = y1 + 6;
     _drawSplitRRect(
       canvas,
       size,
@@ -1265,10 +1348,9 @@ class _SplitThemePreviewPainter extends CustomPainter {
       darkColor: darkScheme.onSurface.withValues(alpha: 0.15),
     );
 
-    // ── 按钮 ──
-    final btnW = 14.0;
-    final btnH = 6.0;
-    final btnY = y2 + 8;
+    const btnW = 14.0;
+    const btnH = 6.0;
+    final btnY = size.height - pad - btnH;
     _drawSplitRRect(
       canvas,
       size,
@@ -1278,15 +1360,12 @@ class _SplitThemePreviewPainter extends CustomPainter {
       darkColor: darkScheme.primary,
     );
 
-    // ── 中线分隔（半透明细线，暗示分界）──
     paint
       ..color = lightScheme.outline.withValues(alpha: 0.1)
       ..strokeWidth = 0.5;
     canvas.drawLine(Offset(midX, 0), Offset(midX, size.height), paint);
   }
 
-  /// 绘制一个跨越亮暗分界的圆角矩形，
-  /// 左半用 lightColor，右半用 darkColor。
   void _drawSplitRRect(
     Canvas canvas,
     Size size, {
@@ -1296,21 +1375,22 @@ class _SplitThemePreviewPainter extends CustomPainter {
     required Color darkColor,
   }) {
     final midX = size.width / 2;
-    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
+    final rrect = RSuperellipse.fromRectAndRadius(
+      rect,
+      Radius.circular(radius),
+    );
     final paint = Paint();
 
-    // 左半（亮色）
     canvas.save();
     canvas.clipRect(Rect.fromLTRB(0, 0, midX, size.height));
     paint.color = lightColor;
-    canvas.drawRRect(rrect, paint);
+    canvas.drawRSuperellipse(rrect, paint);
     canvas.restore();
 
-    // 右半（暗色）
     canvas.save();
     canvas.clipRect(Rect.fromLTRB(midX, 0, size.width, size.height));
     paint.color = darkColor;
-    canvas.drawRRect(rrect, paint);
+    canvas.drawRSuperellipse(rrect, paint);
     canvas.restore();
   }
 
@@ -1322,18 +1402,512 @@ class _SplitThemePreviewPainter extends CustomPainter {
 }
 
 // ══════════════════════════════════════════════════════════════════
+// 自定义背景：背景图开关 + 背景图/遮罩/实时模糊控制
+// ══════════════════════════════════════════════════════════════════
+
+@visibleForTesting
+class BackgroundSection extends ConsumerStatefulWidget {
+  const BackgroundSection({
+    super.key,
+    this.fileExistsChecker,
+    this.importFromGallery,
+  });
+
+  @visibleForTesting
+  final Future<bool> Function(String path)? fileExistsChecker;
+
+  @visibleForTesting
+  final Future<String?> Function()? importFromGallery;
+
+  @override
+  ConsumerState<BackgroundSection> createState() => _BackgroundSectionState();
+}
+
+class _BackgroundSectionState extends ConsumerState<BackgroundSection> {
+  bool _changing = false;
+
+  Future<String?> _pickFromGallery() async {
+    if (widget.importFromGallery != null) {
+      return widget.importFromGallery!();
+    }
+    try {
+      final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
+      return picked?.path;
+    } catch (e) {
+      ToastService.showError(e.toString());
+      return null;
+    }
+  }
+
+  Future<void> _onTransparentChanged(bool value) async {
+    if (_changing) return;
+    setState(() => _changing = true);
+    try {
+      final notifier = ref.read(appBackgroundProvider.notifier);
+      if (!value) {
+        AppBackgroundLayer.clearCache();
+        await notifier.clearImage();
+        return;
+      }
+      final path = await _pickFromGallery();
+      if (path == null || !mounted) return;
+      AppBackgroundLayer.clearCache();
+      await notifier.setImageFromFile(path);
+    } finally {
+      if (mounted) setState(() => _changing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final bg = ref.watch(appBackgroundProvider);
+    final enabled = bg.hasImage;
+
+    return Material(
+      color: cs.surfaceContainerLow,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedSuperellipseBorder(
+        borderRadius: context.shapes.borderRadius(16),
+      ),
+      child: Column(
+        children: [
+          M3eSwitchListTile(
+            secondary: Icon(
+              Symbols.wallpaper_rounded,
+              color: enabled ? context.emphasis.selected : cs.onSurfaceVariant,
+            ),
+            title: Text(
+              _uxText(
+                context,
+                'settings_export_ux_appearance_show_background',
+                '显示背景图',
+                'Show background image',
+              ),
+            ),
+            subtitle: Text(
+              _uxText(
+                context,
+                'settings_export_ux_appearance_show_background_desc',
+                '背景图显示在话题列表和正文下方，可调整遮罩与模糊以保证阅读清晰',
+                'Show the background image beneath topic lists and posts. Adjust the overlay and blur for comfortable reading',
+              ),
+            ),
+            value: enabled,
+            onChanged: _changing
+                ? null
+                : (v) {
+                    HapticFeedback.selectionClick();
+                    _onTransparentChanged(v);
+                  },
+          ),
+          if (enabled)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: _BackgroundControls(
+                fileExistsChecker: widget.fileExistsChecker,
+                importFromGallery: _pickFromGallery,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 透明模式的背景控制：换图、遮罩透明度（明暗分开记忆 + 实时预览）、背景模糊（拖动实时预览 + 松手防抖烘焙）。
+class _BackgroundControls extends ConsumerStatefulWidget {
+  const _BackgroundControls({
+    this.fileExistsChecker,
+    required this.importFromGallery,
+  });
+
+  final Future<bool> Function(String path)? fileExistsChecker;
+  final Future<String?> Function() importFromGallery;
+
+  @override
+  ConsumerState<_BackgroundControls> createState() =>
+      _BackgroundControlsState();
+}
+
+class _BackgroundControlsState extends ConsumerState<_BackgroundControls> {
+  Timer? _blurReleaseDebounce;
+  Timer? _blurTapCommitDebounce;
+  Timer? _scrimTapDebounce;
+  bool _isDraggingBlur = false;
+  bool _isDraggingScrim = false;
+  double? _draggingBlurSigma;
+  double? _draggingScrim;
+
+  @override
+  void dispose() {
+    _blurReleaseDebounce?.cancel();
+    _blurTapCommitDebounce?.cancel();
+    _scrimTapDebounce?.cancel();
+    AppBackgroundLayer.previewBlurSigmaNotifier.value = null;
+    AppBackgroundLayer.previewScrimLightNotifier.value = null;
+    AppBackgroundLayer.previewScrimDarkNotifier.value = null;
+    AppBackgroundLayer.adjustingNotifier.value = false;
+    super.dispose();
+  }
+
+  Future<void> _changeImage() async {
+    final path = await widget.importFromGallery();
+    if (path == null || !mounted) return;
+    AppBackgroundLayer.clearCache();
+    await ref.read(appBackgroundProvider.notifier).setImageFromFile(path);
+  }
+
+  void _commitScrim(Brightness brightness, double v) {
+    final notifier = ref.read(appBackgroundProvider.notifier);
+    if (brightness == Brightness.light) {
+      unawaited(notifier.setScrimLight(v));
+      AppBackgroundLayer.previewScrimLightNotifier.value = null;
+    } else {
+      unawaited(notifier.setScrimDark(v));
+      AppBackgroundLayer.previewScrimDarkNotifier.value = null;
+    }
+  }
+
+  void _setPreviewScrim(Brightness brightness, double v) {
+    if (brightness == Brightness.light) {
+      AppBackgroundLayer.previewScrimLightNotifier.value = v;
+    } else {
+      AppBackgroundLayer.previewScrimDarkNotifier.value = v;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final l10n = context.l10n;
+    final background = ref.watch(appBackgroundProvider);
+    final bgNotifier = ref.read(appBackgroundProvider.notifier);
+    final brightness = theme.brightness;
+    final displayScrim = _draggingScrim ?? background.scrimFor(brightness);
+    final displayBlur = _draggingBlurSigma ?? background.blurSigma;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        BackgroundImagePreviewRow(
+          imagePath: background.imagePath,
+          onChangeImage: _changeImage,
+          fileExistsChecker: widget.fileExistsChecker,
+        ),
+        const SizedBox(height: 8),
+        _SliderRow(
+          icon: Symbols.opacity_rounded,
+          label:
+              '${_uxText(context, 'settings_export_ux_appearance_bg_scrim', '遮罩透明度', 'Mask opacity')} · '
+              '${brightness == Brightness.dark ? l10n.appearance_modeDark : l10n.appearance_modeLight}',
+          value: displayScrim,
+          max: 1,
+          onChangeStart: (_) {
+            _scrimTapDebounce?.cancel();
+            _isDraggingScrim = true;
+          },
+          onChanged: (v) {
+            setState(() => _draggingScrim = v);
+            _setPreviewScrim(brightness, v);
+            if (!_isDraggingScrim) {
+              _scrimTapDebounce?.cancel();
+              _scrimTapDebounce = Timer(const Duration(milliseconds: 160), () {
+                _commitScrim(brightness, v);
+                if (mounted) setState(() => _draggingScrim = null);
+              });
+            }
+          },
+          onChangeEnd: (v) {
+            _isDraggingScrim = false;
+            _scrimTapDebounce?.cancel();
+            _commitScrim(brightness, v);
+            setState(() => _draggingScrim = null);
+          },
+        ),
+        _SliderRow(
+          icon: Symbols.blur_on_rounded,
+          label: l10n.settingsExportUx_bgBlurSigma,
+          value: displayBlur,
+          max: AppBackground.maxBlurSigma,
+          onChangeStart: (_) {
+            _blurReleaseDebounce?.cancel();
+            _blurTapCommitDebounce?.cancel();
+            _isDraggingBlur = true;
+            AppBackgroundLayer.adjustingNotifier.value = true;
+          },
+          onChanged: (v) {
+            setState(() => _draggingBlurSigma = v);
+            AppBackgroundLayer.previewBlurSigmaNotifier.value = v;
+            if (!_isDraggingBlur) {
+              AppBackgroundLayer.adjustingNotifier.value = true;
+              _blurTapCommitDebounce?.cancel();
+              _blurTapCommitDebounce = Timer(
+                const Duration(milliseconds: 200),
+                () {
+                  unawaited(bgNotifier.setBlurSigma(v));
+                  AppBackgroundLayer.previewBlurSigmaNotifier.value = null;
+                  AppBackgroundLayer.adjustingNotifier.value = false;
+                  if (mounted) setState(() => _draggingBlurSigma = null);
+                },
+              );
+            }
+          },
+          onChangeEnd: (v) {
+            _isDraggingBlur = false;
+            _blurTapCommitDebounce?.cancel();
+            unawaited(bgNotifier.setBlurSigma(v));
+            AppBackgroundLayer.previewBlurSigmaNotifier.value = null;
+            setState(() => _draggingBlurSigma = null);
+            _blurReleaseDebounce?.cancel();
+            _blurReleaseDebounce = Timer(
+              const Duration(milliseconds: 120),
+              () {
+                if (!_isDraggingBlur) {
+                  AppBackgroundLayer.adjustingNotifier.value = false;
+                }
+              },
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+/// 背景图预览行：异步检查本地文件是否存在（带请求代次防快速切换竞态），
+/// 避免在 build() 期间执行同步磁盘 I/O，并对缩略图按展示尺寸下采样解码。
+@visibleForTesting
+class BackgroundImagePreviewRow extends StatefulWidget {
+  const BackgroundImagePreviewRow({
+    super.key,
+    required this.imagePath,
+    required this.onChangeImage,
+    this.fileExistsChecker,
+  });
+
+  final String? imagePath;
+  final VoidCallback onChangeImage;
+
+  @visibleForTesting
+  final Future<bool> Function(String path)? fileExistsChecker;
+
+  @override
+  State<BackgroundImagePreviewRow> createState() =>
+      _BackgroundImagePreviewRowState();
+}
+
+class _BackgroundImagePreviewRowState extends State<BackgroundImagePreviewRow> {
+  static const double _previewLogicalSize = 56;
+
+  int _checkEpoch = 0;
+  String? _checkedPath;
+  bool? _imageExists;
+  String? _confirmedExistingPath;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleExistsCheck(widget.imagePath);
+  }
+
+  @override
+  void didUpdateWidget(BackgroundImagePreviewRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.imagePath != widget.imagePath ||
+        oldWidget.fileExistsChecker != widget.fileExistsChecker) {
+      _scheduleExistsCheck(widget.imagePath);
+    }
+  }
+
+  void _scheduleExistsCheck(String? path) {
+    final epoch = ++_checkEpoch;
+    _checkedPath = path;
+    if (path == null || path.isEmpty) {
+      _imageExists = false;
+      _confirmedExistingPath = null;
+      return;
+    }
+    _imageExists = null;
+    final checker = widget.fileExistsChecker;
+    final future = checker != null ? checker(path) : File(path).exists();
+    unawaited(
+      future.then(
+        (exists) {
+          if (!mounted || epoch != _checkEpoch || _checkedPath != path) {
+            return;
+          }
+          final nextConfirmed = exists ? path : null;
+          if (_imageExists == exists &&
+              _confirmedExistingPath == nextConfirmed) {
+            return;
+          }
+          setState(() {
+            _imageExists = exists;
+            _confirmedExistingPath = nextConfirmed;
+          });
+        },
+        onError: (_) {
+          if (!mounted || epoch != _checkEpoch || _checkedPath != path) {
+            return;
+          }
+          if (_imageExists == false && _confirmedExistingPath == null) return;
+          setState(() {
+            _imageExists = false;
+            _confirmedExistingPath = null;
+          });
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final l10n = context.l10n;
+    final isMissing = _imageExists == false;
+    final displayPath = isMissing ? null : _confirmedExistingPath;
+    final imageFile = (displayPath != null && displayPath.isNotEmpty)
+        ? File(displayPath)
+        : null;
+    final targetExtent =
+        (_previewLogicalSize * MediaQuery.devicePixelRatioOf(context))
+            .round()
+            .clamp(56, 512);
+
+    return Row(
+      children: [
+        ClipRSuperellipse(
+          borderRadius: context.shapes.borderRadius(10),
+          child: SizedBox(
+            width: _previewLogicalSize,
+            height: _previewLogicalSize,
+            child: imageFile != null
+                ? Image(
+                    image: ResizeImage(
+                      FileImage(imageFile),
+                      width: targetExtent,
+                    ),
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                    errorBuilder: (_, _, _) => ColoredBox(
+                      color: cs.surfaceContainerHighest,
+                      child: Icon(
+                        Symbols.broken_image_rounded,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  )
+                : ColoredBox(
+                    color: cs.surfaceContainerHighest,
+                    child: isMissing
+                        ? Icon(
+                            Symbols.broken_image_rounded,
+                            color: cs.onSurfaceVariant,
+                          )
+                        : null,
+                  ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            isMissing
+                ? _uxText(
+                    context,
+                    'settings_export_ux_appearance_bg_missing',
+                    '图片不可用，点按右侧重新选择',
+                    'Image unavailable, tap to choose again',
+                  )
+                : l10n.settingsExportUx_bgImage,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: isMissing ? cs.error : cs.onSurface,
+            ),
+          ),
+        ),
+        TextButton(
+          onPressed: widget.onChangeImage,
+          child: Text(
+            _uxText(
+              context,
+              'settings_export_ux_appearance_bg_change',
+              '更换图片',
+              'Change image',
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SliderRow extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final double value;
+  final double max;
+  final ValueChanged<double>? onChangeStart;
+  final ValueChanged<double> onChanged;
+  final ValueChanged<double>? onChangeEnd;
+
+  const _SliderRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.max,
+    this.onChangeStart,
+    required this.onChanged,
+    this.onChangeEnd,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 20, color: cs.onSurfaceVariant),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(label, style: Theme.of(context).textTheme.bodyMedium),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              max == 1 ? '${(value * 100).round()}%' : value.toStringAsFixed(0),
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+          ],
+        ),
+        Slider(
+          value: value.clamp(0.0, max),
+          max: max,
+          label: max == 1
+              ? '${(value * 100).round()}%'
+              : value.toStringAsFixed(0),
+          onChangeStart: onChangeStart,
+          onChanged: onChanged,
+          onChangeEnd: onChangeEnd,
+        ),
+      ],
+    );
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════
 // 主题色选择器
 // ══════════════════════════════════════════════════════════════════
 
 class _ThemeColorSection extends ConsumerStatefulWidget {
-  const _ThemeColorSection();
+  const _ThemeColorSection({super.key});
 
   @override
   ConsumerState<_ThemeColorSection> createState() => _ThemeColorSectionState();
 }
 
 class _ThemeColorSectionState extends ConsumerState<_ThemeColorSection> {
-  Color? _removableColor;
   final ScrollController _variantScrollCtrl = ScrollController();
   bool _didInitialScroll = false;
 
@@ -1351,7 +1925,6 @@ class _ThemeColorSectionState extends ConsumerState<_ThemeColorSection> {
     final targetOffset = index * (itemW + gap);
     final viewport = _variantScrollCtrl.position.viewportDimension;
     final maxScroll = _variantScrollCtrl.position.maxScrollExtent;
-    // 尽量让选中项居中显示
     final centered = (targetOffset - (viewport - itemW) / 2).clamp(
       0.0,
       maxScroll,
@@ -1369,14 +1942,21 @@ class _ThemeColorSectionState extends ConsumerState<_ThemeColorSection> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final isDynamic = themeState.useDynamicColor;
+    final activePaletteId = !isDynamic
+        ? AppPalettes.bySeed(themeState.seedColor)?.id
+        : null;
+    final isCustom = !isDynamic && activePaletteId == null;
     final currentColor = themeState.seedColor;
     final variant = themeState.schemeVariant;
     final customColors = themeState.customColors;
     final dynamicPrimary = themeState.dynamicPrimary;
+    final notifier = ref.read(themeProvider.notifier);
 
-    final effectiveSeed = isDynamic
-        ? (dynamicPrimary ?? cs.primary)
-        : currentColor;
+    Color primaryOf(Color seed) => SeedColorScheme.from(
+      seedColor: seed,
+      variant: variant,
+      brightness: theme.brightness,
+    ).primary;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1401,7 +1981,6 @@ class _ThemeColorSectionState extends ConsumerState<_ThemeColorSection> {
             blendMode: BlendMode.dstIn,
             child: LayoutBuilder(
               builder: (context, constraints) {
-                // 首次构建后自动滚动到选中项
                 if (!_didInitialScroll) {
                   _didInitialScroll = true;
                   WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1413,17 +1992,16 @@ class _ThemeColorSectionState extends ConsumerState<_ThemeColorSection> {
                   scrollDirection: Axis.horizontal,
                   itemCount: DynamicSchemeVariant.values.length,
                   separatorBuilder: (_, _) => const SizedBox(width: 10),
-                  // 右侧额外留白让渐隐效果下最后一项完整可见
                   padding: const EdgeInsets.only(right: 48),
                   itemBuilder: (context, index) {
                     final v = DynamicSchemeVariant.values[index];
                     return _VariantChip(
                       variant: v,
-                      seedColor: effectiveSeed,
+                      seedColor: themeState.effectiveSeedColor,
                       isSelected: v == variant,
                       label: _variantLabel(context, v),
                       onTap: () {
-                        ref.read(themeProvider.notifier).setSchemeVariant(v);
+                        notifier.setSchemeVariant(v);
                         _scrollToSelectedVariant(v);
                       },
                     );
@@ -1435,356 +2013,40 @@ class _ThemeColorSectionState extends ConsumerState<_ThemeColorSection> {
         ),
         const SizedBox(height: 24),
 
-        // ── 颜色网格 ──
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final maxWidth = constraints.maxWidth;
-            final columns = (maxWidth / 88).floor().clamp(3, 6);
-            const spacing = 14.0;
-            final itemWidth = (maxWidth - (columns - 1) * spacing) / columns;
-
-            return Wrap(
-              spacing: spacing,
-              runSpacing: spacing,
-              children: [
-                // 动态色
-                _ColorSwatchCard(
-                  size: itemWidth,
-                  isSelected: isDynamic,
-                  isDynamic: true,
-                  dynamicPrimary: dynamicPrimary,
-                  variant: variant,
-                  onTap: () {
-                    setState(() => _removableColor = null);
-                    ref.read(themeProvider.notifier).setUseDynamicColor(true);
-                  },
-                ),
-                // 预设色
-                for (final color in ThemeNotifier.presetColors)
-                  _ColorSwatchCard(
-                    size: itemWidth,
-                    seedColor: color,
-                    isSelected:
-                        !isDynamic &&
-                        color.toARGB32() == currentColor.toARGB32(),
-                    variant: variant,
-                    onTap: () {
-                      setState(() => _removableColor = null);
-                      ref.read(themeProvider.notifier).setSeedColor(color);
-                    },
-                  ),
-                // 自定义色
-                for (final color in customColors)
-                  SizedBox(
-                    width: itemWidth,
-                    height: itemWidth,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      clipBehavior: Clip.none,
-                      children: [
-                        _ColorSwatchCard(
-                          size: itemWidth,
-                          seedColor: color,
-                          isSelected:
-                              !isDynamic &&
-                              color.toARGB32() == currentColor.toARGB32(),
-                          variant: variant,
-                          onTap: () {
-                            setState(() => _removableColor = null);
-                            ref
-                                .read(themeProvider.notifier)
-                                .setSeedColor(color);
-                          },
-                          onLongPress: () =>
-                              setState(() => _removableColor = color),
-                        ),
-                        if (_removableColor?.toARGB32() == color.toARGB32())
-                          Container(
-                            decoration: BoxDecoration(
-                              color: Colors.black45,
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                            child: IconButton.filledTonal(
-                              onPressed: () {
-                                ref
-                                    .read(themeProvider.notifier)
-                                    .removeCustomColor(color);
-                                setState(() => _removableColor = null);
-                              },
-                              iconSize: 28,
-                              icon: Icon(
-                                Symbols.delete_rounded,
-                                color: cs.primary,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                // 添加按钮
-                if (_removableColor == null)
-                  SizedBox(
-                    width: itemWidth,
-                    height: itemWidth,
-                    child: Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: IconButton.filledTonal(
-                        onPressed: () => _showColorPicker(context),
-                        iconSize: 28,
-                        icon: Icon(Symbols.add_rounded, color: cs.primary),
-                      ),
-                    ),
-                  ),
-              ],
-            );
-          },
+        // ── 强调色 ──
+        _AccentPanel(
+          children: [
+            _AccentDot(
+              color: primaryOf(dynamicPrimary ?? cs.primary),
+              tooltip: context.l10n.appearance_modeAuto,
+              systemBadge: true,
+              selected: isDynamic,
+              onTap: () => notifier.setUseDynamicColor(true),
+            ),
+            for (final palette in AppPalettes.builtins)
+              _AccentDot(
+                color: primaryOf(palette.seedColor),
+                tooltip: _paletteLabel(context, palette.id),
+                selected: activePaletteId == palette.id,
+                onTap: () => notifier.setSeedColor(palette.seedColor),
+              ),
+            for (final color in customColors)
+              _AccentDot(
+                color: primaryOf(color),
+                tooltip: context.l10n.themeGallery_customAccent,
+                selected:
+                    isCustom && color.toARGB32() == currentColor.toARGB32(),
+                onTap: () => notifier.setSeedColor(color),
+                onEdit: () => _editCustomColor(context, ref, color),
+                onDelete: () => notifier.removeCustomColor(color),
+              ),
+            _AccentAddButton(
+              tooltip: context.l10n.themeGallery_customAccent,
+              onTap: () => _addCustomColor(context, ref),
+            ),
+          ],
         ),
       ],
-    );
-  }
-
-  // ── 自定义取色弹框 ──
-
-  void _showColorPicker(BuildContext context) {
-    double hue = 0;
-    double saturation = 0.8;
-    double value = 0.9;
-    final hexController = TextEditingController(text: 'E57373');
-
-    void syncHex() {
-      final color = HSVColor.fromAHSV(1.0, hue, saturation, value).toColor();
-      hexController.text = color
-          .toARGB32()
-          .toRadixString(16)
-          .substring(2)
-          .toUpperCase();
-    }
-
-    syncHex();
-
-    showAppBottomSheet<Color>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (sheetContext) {
-        return StatefulBuilder(
-          builder: (context, setSheetState) {
-            final color = HSVColor.fromAHSV(
-              1.0,
-              hue,
-              saturation,
-              value,
-            ).toColor();
-            final variant = ref.read(themeProvider).schemeVariant;
-            final scheme = ColorScheme.fromSeed(
-              seedColor: color,
-              dynamicSchemeVariant: variant,
-              brightness: Theme.of(context).brightness,
-            );
-
-            return SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // 配色预览 + HEX
-                    Row(
-                      children: [
-                        // 迷你色卡（与网格色卡完全一致的比例和样式）
-                        Container(
-                          width: 60,
-                          height: 60,
-                          clipBehavior: Clip.antiAlias,
-                          decoration: BoxDecoration(
-                            color: scheme.surfaceContainerLow,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: scheme.primary, width: 2),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Expanded(
-                                flex: 7,
-                                child: ColoredBox(color: scheme.primary),
-                              ),
-                              Expanded(
-                                flex: 3,
-                                child: Center(
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      _miniDot(scheme.primary),
-                                      const SizedBox(width: 5),
-                                      _miniDot(scheme.secondary),
-                                      const SizedBox(width: 5),
-                                      _miniDot(scheme.tertiary),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              // HEX 输入
-                              Row(
-                                children: [
-                                  Text(
-                                    '#',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .titleMedium
-                                        ?.copyWith(
-                                          fontWeight: FontWeight.w600,
-                                          color: Theme.of(
-                                            context,
-                                          ).colorScheme.onSurfaceVariant,
-                                        ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Expanded(
-                                    child: TextField(
-                                      controller: hexController,
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .titleMedium
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w600,
-                                            fontFamily: 'monospace',
-                                          ),
-                                      decoration: const InputDecoration(
-                                        isDense: true,
-                                        border: InputBorder.none,
-                                        contentPadding: EdgeInsets.zero,
-                                      ),
-                                      onSubmitted: (hex) {
-                                        final parsed = int.tryParse(
-                                          'FF$hex',
-                                          radix: 16,
-                                        );
-                                        if (parsed != null) {
-                                          final c = Color(parsed);
-                                          final hsv = HSVColor.fromColor(c);
-                                          setSheetState(() {
-                                            hue = hsv.hue;
-                                            saturation = hsv.saturation;
-                                            value = hsv.value;
-                                          });
-                                        }
-                                      },
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'H:${hue.round()}\u00B0  '
-                                'S:${(saturation * 100).round()}%  '
-                                'B:${(value * 100).round()}%',
-                                style: Theme.of(context).textTheme.bodySmall
-                                    ?.copyWith(
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.onSurfaceVariant,
-                                    ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 24),
-
-                    // 色相条
-                    _HueBar(
-                      hue: hue,
-                      onChanged: (h) {
-                        setSheetState(() => hue = h);
-                        syncHex();
-                      },
-                    ),
-                    const SizedBox(height: 16),
-
-                    // 饱和度
-                    _GradientSlider(
-                      label: 'S',
-                      value: saturation,
-                      thumbColor: HSVColor.fromAHSV(
-                        1,
-                        hue,
-                        saturation,
-                        1,
-                      ).toColor(),
-                      gradientColors: [
-                        HSVColor.fromAHSV(1, hue, 0, value).toColor(),
-                        HSVColor.fromAHSV(1, hue, 1, value).toColor(),
-                      ],
-                      onChanged: (s) {
-                        setSheetState(() => saturation = s);
-                        syncHex();
-                      },
-                    ),
-                    const SizedBox(height: 12),
-
-                    // 明度
-                    _GradientSlider(
-                      label: 'B',
-                      value: value,
-                      thumbColor: HSVColor.fromAHSV(
-                        1,
-                        hue,
-                        saturation,
-                        value,
-                      ).toColor(),
-                      gradientColors: [
-                        HSVColor.fromAHSV(1, hue, saturation, 0).toColor(),
-                        HSVColor.fromAHSV(1, hue, saturation, 1).toColor(),
-                      ],
-                      onChanged: (v) {
-                        setSheetState(() => value = v);
-                        syncHex();
-                      },
-                    ),
-                    const SizedBox(height: 24),
-
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton(
-                        onPressed: () => Navigator.pop(sheetContext, color),
-                        child: Text(context.l10n.common_confirm),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
-    ).then((color) {
-      if (color != null) {
-        ref.read(themeProvider.notifier).addCustomColor(color);
-        ref.read(themeProvider.notifier).setSeedColor(color);
-      }
-      // 延迟释放 controller，等待退场动画结束
-      // （.then 在 didPop 时触发，此时退场动画仍在进行，
-      //  主题重建会导致弹窗中的 TextField 重建并访问 controller）
-      Future.delayed(const Duration(milliseconds: 350), () {
-        hexController.dispose();
-      });
-    });
-  }
-
-  static Widget _miniDot(Color color) {
-    return Container(
-      width: 8,
-      height: 8,
-      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
     );
   }
 
@@ -1802,6 +2064,290 @@ class _ThemeColorSectionState extends ConsumerState<_ThemeColorSection> {
       DynamicSchemeVariant.fruitSalad => l10n.schemeVariant_fruitSalad,
     };
   }
+}
+
+// ── 自定义取色弹框（返回所选颜色，用途由调用方决定）──
+
+Future<Color?> _showSeedColorPicker(
+  BuildContext context,
+  WidgetRef ref, {
+  Color? initial,
+}) {
+  final start = initial == null ? null : HSVColor.fromColor(initial);
+  double hue = start?.hue ?? 0;
+  double saturation = start?.saturation ?? 0.8;
+  double value = start?.value ?? 0.9;
+  final hexController = TextEditingController(text: 'E57373');
+
+  void syncHex() {
+    final color = HSVColor.fromAHSV(1.0, hue, saturation, value).toColor();
+    hexController.text = color
+        .toARGB32()
+        .toRadixString(16)
+        .substring(2)
+        .toUpperCase();
+  }
+
+  syncHex();
+
+  return showAppBottomSheet<Color>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (sheetContext) {
+      return StatefulBuilder(
+        builder: (context, setSheetState) {
+          final color = HSVColor.fromAHSV(
+            1.0,
+            hue,
+            saturation,
+            value,
+          ).toColor();
+          final variant = ref.read(themeProvider).schemeVariant;
+          final scheme = ColorScheme.fromSeed(
+            seedColor: color,
+            dynamicSchemeVariant: variant,
+            brightness: Theme.of(context).brightness,
+          );
+
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 60,
+                        height: 60,
+                        clipBehavior: Clip.antiAlias,
+                        decoration: ShapeDecoration(
+                          color: scheme.surfaceContainerLow,
+                          shape: RoundedSuperellipseBorder(
+                            borderRadius: context.shapes.borderRadius(16),
+                            side: BorderSide(color: scheme.primary, width: 2),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              flex: 7,
+                              child: ColoredBox(color: scheme.primary),
+                            ),
+                            Expanded(
+                              flex: 3,
+                              child: Center(
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _miniDot(scheme.primary),
+                                    const SizedBox(width: 5),
+                                    _miniDot(scheme.secondary),
+                                    const SizedBox(width: 5),
+                                    _miniDot(scheme.tertiary),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Text(
+                                  '#',
+                                  style: Theme.of(context).textTheme.titleMedium
+                                      ?.copyWith(
+                                        fontWeight: FontWeight.w500,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                      ),
+                                ),
+                                const SizedBox(width: 4),
+                                Expanded(
+                                  child: TextField(
+                                    controller: hexController,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleMedium
+                                        ?.copyWith(
+                                          fontWeight: FontWeight.w500,
+                                          fontFamily: 'monospace',
+                                        ),
+                                    decoration: const InputDecoration(
+                                      isDense: true,
+                                      contentPadding: EdgeInsets.zero,
+                                    ).withoutBorder(),
+                                    onSubmitted: (hex) {
+                                      final parsed = int.tryParse(
+                                        'FF$hex',
+                                        radix: 16,
+                                      );
+                                      if (parsed != null) {
+                                        final c = Color(parsed);
+                                        final hsv = HSVColor.fromColor(c);
+                                        setSheetState(() {
+                                          hue = hsv.hue;
+                                          saturation = hsv.saturation;
+                                          value = hsv.value;
+                                        });
+                                      }
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'H:${hue.round()}\u00B0  '
+                              'S:${(saturation * 100).round()}%  '
+                              'B:${(value * 100).round()}%',
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                  ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+                  _HueBar(
+                    hue: hue,
+                    onChanged: (h) {
+                      setSheetState(() => hue = h);
+                      syncHex();
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  _GradientSlider(
+                    label: 'S',
+                    value: saturation,
+                    thumbColor: HSVColor.fromAHSV(
+                      1,
+                      hue,
+                      saturation,
+                      1,
+                    ).toColor(),
+                    gradientColors: [
+                      HSVColor.fromAHSV(1, hue, 0, value).toColor(),
+                      HSVColor.fromAHSV(1, hue, 1, value).toColor(),
+                    ],
+                    onChanged: (s) {
+                      setSheetState(() => saturation = s);
+                      syncHex();
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  _GradientSlider(
+                    label: 'B',
+                    value: value,
+                    thumbColor: HSVColor.fromAHSV(
+                      1,
+                      hue,
+                      saturation,
+                      value,
+                    ).toColor(),
+                    gradientColors: [
+                      HSVColor.fromAHSV(1, hue, saturation, 0).toColor(),
+                      HSVColor.fromAHSV(1, hue, saturation, 1).toColor(),
+                    ],
+                    onChanged: (v) {
+                      setSheetState(() => value = v);
+                      syncHex();
+                    },
+                  ),
+                  const SizedBox(height: 24),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: () => Navigator.pop(sheetContext, color),
+                      child: Text(context.l10n.common_confirm),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    },
+  ).whenComplete(() {
+    Future.delayed(const Duration(milliseconds: 350), () {
+      hexController.dispose();
+    });
+  });
+}
+
+Widget _miniDot(Color color) {
+  return Container(
+    width: 8,
+    height: 8,
+    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+  );
+}
+
+/// 调色板名字（色卡 tooltip 用）。
+String _paletteLabel(BuildContext context, String paletteId) {
+  final l10n = context.l10n;
+  return switch (paletteId) {
+    'default' => _uxText(
+      context,
+      'settings_export_ux_appearance_color_default',
+      '默认',
+      'Default',
+    ),
+    'ocean' => _uxText(
+      context,
+      'settings_export_ux_appearance_color_ocean',
+      '海洋',
+      'Ocean',
+    ),
+    'sakura' => _uxText(
+      context,
+      'settings_export_ux_appearance_color_sakura',
+      '樱花',
+      'Sakura',
+    ),
+    'spring' => _uxText(
+      context,
+      'settings_export_ux_appearance_color_spring',
+      '春',
+      'Spring',
+    ),
+    'autumn' => _uxText(
+      context,
+      'settings_export_ux_appearance_color_autumn',
+      '秋',
+      'Autumn',
+    ),
+    'purple' => l10n.appearance_colorPurple,
+    'green' => l10n.appearance_colorGreen,
+    'orange' => l10n.appearance_colorOrange,
+    'pink' => l10n.appearance_colorPink,
+    'teal' => l10n.appearance_colorTeal,
+    'red' => l10n.appearance_colorRed,
+    'indigo' => l10n.appearance_colorIndigo,
+    'amber' => l10n.appearance_colorAmber,
+    'cyan' => _uxText(
+      context,
+      'settings_export_ux_appearance_color_cyan',
+      '湖蓝',
+      'Cyan',
+    ),
+    _ => paletteId,
+  };
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -1826,37 +2372,42 @@ class _VariantChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final scheme = ColorScheme.fromSeed(
+    final scheme = SeedColorScheme.from(
       seedColor: seedColor,
-      dynamicSchemeVariant: variant,
+      variant: variant,
       brightness: Theme.of(context).brightness,
     );
 
-    return GestureDetector(
+    return _AppearancePressSurface(
+      shape: RoundedSuperellipseBorder(
+        borderRadius: context.shapes.borderRadius(12),
+      ),
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
         width: 96,
         clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
+        decoration: ShapeDecoration(
           color: scheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(12),
+          shape: RoundedSuperellipseBorder(
+            borderRadius: context.shapes.borderRadius(12),
+          ),
         ),
-        foregroundDecoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isSelected
-                ? scheme.primary
-                : cs.outlineVariant.withValues(alpha: 0.3),
-            width: isSelected ? 1.5 : 1,
+        foregroundDecoration: ShapeDecoration(
+          shape: RoundedSuperellipseBorder(
+            borderRadius: context.shapes.borderRadius(12),
+            side: BorderSide(
+              color: isSelected
+                  ? scheme.primary
+                  : cs.outlineVariant.withValues(alpha: 0.3),
+              width: isSelected ? 1.5 : 1,
+            ),
           ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // primary 色块 — 填满剩余空间
             Expanded(child: ColoredBox(color: scheme.primary)),
-            // 配色圆点
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 5),
               child: Row(
@@ -1870,14 +2421,13 @@ class _VariantChip extends StatelessWidget {
                 ],
               ),
             ),
-            // 标签
             Padding(
               padding: const EdgeInsets.only(bottom: 5, left: 4, right: 4),
               child: Text(
                 label,
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   color: isSelected ? scheme.primary : cs.onSurfaceVariant,
-                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+                  fontWeight: isSelected ? FontWeight.w500 : FontWeight.normal,
                 ),
                 textAlign: TextAlign.center,
                 maxLines: 1,
@@ -1900,128 +2450,6 @@ class _VariantChip extends StatelessWidget {
 }
 
 // ══════════════════════════════════════════════════════════════════
-// 色卡（选色网格中的单张色卡，上方 primary 填充，下方 3 配色圆点）
-// ══════════════════════════════════════════════════════════════════
-
-class _ColorSwatchCard extends StatelessWidget {
-  final double size;
-  final Color? seedColor;
-  final bool isSelected;
-  final bool isDynamic;
-  final Color? dynamicPrimary;
-  final DynamicSchemeVariant variant;
-  final VoidCallback onTap;
-  final VoidCallback? onLongPress;
-
-  const _ColorSwatchCard({
-    required this.size,
-    this.seedColor,
-    required this.isSelected,
-    this.isDynamic = false,
-    this.dynamicPrimary,
-    required this.variant,
-    required this.onTap,
-    this.onLongPress,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final effectiveSeed = isDynamic
-        ? (dynamicPrimary ?? Theme.of(context).colorScheme.primary)
-        : seedColor!;
-    final tileScheme = ColorScheme.fromSeed(
-      seedColor: effectiveSeed,
-      dynamicSchemeVariant: variant,
-      brightness: Theme.of(context).brightness,
-    );
-
-    return GestureDetector(
-      onTap: onTap,
-      onLongPress: onLongPress,
-      onSecondaryTap: PlatformUtils.isDesktop ? onLongPress : null,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        width: size,
-        height: size,
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: tileScheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        foregroundDecoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: isSelected
-                ? tileScheme.primary
-                : tileScheme.outlineVariant.withValues(alpha: 0.3),
-            width: isSelected ? 2 : 1,
-          ),
-        ),
-        child: Column(
-          children: [
-            // 上方 ~70%: primary 色填充
-            Expanded(
-              flex: 7,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  ColoredBox(color: tileScheme.primary),
-                  if (isSelected)
-                    Container(
-                      color: Colors.black.withValues(alpha: 0.12),
-                      alignment: Alignment.center,
-                      child: Icon(
-                        Symbols.check_circle_rounded,
-                        color: tileScheme.onPrimary,
-                        size: 26,
-                      ),
-                    ),
-                  // 动态色标识（右上角）
-                  if (isDynamic)
-                    Positioned(
-                      top: 5,
-                      right: 5,
-                      child: Icon(
-                        Symbols.auto_awesome_rounded,
-                        size: 14,
-                        color: tileScheme.onPrimary.withValues(alpha: 0.85),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            // 下方 ~30%: 配色圆点（所有色卡样式统一）
-            Expanded(
-              flex: 3,
-              child: Center(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _colorDot(tileScheme.primary),
-                    const SizedBox(width: 5),
-                    _colorDot(tileScheme.secondary),
-                    const SizedBox(width: 5),
-                    _colorDot(tileScheme.tertiary),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  static Widget _colorDot(Color color) {
-    return Container(
-      width: 8,
-      height: 8,
-      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-    );
-  }
-}
-
-// ══════════════════════════════════════════════════════════════════
 // 色相条（彩虹渐变 + 滑块）
 // ══════════════════════════════════════════════════════════════════
 
@@ -2035,8 +2463,7 @@ class _HueBar extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       height: 36,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(18),
+      decoration: ShapeDecoration(
         gradient: const LinearGradient(
           colors: [
             Color(0xFFFF0000),
@@ -2047,6 +2474,9 @@ class _HueBar extends StatelessWidget {
             Color(0xFFFF00FF),
             Color(0xFFFF0000),
           ],
+        ),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: context.shapes.borderRadius(18),
         ),
       ),
       child: SliderTheme(
@@ -2087,7 +2517,6 @@ class _HueThumbShape extends SliderComponentShape {
     required Size sizeWithOverflow,
   }) {
     final canvas = context.canvas;
-    // 外圈白色描边
     canvas.drawCircle(
       center,
       14,
@@ -2097,7 +2526,6 @@ class _HueThumbShape extends SliderComponentShape {
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2),
     );
     canvas.drawCircle(center, 14, Paint()..color = Colors.white);
-    // 内圈填充色
     canvas.drawCircle(center, 11, Paint()..color = color);
   }
 }
@@ -2132,7 +2560,7 @@ class _GradientSlider extends StatelessWidget {
           child: Text(
             label,
             style: theme.textTheme.labelSmall?.copyWith(
-              fontWeight: FontWeight.w600,
+              fontWeight: FontWeight.w500,
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
@@ -2141,9 +2569,11 @@ class _GradientSlider extends StatelessWidget {
         Expanded(
           child: Container(
             height: 28,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
+            decoration: ShapeDecoration(
               gradient: LinearGradient(colors: gradientColors),
+              shape: RoundedSuperellipseBorder(
+                borderRadius: context.shapes.borderRadius(14),
+              ),
             ),
             child: SliderTheme(
               data: SliderTheme.of(context).copyWith(
@@ -2161,7 +2591,7 @@ class _GradientSlider extends StatelessWidget {
           child: Text(
             '${(value * 100).round()}%',
             style: theme.textTheme.bodySmall?.copyWith(
-              fontWeight: FontWeight.w600,
+              fontWeight: FontWeight.w500,
               color: theme.colorScheme.primary,
             ),
             textAlign: TextAlign.end,

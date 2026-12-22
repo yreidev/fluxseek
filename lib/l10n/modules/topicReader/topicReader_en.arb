@@ -59,5 +59,9 @@
   "topicReader_shareOwnerBadge": "OP",
   "topicReader_shareFloorCountBadge": "{count} floors",
   "topicReader_scrubHint": "Drag horizontally to scrub floors",
-  "topicReader_barMenu": "More actions"
+  "topicReader_barMenu": "More actions",
+  "topicReader_blockUser": "Block user",
+  "topicReader_unblockUser": "Unblock user",
+  "topicReader_userBlocked": "Blocked @{username}",
+  "topicReader_userUnblocked": "Unblocked @{username}"
 }

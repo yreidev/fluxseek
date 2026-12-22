@@ -169,5 +169,14 @@
   "readerEditorUx_cryptoEmptyKey": "請輸入解密口令",
   "readerEditorUx_cryptoNoMatch": "未偵測到明顯的編碼或加密格式",
   "readerEditorUx_cryptoInputLabel": "原文",
-  "readerEditorUx_cryptoKeyLabel": "口令 / 金鑰"
+  "readerEditorUx_cryptoKeyLabel": "口令 / 金鑰",
+  "readerEditorUx_blockUser": "封鎖使用者",
+  "readerEditorUx_unblockUser": "取消封鎖",
+  "readerEditorUx_userBlockedBadge": "已封鎖",
+  "readerEditorUx_userBlockedSuccess": "已本機封鎖該使用者",
+  "readerEditorUx_userUnblockedSuccess": "已取消封鎖該使用者",
+  "readerEditorUx_viewCover": "檢視封面",
+  "readerEditorUx_toolsFormat": "格式",
+  "readerEditorUx_toolsInsert": "插入",
+  "readerEditorUx_toolsEditing": "編輯"
 }

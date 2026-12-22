@@ -169,5 +169,14 @@
   "readerEditorUx_cryptoEmptyKey": "请输入解密口令",
   "readerEditorUx_cryptoNoMatch": "未检测到明显的编码或加密格式",
   "readerEditorUx_cryptoInputLabel": "原文",
-  "readerEditorUx_cryptoKeyLabel": "口令 / 密钥"
+  "readerEditorUx_cryptoKeyLabel": "口令 / 密钥",
+  "readerEditorUx_blockUser": "屏蔽用户",
+  "readerEditorUx_unblockUser": "取消屏蔽",
+  "readerEditorUx_userBlockedBadge": "已屏蔽",
+  "readerEditorUx_userBlockedSuccess": "已本地屏蔽该用户",
+  "readerEditorUx_userUnblockedSuccess": "已取消屏蔽该用户",
+  "readerEditorUx_viewCover": "查看封面",
+  "readerEditorUx_toolsFormat": "格式",
+  "readerEditorUx_toolsInsert": "插入",
+  "readerEditorUx_toolsEditing": "编辑"
 }

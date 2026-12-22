@@ -135,5 +135,23 @@
     }
   },
   "topicReader_scrubHint": "左右拖动切换楼层",
-  "topicReader_barMenu": "更多操作"
+  "topicReader_barMenu": "更多操作",
+  "topicReader_blockUser": "屏蔽此人",
+  "topicReader_unblockUser": "取消屏蔽",
+  "topicReader_userBlocked": "已屏蔽 @{username}",
+  "@topicReader_userBlocked": {
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "topicReader_userUnblocked": "已取消屏蔽 @{username}",
+  "@topicReader_userUnblocked": {
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  }
 }

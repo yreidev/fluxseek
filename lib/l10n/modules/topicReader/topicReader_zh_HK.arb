@@ -59,5 +59,9 @@
   "topicReader_shareOwnerBadge": "樓主",
   "topicReader_shareFloorCountBadge": "共 {count} 樓",
   "topicReader_scrubHint": "左右拖動切換樓層",
-  "topicReader_barMenu": "更多操作"
+  "topicReader_barMenu": "更多操作",
+  "topicReader_blockUser": "屏蔽此人",
+  "topicReader_unblockUser": "取消屏蔽",
+  "topicReader_userBlocked": "已屏蔽 @{username}",
+  "topicReader_userUnblocked": "已取消屏蔽 @{username}"
 }

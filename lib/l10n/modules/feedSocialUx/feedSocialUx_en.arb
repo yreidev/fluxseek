@@ -50,5 +50,8 @@
   "feedSocialUx_jumpToPost": "Jump to post",
   "feedSocialUx_blockedHiddenCount": "Hidden {count} topics from blocked users",
   "feedSocialUx_blockedShow": "Show",
-  "feedSocialUx_blockedHide": "Hide"
+  "feedSocialUx_blockedHide": "Hide",
+  "feedSocialUx_filterHiddenCount": "{count} topics hidden",
+  "feedSocialUx_filterManage": "Manage",
+  "feedSocialUx_readLaterReadAt": "At #{postNumber}"
 }

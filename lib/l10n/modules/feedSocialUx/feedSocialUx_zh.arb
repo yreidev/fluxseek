@@ -78,5 +78,22 @@
     }
   },
   "feedSocialUx_blockedShow": "显示",
-  "feedSocialUx_blockedHide": "隐藏"
+  "feedSocialUx_blockedHide": "隐藏",
+  "feedSocialUx_filterHiddenCount": "已隐藏 {count} 条话题",
+  "@feedSocialUx_filterHiddenCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "feedSocialUx_filterManage": "管理",
+  "feedSocialUx_readLaterReadAt": "读到 #{postNumber}",
+  "@feedSocialUx_readLaterReadAt": {
+    "placeholders": {
+      "postNumber": {
+        "type": "int"
+      }
+    }
+  }
 }
