@@ -7,7 +7,6 @@ enum AppearanceSection {
   fonts({'fontBody', 'fontMono', 'fontSource'}),
   background({
     'customBackground',
-    'paperTexture',
     'pageTransition',
     'predictiveBackMode',
     'fullscreenSwipeBack',

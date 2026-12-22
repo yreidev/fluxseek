@@ -1,144 +1,71 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:common_ui/common_ui.dart' show PageBackgroundScope;
 import 'package:material_ui/material_ui.dart';
 
 import '../../theme/app_background.dart';
-import 'paper_texture.dart';
+import '../../theme/neutral_ramps.dart';
 
-class _BakedBlurCacheKey {
-  const _BakedBlurCacheKey({
-    required this.path,
-    required this.width,
-    required this.height,
-    required this.sigmaTenth,
-  });
-
-  final String path;
-  final int width;
-  final int height;
-  final int sigmaTenth;
-
-  @override
-  bool operator ==(Object other) =>
-      other is _BakedBlurCacheKey &&
-      other.path == path &&
-      other.width == width &&
-      other.height == height &&
-      other.sigmaTenth == sigmaTenth;
-
-  @override
-  int get hashCode => Object.hash(path, width, height, sigmaTenth);
-}
-
-/// 按尺寸与模糊半径索引的离线烘焙 `ui.Image` LRU 缓存（严格释放 GPU 纹理）。
-class _BakedBlurLruCache {
-  _BakedBlurLruCache();
-
-  static const int maxEntries = 4;
-  final LinkedHashMap<_BakedBlurCacheKey, ui.Image> _entries =
-      LinkedHashMap<_BakedBlurCacheKey, ui.Image>();
-
-  ui.Image? get(_BakedBlurCacheKey key) {
-    final existing = _entries.remove(key);
-    if (existing != null) {
-      _entries[key] = existing;
-    }
-    return existing;
-  }
-
-  void put(_BakedBlurCacheKey key, ui.Image image) {
-    final previous = _entries.remove(key);
-    if (previous != null && !identical(previous, image)) {
-      previous.dispose();
-    }
-    _entries[key] = image;
-    while (_entries.length > maxEntries) {
-      final oldestKey = _entries.keys.first;
-      final oldest = _entries.remove(oldestKey);
-      oldest?.dispose();
-    }
-  }
-
-  void clear() {
-    for (final image in _entries.values) {
-      image.dispose();
-    }
-    _entries.clear();
-  }
-}
-
-/// 应用背景渲染层（接线现有 [AppBackground] 数据模型）。
+/// 透明模式的页面背景：不透明底色 + 用户背景图 + 遮罩。
 ///
-/// 特性：
-/// - 拖动模糊滑块（[isAdjusting] = true 或 [adjustingNotifier] = true）时使用实时
-///   `ImageFiltered` 轻量预览，绝不逐帧读盘/离线烘焙；
-/// - 松手防抖稳定后，对静态图按目标尺寸离线烘焙一次到 LRU 缓存（严格 `ui.Image.dispose()`），
-///   降低常驻 GPU 开销；
-/// - GIF 动图始终保持实时绘制不断播；
-/// - 自动叠加明暗独立的 `scrimFor(brightness)` 遮罩，保证正文对比度；
-/// - 可选叠加 [PaperBackground] 纸张纹理。
+/// 每条普通页面路由独立承载，随页面一起转场，避免透出上一页内容。
+/// 图片固定不滚动，内容在其上滚动。
+///
+/// 遮罩颜色跟随亮度（浅色盖白、深色盖黑），透明度由用户调节且
+/// 明暗分开记忆——同一张图在两种亮度下都能调出可读性。
+///
+/// 模糊背景（`blurSigma > 0`）采用「拖动实时、静态共享」策略：
+/// - 参数连续变更期间（如拖动滑块）走实时 `ImageFiltered` 保证跟手；
+/// - 参数稳定后仅对确认单帧的静态图按**实际绘制尺寸**异步烘焙下采样预模糊
+///   `ui.Image`，同尺寸页面背景与全部整页 `PageBackdrop` 经 `RawImage` 共享复用，
+///   局部不同比例卡片按自身尺寸独立取景烘焙避免二次裁切跳变；
+/// - 多帧动图（GIF / APNG / WebP 等）保持实时 `ImageFiltered` 路径持续播放，
+///   避免切为静态纹理导致停播；
+/// - 缓存严格有界并采用引用计数管理，淘汰、换图或退出自定义背景时
+///   100% 显式释放旧 `ui.Image` 与中间 `ui.Picture`。
 class AppBackgroundLayer extends StatefulWidget {
-  const AppBackgroundLayer({
-    super.key,
-    required this.background,
-    required this.child,
-    this.isAdjusting = false,
-    this.enablePaperTexture = false,
-    this.paperOpacity = 0.55,
-  });
+  const AppBackgroundLayer({super.key, required this.background});
 
   final AppBackground background;
-  final Widget child;
 
-  /// 用户正在拖动模糊/遮罩滑块时设为 `true`，切换为实时模糊预览。
-  final bool isAdjusting;
+  static const Duration _defaultBakeDebounce = Duration(milliseconds: 120);
 
-  /// 是否额外叠加 256×256 程序化纸张纹理。
-  final bool enablePaperTexture;
-
-  final double paperOpacity;
-
-  /// 全局背景滑块拖动协调状态（外观设置页拖动滑块期间置 `true`，
-  /// 无需改写根部 `MainApp` 即可通知根部 `AppBackgroundLayer` 进入轻量实时预览）。
-  static final ValueNotifier<bool> adjustingNotifier = ValueNotifier<bool>(
-    false,
-  );
-
-  /// 拖动期间的实时模糊预览值（不写 SharedPreferences、不触发 MainApp 重建）。
-  static final ValueNotifier<double?> previewBlurSigmaNotifier =
-      ValueNotifier<double?>(null);
-
-  /// 拖动期间的浅色遮罩实时预览值。
-  static final ValueNotifier<double?> previewScrimLightNotifier =
-      ValueNotifier<double?>(null);
-
-  /// 拖动期间的深色遮罩实时预览值。
-  static final ValueNotifier<double?> previewScrimDarkNotifier =
-      ValueNotifier<double?>(null);
-
-  /// 清理进程级离线烘焙缓存（如更换或删除背景图后调用）。
-  static void clearCache() {
-    _sharedCache.clear();
-  }
-
-  static final _BakedBlurLruCache _sharedCache = _BakedBlurLruCache();
-
-  static int _debugBakeCount = 0;
-
+  /// 测试用：累计 [AppBackgroundLayer] build 次数。
   @visibleForTesting
-  static int get debugBakeCount => _debugBakeCount;
+  static int debugBuildCount = 0;
 
+  /// 测试用：累计执行预模糊离线烘焙（`Picture.toImage`）的次数。
   @visibleForTesting
-  static void resetDebugState() {
-    _debugBakeCount = 0;
-    adjustingNotifier.value = false;
-    previewBlurSigmaNotifier.value = null;
-    previewScrimLightNotifier.value = null;
-    previewScrimDarkNotifier.value = null;
+  static int debugBakeCount = 0;
+
+  /// 测试用：覆盖预模糊防抖时长（默认 120ms）。
+  @visibleForTesting
+  static Duration debugBakeDebounce = _defaultBakeDebounce;
+
+  /// 测试用：当前缓存中保留的预模糊条目数。
+  @visibleForTesting
+  static int get debugCacheEntryCount =>
+      _BlurredBackdropCache.instance.entryCount;
+
+  /// 测试用：读取当前缓存中的预模糊 `ui.Image` 列表（从最旧到最新）。
+  @visibleForTesting
+  static List<ui.Image> debugCachedImages() =>
+      _BlurredBackdropCache.instance.cachedImages;
+
+  /// 测试用：当前是否存在正在执行中的异步预模糊烘焙/单帧探测任务。
+  @visibleForTesting
+  static bool get debugHasPendingBakes =>
+      _BlurredBackdropCache.instance.hasPendingBakes;
+
+  /// 测试用：重置预模糊缓存并释放全部缓存纹理。
+  @visibleForTesting
+  static void debugResetCache() {
+    _BlurredBackdropCache.instance.reset();
+    debugBuildCount = 0;
+    debugBakeCount = 0;
+    debugBakeDebounce = _defaultBakeDebounce;
   }
 
   @override
@@ -146,399 +73,717 @@ class AppBackgroundLayer extends StatefulWidget {
 }
 
 class _AppBackgroundLayerState extends State<AppBackgroundLayer> {
-  static const Duration _defaultBakeDebounce = Duration(milliseconds: 120);
-
-  ui.Image? _bakedImage;
-  _BakedBlurCacheKey? _activeKey;
-  Size _lastSize = Size.zero;
-  Timer? _bakeDebounceTimer;
-  int _bakeGeneration = 0;
-  bool _lastEffectiveAdjusting = false;
-  String? _cachedFilePath;
-  FileImage? _cachedFileImage;
-
-  bool get _effectiveAdjusting =>
-      widget.isAdjusting || AppBackgroundLayer.adjustingNotifier.value;
-
-  double get _effectiveSigma =>
-      (AppBackgroundLayer.previewBlurSigmaNotifier.value ??
-              widget.background.blurSigma)
-          .clamp(0.0, AppBackground.maxBlurSigma);
-
-  double _effectiveScrimFor(Brightness brightness) {
-    final override = brightness == Brightness.light
-        ? AppBackgroundLayer.previewScrimLightNotifier.value
-        : AppBackgroundLayer.previewScrimDarkNotifier.value;
-    return (override ?? widget.background.scrimFor(brightness)).clamp(0.0, 1.0);
-  }
-
-  FileImage _resolveFileImage(String path) {
-    if (_cachedFilePath != path || _cachedFileImage == null) {
-      _cachedFilePath = path;
-      _cachedFileImage = FileImage(File(path));
-    }
-    return _cachedFileImage!;
-  }
-
-  bool _isGif(String path) => path.toLowerCase().endsWith('.gif');
+  Size _viewportSize = Size.zero;
+  Size? _layoutSize;
+  double _dpr = 1.0;
+  _BlurredBackdropKey? _key;
+  _BlurredBackdropEntry? _entry;
 
   @override
-  void initState() {
-    super.initState();
-    _lastEffectiveAdjusting = _effectiveAdjusting;
-    AppBackgroundLayer.adjustingNotifier.addListener(_onGlobalAdjustingChanged);
-    AppBackgroundLayer.previewBlurSigmaNotifier.addListener(_onPreviewChanged);
-    AppBackgroundLayer.previewScrimLightNotifier.addListener(_onPreviewChanged);
-    AppBackgroundLayer.previewScrimDarkNotifier.addListener(_onPreviewChanged);
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 仅订阅视口尺寸与像素比，避免软键盘动画修改 viewInsets 触发整页背景重建。
+    _viewportSize = MediaQuery.sizeOf(context);
+    _dpr = MediaQuery.devicePixelRatioOf(context);
+    final layoutSize = _layoutSize;
+    if (layoutSize != null && !layoutSize.isEmpty) {
+      _syncSubscription(layoutSize);
+    }
+  }
+
+  @override
+  void didUpdateWidget(AppBackgroundLayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.background.imagePath != widget.background.imagePath ||
+        oldWidget.background.blurSigma != widget.background.blurSigma) {
+      final layoutSize = _layoutSize;
+      if (layoutSize != null && !layoutSize.isEmpty) {
+        _syncSubscription(layoutSize);
+      } else {
+        _clearSubscription();
+      }
+    }
+  }
+
+  void _clearSubscription() {
+    final prevKey = _key;
+    final prevEntry = _entry;
+    _key = null;
+    _entry = null;
+    if (prevKey != null) {
+      _BlurredBackdropCache.instance.unsubscribe(
+        prevKey,
+        _handleSharedImageReady,
+        prevEntry,
+      );
+    }
+  }
+
+  void _syncSubscription(Size targetLogicalSize) {
+    final path = widget.background.imagePath;
+    final nextKey = (path == null || path.isEmpty)
+        ? null
+        : _BlurredBackdropKey.from(
+            imagePath: path,
+            blurSigma: widget.background.blurSigma,
+            targetLogicalSize: targetLogicalSize,
+            viewportSize: _viewportSize,
+            dpr: _dpr,
+          );
+    if (nextKey == _key) return;
+
+    final prevKey = _key;
+    final prevEntry = _entry;
+    _key = nextKey;
+
+    // 先订阅新 key 再注销旧 key，避免单实例切换参数时总订阅数短暂归零误清 LRU 缓存。
+    _BlurredBackdropEntry? nextEntry;
+    if (nextKey != null) {
+      nextEntry = _BlurredBackdropCache.instance.subscribe(
+        nextKey,
+        _handleSharedImageReady,
+      );
+    }
+    _entry = nextEntry;
+    if (prevKey != null) {
+      _BlurredBackdropCache.instance.unsubscribe(
+        prevKey,
+        _handleSharedImageReady,
+        prevEntry,
+      );
+    }
+  }
+
+  void _handleSharedImageReady() {
+    if (!mounted) return;
+    final key = _key;
+    if (key == null) return;
+    final ready = _BlurredBackdropCache.instance.retainEntry(key);
+    if (ready == null) return;
+    if (identical(ready, _entry)) {
+      ready.release();
+      return;
+    }
+    final old = _entry;
+    setState(() {
+      _entry = ready;
+    });
+    old?.release();
   }
 
   @override
   void dispose() {
-    _bakeDebounceTimer?.cancel();
-    AppBackgroundLayer.adjustingNotifier.removeListener(
-      _onGlobalAdjustingChanged,
-    );
-    AppBackgroundLayer.previewBlurSigmaNotifier.removeListener(
-      _onPreviewChanged,
-    );
-    AppBackgroundLayer.previewScrimLightNotifier.removeListener(
-      _onPreviewChanged,
-    );
-    AppBackgroundLayer.previewScrimDarkNotifier.removeListener(
-      _onPreviewChanged,
-    );
+    _clearSubscription();
     super.dispose();
-  }
-
-  void _onPreviewChanged() {
-    if (!mounted || !widget.background.hasImage) return;
-    setState(() {});
-  }
-
-  void _onGlobalAdjustingChanged() {
-    if (!mounted) return;
-    final adjusting = _effectiveAdjusting;
-    final wasAdjusting = _lastEffectiveAdjusting;
-    _lastEffectiveAdjusting = adjusting;
-
-    if (adjusting) {
-      _bakeDebounceTimer?.cancel();
-      _bakeGeneration++;
-      setState(() {});
-      return;
-    }
-
-    if (wasAdjusting && !_lastSize.isEmpty) {
-      _activeKey = null;
-      _bakedImage = null;
-      _bakeGeneration++;
-      final dpr = MediaQuery.devicePixelRatioOf(context);
-      _scheduleBakeDebounced(
-        _lastSize,
-        dpr,
-        delay: const Duration(milliseconds: 80),
-      );
-      setState(() {});
-    }
-  }
-
-  void _scheduleBakeDebounced(
-    Size size,
-    double dpr, {
-    Duration delay = _defaultBakeDebounce,
-  }) {
-    _bakeDebounceTimer?.cancel();
-    if (_effectiveAdjusting) return;
-
-    final key = _buildCacheKey(size, dpr);
-    if (key == null) return;
-
-    if (_activeKey == key && _bakedImage != null) return;
-    final cached = AppBackgroundLayer._sharedCache.get(key);
-    if (cached != null) {
-      _activeKey = key;
-      _bakedImage = cached;
-      return;
-    }
-
-    _bakeDebounceTimer = Timer(delay, () {
-      if (!mounted || _effectiveAdjusting) return;
-      _scheduleBake(size, dpr);
-    });
-  }
-
-  _BakedBlurCacheKey? _buildCacheKey(Size size, double dpr) {
-    final bg = widget.background;
-    final path = bg.imagePath;
-    final sigma = _effectiveSigma;
-    if (path == null ||
-        _effectiveAdjusting ||
-        sigma <= 0.1 ||
-        _isGif(path) ||
-        size.isEmpty) {
-      return null;
-    }
-    final targetWidth = (size.width * dpr).round().clamp(1, 2048);
-    final targetHeight = (size.height * dpr).round().clamp(1, 2048);
-    final sigmaTenth = (sigma * 10).round();
-    return _BakedBlurCacheKey(
-      path: path,
-      width: targetWidth,
-      height: targetHeight,
-      sigmaTenth: sigmaTenth,
-    );
-  }
-
-  void _scheduleBake(Size size, double dpr) {
-    final path = widget.background.imagePath;
-    final key = _buildCacheKey(size, dpr);
-    if (path == null || key == null) return;
-
-    if (_activeKey == key && _bakedImage != null) return;
-
-    final cached = AppBackgroundLayer._sharedCache.get(key);
-    if (cached != null) {
-      _activeKey = key;
-      _bakedImage = cached;
-      return;
-    }
-
-    _activeKey = key;
-    final generation = ++_bakeGeneration;
-    _bakeBlurredImage(
-      path: path,
-      targetWidth: key.width,
-      targetHeight: key.height,
-      sigma: (key.sigmaTenth / 10.0) * dpr,
-      key: key,
-      generation: generation,
-    );
-  }
-
-  Future<void> _bakeBlurredImage({
-    required String path,
-    required int targetWidth,
-    required int targetHeight,
-    required double sigma,
-    required _BakedBlurCacheKey key,
-    required int generation,
-  }) async {
-    AppBackgroundLayer._debugBakeCount++;
-    try {
-      final file = File(path);
-      if (!await file.exists()) return;
-      final bytes = await file.readAsBytes();
-      if (!mounted || _bakeGeneration != generation || _effectiveAdjusting) {
-        return;
-      }
-      final codec = await ui.instantiateImageCodec(
-        bytes,
-        targetWidth: targetWidth,
-      );
-      final ui.Image source;
-      try {
-        final frame = await codec.getNextFrame();
-        source = frame.image;
-      } finally {
-        codec.dispose();
-      }
-
-      try {
-        final recorder = ui.PictureRecorder();
-        final canvas = Canvas(recorder);
-        final dst = Rect.fromLTWH(
-          0,
-          0,
-          targetWidth.toDouble(),
-          targetHeight.toDouble(),
-        );
-        final srcSize = Size(source.width.toDouble(), source.height.toDouble());
-        final fitted = applyBoxFit(BoxFit.cover, srcSize, dst.size);
-        final srcRect = Alignment.center.inscribe(
-          fitted.source,
-          Offset.zero & srcSize,
-        );
-        final paint = Paint()
-          ..filterQuality = FilterQuality.medium
-          ..imageFilter = ui.ImageFilter.blur(
-            sigmaX: sigma,
-            sigmaY: sigma,
-            tileMode: TileMode.mirror,
-          );
-        canvas.drawImageRect(source, srcRect, dst, paint);
-        final picture = recorder.endRecording();
-        final baked = await picture.toImage(targetWidth, targetHeight);
-        picture.dispose();
-
-        if (!mounted ||
-            _activeKey != key ||
-            _bakeGeneration != generation ||
-            _effectiveAdjusting) {
-          baked.dispose();
-          return;
-        }
-        AppBackgroundLayer._sharedCache.put(key, baked);
-        setState(() => _bakedImage = baked);
-      } finally {
-        source.dispose();
-      }
-    } catch (_) {
-      // 文件损坏或不可读时保持回退实时/纯色背景，不阻塞页面
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant AppBackgroundLayer oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final pathChanged =
-        oldWidget.background.imagePath != widget.background.imagePath;
-    final sigmaChanged =
-        oldWidget.background.blurSigma != widget.background.blurSigma;
-    final releasedAdjusting = oldWidget.isAdjusting && !widget.isAdjusting;
-    final adjusting = _effectiveAdjusting;
-    _lastEffectiveAdjusting = adjusting;
-
-    if (pathChanged) {
-      _cachedFilePath = null;
-      _cachedFileImage = null;
-      _activeKey = null;
-      _bakedImage = null;
-      _bakeGeneration++;
-      _bakeDebounceTimer?.cancel();
-      if (!adjusting && !_lastSize.isEmpty) {
-        final dpr = MediaQuery.devicePixelRatioOf(context);
-        _scheduleBake(_lastSize, dpr);
-      }
-      return;
-    }
-
-    if (adjusting) {
-      // 拖动调节期间仅做轻量实时预览，不触发离线烘焙
-      _bakeDebounceTimer?.cancel();
-      _bakeGeneration++;
-      if (sigmaChanged) {
-        _activeKey = null;
-        _bakedImage = null;
-      }
-      return;
-    }
-
-    if (sigmaChanged || releasedAdjusting) {
-      _activeKey = null;
-      _bakedImage = null;
-      _bakeGeneration++;
-      if (!_lastSize.isEmpty) {
-        final dpr = MediaQuery.devicePixelRatioOf(context);
-        _scheduleBakeDebounced(
-          _lastSize,
-          dpr,
-          delay: releasedAdjusting
-              ? const Duration(milliseconds: 80)
-              : _defaultBakeDebounce,
-        );
-      }
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final bg = widget.background;
+    assert(() {
+      AppBackgroundLayer.debugBuildCount++;
+      return true;
+    }());
+
     final brightness = Theme.of(context).brightness;
-    final scrimAlpha = _effectiveScrimFor(brightness);
-    final scrimColor = brightness == Brightness.light
-        ? Colors.white.withValues(alpha: scrimAlpha)
-        : Colors.black.withValues(alpha: scrimAlpha);
-
-    Widget content = widget.child;
-    if (widget.enablePaperTexture) {
-      content = PaperBackground(
-        enabled: true,
-        opacity: widget.paperOpacity,
-        child: content,
-      );
-    }
-
-    if (!bg.hasImage) {
-      return PageBackgroundScope(
-        backgroundBuilder: widget.enablePaperTexture
-            ? (_) => PaperBackground(
-                enabled: true,
-                opacity: widget.paperOpacity,
-                child: const SizedBox.expand(),
-              )
-            : null,
-        child: content,
-      );
-    }
-
-    final path = bg.imagePath!;
-    final isGif = _isGif(path);
-    final adjusting = _effectiveAdjusting;
-    final sigma = _effectiveSigma;
+    final scrim = widget.background.scrimFor(brightness);
+    final surfaceColor = brightness == Brightness.light
+        ? NeutralRamp.light.surface
+        : NeutralRamp.dark.surface;
+    final imagePath = widget.background.imagePath;
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final size = constraints.biggest;
-        if (size.isFinite && !size.isEmpty && size != _lastSize) {
-          _lastSize = size;
-          final dpr = MediaQuery.devicePixelRatioOf(context);
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && !_effectiveAdjusting) {
-              _scheduleBake(size, dpr);
+        final actualSize = constraints.biggest.isFinite
+            ? constraints.biggest
+            : _viewportSize;
+        _layoutSize = actualSize;
+        _syncSubscription(actualSize);
+
+        Widget? image;
+        if (imagePath != null && imagePath.isNotEmpty) {
+          final sharedImage = _entry?.image;
+          if (widget.background.blurSigma > 0 && sharedImage != null) {
+            image = RawImage(
+              image: sharedImage,
+              fit: BoxFit.fill,
+              filterQuality: FilterQuality.medium,
+            );
+          } else {
+            // 解码尺寸限制在屏幕长边 × dpr（上限 4096），避免原图全尺寸
+            // 解码造成的内存尖峰；文件本体保留原图，不做转码。
+            final viewportLongEdge = math.max(
+              _viewportSize.width,
+              _viewportSize.height,
+            );
+            final fallbackLongEdge = math.max(
+              actualSize.width,
+              actualSize.height,
+            );
+            final longEdge = viewportLongEdge > 0
+                ? viewportLongEdge
+                : fallbackLongEdge;
+            final cacheWidth = (longEdge * _dpr).clamp(0, 4096).round();
+
+            image = Image.file(
+              File(imagePath),
+              fit: BoxFit.cover,
+              cacheWidth: cacheWidth > 0 ? cacheWidth : null,
+              // 主题重建（如切亮度）时保留上一帧，避免背景闪烁
+              gaplessPlayback: true,
+              // 文件被外部删除等异常：退化为不透明中性底，不留透明窟窿
+              errorBuilder: (context, error, stackTrace) =>
+                  ColoredBox(color: surfaceColor),
+            );
+
+            if (widget.background.blurSigma > 0) {
+              image = ImageFiltered(
+                imageFilter: ui.ImageFilter.blur(
+                  sigmaX: widget.background.blurSigma,
+                  sigmaY: widget.background.blurSigma,
+                ),
+                child: image,
+              );
             }
-          });
-        }
-
-        final useBaked =
-            !adjusting && !isGif && sigma > 0.1 && _bakedImage != null;
-
-        Widget backdrop;
-        if (useBaked) {
-          backdrop = RawImage(
-            image: _bakedImage,
-            fit: BoxFit.cover,
-            width: size.isFinite ? size.width : null,
-            height: size.isFinite ? size.height : null,
-          );
-        } else {
-          final liveImage = Image(
-            image: _resolveFileImage(path),
-            fit: BoxFit.cover,
-            gaplessPlayback: true,
-            errorBuilder: (_, _, _) => const SizedBox.shrink(),
-          );
-          backdrop = sigma > 0.1
-              ? ImageFiltered(
-                  imageFilter: ui.ImageFilter.blur(
-                    sigmaX: sigma,
-                    sigmaY: sigma,
-                    tileMode: TileMode.mirror,
-                  ),
-                  child: liveImage,
-                )
-              : liveImage;
+          }
         }
 
         return Stack(
-          fit: StackFit.passthrough,
+          fit: StackFit.expand,
           children: [
-            Positioned.fill(child: RepaintBoundary(child: backdrop)),
-            Positioned.fill(
-              child: IgnorePointer(child: ColoredBox(color: scrimColor)),
-            ),
-            PageBackgroundScope(
-              backgroundBuilder: (_) => Stack(
-                fit: StackFit.expand,
-                children: [
-                  RepaintBoundary(child: backdrop),
-                  IgnorePointer(child: ColoredBox(color: scrimColor)),
-                ],
-              ),
-              child: content,
+            // 解码前、透明 PNG 和模糊边缘也必须不透明。
+            ColoredBox(color: surfaceColor),
+            ?image,
+            ColoredBox(
+              color:
+                  (brightness == Brightness.light
+                          ? const Color(0xFFFFFFFF)
+                          : const Color(0xFF000000))
+                      .withValues(alpha: scrim),
             ),
           ],
         );
       },
     );
+  }
+}
+
+/// 预模糊共享图的缓存键。
+///
+/// 按图片路径、量化模糊半径、组件实际绘制物理尺寸、下采样目标尺寸与原图解码宽度索引：
+/// 同尺寸整页根背景、路由背景与所有 [PageBackdrop] 命中同一条目共享复用；
+/// 局部不同宽高比预览卡片独立取景烘焙，避免二次裁切跳变。
+@immutable
+class _BlurredBackdropKey {
+  const _BlurredBackdropKey({
+    required this.imagePath,
+    required this.blurSigmaHundredths,
+    required this.physicalWidth,
+    required this.physicalHeight,
+    required this.targetWidth,
+    required this.targetHeight,
+    required this.effectiveSigmaHundredths,
+    required this.cacheWidth,
+  });
+
+  final String imagePath;
+  final int blurSigmaHundredths;
+  final int physicalWidth;
+  final int physicalHeight;
+  final int targetWidth;
+  final int targetHeight;
+  final int effectiveSigmaHundredths;
+  final int cacheWidth;
+
+  double get effectiveSigma => effectiveSigmaHundredths / 100.0;
+
+  /// 模糊在预烘焙纹理上至少保留的像素数；过大浪费显存，过小出现色带。
+  static const double _blurFrost = 4.0;
+  static const int _maxDivisor = 4;
+  static const double _maxBakedSide = 2048.0;
+  static const double _linearSoftness = 0.5;
+
+  static _BlurredBackdropKey? from({
+    required String imagePath,
+    required double blurSigma,
+    required Size targetLogicalSize,
+    required Size viewportSize,
+    required double dpr,
+  }) {
+    if (blurSigma <= 0 || targetLogicalSize.isEmpty || dpr <= 0) return null;
+    final physicalW = (targetLogicalSize.width * dpr).round().clamp(1, 16384);
+    final physicalH = (targetLogicalSize.height * dpr).round().clamp(1, 16384);
+
+    final viewportLongEdge = math.max(viewportSize.width, viewportSize.height);
+    final fallbackLongEdge = math.max(
+      targetLogicalSize.width,
+      targetLogicalSize.height,
+    );
+    final effectiveLongEdge = viewportLongEdge > 0
+        ? viewportLongEdge
+        : fallbackLongEdge;
+    final cacheWidth = (effectiveLongEdge * dpr).clamp(1, 4096).round();
+
+    final blurDivisor = (blurSigma * dpr / _blurFrost).floor().clamp(
+      1,
+      _maxDivisor,
+    );
+    final sideDivisor = (math.max(physicalW, physicalH) / _maxBakedSide)
+        .ceil()
+        .clamp(1, 8);
+    final divisor = math.max(blurDivisor, sideDivisor);
+    final scale = dpr / divisor;
+
+    final targetWidth = math.max(1, (physicalW / divisor).round());
+    final targetHeight = math.max(1, (physicalH / divisor).round());
+    final frost = blurSigma * scale;
+    final softness = divisor > 1 ? _linearSoftness : 0.0;
+    final effectiveSigma = frost > softness
+        ? math.sqrt(frost * frost - softness * softness)
+        : 0.0;
+
+    return _BlurredBackdropKey(
+      imagePath: imagePath,
+      blurSigmaHundredths: (blurSigma * 100).round(),
+      physicalWidth: physicalW,
+      physicalHeight: physicalH,
+      targetWidth: targetWidth,
+      targetHeight: targetHeight,
+      effectiveSigmaHundredths: (effectiveSigma * 100).round(),
+      cacheWidth: cacheWidth,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _BlurredBackdropKey &&
+          other.imagePath == imagePath &&
+          other.blurSigmaHundredths == blurSigmaHundredths &&
+          other.physicalWidth == physicalWidth &&
+          other.physicalHeight == physicalHeight &&
+          other.targetWidth == targetWidth &&
+          other.targetHeight == targetHeight &&
+          other.effectiveSigmaHundredths == effectiveSigmaHundredths &&
+          other.cacheWidth == cacheWidth;
+
+  @override
+  int get hashCode => Object.hash(
+    imagePath,
+    blurSigmaHundredths,
+    physicalWidth,
+    physicalHeight,
+    targetWidth,
+    targetHeight,
+    effectiveSigmaHundredths,
+    cacheWidth,
+  );
+}
+
+/// 引用计数托管的预模糊 `ui.Image` 条目。
+///
+/// 正在被 [RawImage] 绘制时绝不提前释放；一旦从缓存淘汰且引用计数归零，
+/// 立即同步调用 `image.dispose()` 释放 GPU 纹理。
+class _BlurredBackdropEntry {
+  _BlurredBackdropEntry(this.key, this.image);
+
+  final _BlurredBackdropKey key;
+  final ui.Image image;
+
+  int _refCount = 0;
+  bool _evicted = false;
+  bool _disposed = false;
+
+  bool get isInUse => _refCount > 0;
+
+  void retain() {
+    assert(!_disposed, 'Cannot retain a disposed blurred backdrop image.');
+    _refCount++;
+  }
+
+  void release() {
+    assert(_refCount > 0);
+    _refCount--;
+    if (_refCount == 0 && _evicted) {
+      _disposeNow();
+    }
+  }
+
+  void markEvicted() {
+    _evicted = true;
+    if (_refCount == 0) {
+      _disposeNow();
+    }
+  }
+
+  void _disposeNow() {
+    if (_disposed) return;
+    _disposed = true;
+    image.dispose();
+  }
+}
+
+class _PendingBake {
+  _PendingBake(this.key);
+
+  final _BlurredBackdropKey key;
+  bool canceled = false;
+  VoidCallback? _cancelStream;
+
+  void cancel() {
+    canceled = true;
+    final cancelStream = _cancelStream;
+    _cancelStream = null;
+    cancelStream?.call();
+  }
+}
+
+/// 全局有界预模糊背景图缓存（最多保留 [maxEntries] 张）。
+class _BlurredBackdropCache {
+  _BlurredBackdropCache._();
+
+  static final _BlurredBackdropCache instance = _BlurredBackdropCache._();
+
+  /// 缓存上限：足以同时容纳全屏背景与设置页局部预览卡（或横竖屏切换），
+  /// 同时严格约束 GPU 显存占用。
+  static const int maxEntries = 2;
+
+  final Map<_BlurredBackdropKey, _BlurredBackdropEntry> _entries = {};
+  final Map<_BlurredBackdropKey, Set<VoidCallback>> _subscribers = {};
+  final Map<_BlurredBackdropKey, Timer> _debounceTimers = {};
+  final Map<_BlurredBackdropKey, _PendingBake> _pendingBakes = {};
+  final Set<_BlurredBackdropKey> _failedKeys = {};
+  final Map<String, bool> _singleFrameByPath = {};
+
+  int get entryCount => _entries.length;
+
+  List<ui.Image> get cachedImages => [
+    for (final entry in _entries.values) entry.image,
+  ];
+
+  bool get hasPendingBakes => _pendingBakes.isNotEmpty;
+
+  /// 订阅指定 [key] 的预模糊图；缓存命中时同步返回并增加引用计数，
+  /// 未命中时按防抖节奏异步调度单次烘焙并返回 null。
+  _BlurredBackdropEntry? subscribe(
+    _BlurredBackdropKey key,
+    VoidCallback onReady,
+  ) {
+    _subscribers.putIfAbsent(key, () => <VoidCallback>{}).add(onReady);
+
+    final cached = _entries.remove(key);
+    if (cached != null) {
+      // 命中后移至末尾维护 LRU 顺序。
+      _entries[key] = cached;
+      cached.retain();
+      return cached;
+    }
+
+    // 已知为多帧动图或加载失败的资源，保持实时 ImageFiltered 路径不再调度烘焙。
+    if (_singleFrameByPath[key.imagePath] == false ||
+        _failedKeys.contains(key) ||
+        _debounceTimers.containsKey(key) ||
+        _pendingBakes.containsKey(key)) {
+      return null;
+    }
+
+    _debounceTimers[key] = Timer(AppBackgroundLayer.debugBakeDebounce, () {
+      _debounceTimers.remove(key);
+      _startBake(key);
+    });
+    return null;
+  }
+
+  /// 在异步烘焙完成后获取已缓存条目并增加引用计数。
+  _BlurredBackdropEntry? retainEntry(_BlurredBackdropKey key) {
+    final cached = _entries.remove(key);
+    if (cached == null) return null;
+    _entries[key] = cached;
+    cached.retain();
+    return cached;
+  }
+
+  /// 取消订阅并释放持有的条目引用；在换图或退出自定义背景时及时淘汰并释放旧纹理。
+  void unsubscribe(
+    _BlurredBackdropKey key,
+    VoidCallback onReady,
+    _BlurredBackdropEntry? heldEntry,
+  ) {
+    heldEntry?.release();
+
+    final listeners = _subscribers[key];
+    if (listeners != null) {
+      listeners.remove(onReady);
+      if (listeners.isEmpty) {
+        _subscribers.remove(key);
+        _debounceTimers.remove(key)?.cancel();
+        _pendingBakes.remove(key)?.cancel();
+        _failedKeys.remove(key);
+      }
+    }
+
+    if (_subscribers.isEmpty) {
+      // 所有模糊背景实例均已卸载或关闭模糊：立即取消在途任务并释放全部缓存纹理。
+      _clearAll();
+      return;
+    }
+
+    // 若已无任何活跃实例使用旧图片路径（用户更换背景图），立即淘汰并释放该旧图的全部缓存。
+    final pathStillActive = _subscribers.keys.any(
+      (activeKey) => activeKey.imagePath == key.imagePath,
+    );
+    if (!pathStillActive) {
+      _evictByImagePath(key.imagePath);
+    }
+  }
+
+  void _startBake(_BlurredBackdropKey key) {
+    if (!_subscribers.containsKey(key) ||
+        _entries.containsKey(key) ||
+        _pendingBakes.containsKey(key)) {
+      return;
+    }
+    final pending = _PendingBake(key);
+    _pendingBakes[key] = pending;
+    unawaited(_runBake(pending));
+  }
+
+  Future<void> _runBake(_PendingBake pending) async {
+    final key = pending.key;
+    try {
+      // 仅对确认单帧的静态图启用离线预模糊烘焙；多帧动图（GIF/APNG/WebP）
+      // 保持实时 ImageFiltered 路径，避免切换静态 RawImage 导致动画停播。
+      var isSingleFrame = _singleFrameByPath[key.imagePath];
+      if (isSingleFrame == null) {
+        final probe = await _probeIsSingleFrameImage(key.imagePath);
+        if (pending.canceled) return;
+        if (probe == null) {
+          _failedKeys.add(key);
+          return;
+        }
+        isSingleFrame = probe;
+        _singleFrameByPath[key.imagePath] = isSingleFrame;
+      }
+      if (!isSingleFrame) {
+        return;
+      }
+
+      final provider = ResizeImage.resizeIfNeeded(
+        key.cacheWidth,
+        null,
+        FileImage(File(key.imagePath)),
+      );
+      final info = await _loadImageInfo(provider, pending);
+      if (info == null) {
+        if (!pending.canceled) {
+          _failedKeys.add(key);
+        }
+        return;
+      }
+
+      final ui.Image baked;
+      try {
+        if (pending.canceled) return;
+        baked = await _bakeBlurredImage(
+          sourceImage: info.image,
+          targetWidth: key.targetWidth,
+          targetHeight: key.targetHeight,
+          effectiveSigma: key.effectiveSigma,
+        );
+      } finally {
+        info.dispose();
+      }
+
+      if (pending.canceled ||
+          !_subscribers.containsKey(key) ||
+          _entries.containsKey(key)) {
+        baked.dispose();
+        return;
+      }
+
+      final entry = _BlurredBackdropEntry(key, baked);
+      _entries[key] = entry;
+      _evictOverflow();
+
+      final listeners = List<VoidCallback>.of(_subscribers[key] ?? const {});
+      for (final listener in listeners) {
+        listener();
+      }
+    } on Exception {
+      if (!pending.canceled) {
+        _failedKeys.add(key);
+      }
+    } finally {
+      if (identical(_pendingBakes[key], pending)) {
+        _pendingBakes.remove(key);
+      }
+    }
+  }
+
+  Future<bool?> _probeIsSingleFrameImage(String imagePath) async {
+    ui.ImmutableBuffer? buffer;
+    ui.ImageDescriptor? descriptor;
+    ui.Codec? codec;
+    try {
+      final bytes = await File(imagePath).readAsBytes();
+      buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      codec = await descriptor.instantiateCodec();
+      return codec.frameCount <= 1;
+    } on Exception {
+      return null;
+    } finally {
+      codec?.dispose();
+      descriptor?.dispose();
+      buffer?.dispose();
+    }
+  }
+
+  Future<ImageInfo?> _loadImageInfo(
+    ImageProvider provider,
+    _PendingBake pending,
+  ) {
+    final completer = Completer<ImageInfo?>();
+    final stream = provider.resolve(ImageConfiguration.empty);
+    var removed = false;
+    late final ImageStreamListener listener;
+
+    void detach() {
+      if (removed) return;
+      removed = true;
+      stream.removeListener(listener);
+    }
+
+    listener = ImageStreamListener(
+      (ImageInfo info, bool synchronousCall) {
+        detach();
+        pending._cancelStream = null;
+        if (pending.canceled || completer.isCompleted) {
+          info.dispose();
+          if (!completer.isCompleted) completer.complete(null);
+          return;
+        }
+        completer.complete(info);
+      },
+      onError: (Object error, StackTrace? stackTrace) {
+        detach();
+        pending._cancelStream = null;
+        if (!completer.isCompleted) {
+          completer.complete(null);
+        }
+      },
+    );
+
+    pending._cancelStream = () {
+      detach();
+      if (!completer.isCompleted) {
+        completer.complete(null);
+      }
+    };
+    stream.addListener(listener);
+    return completer.future;
+  }
+
+  Future<ui.Image> _bakeBlurredImage({
+    required ui.Image sourceImage,
+    required int targetWidth,
+    required int targetHeight,
+    required double effectiveSigma,
+  }) async {
+    assert(() {
+      AppBackgroundLayer.debugBakeCount++;
+      return true;
+    }());
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    final targetSize = Size(targetWidth.toDouble(), targetHeight.toDouble());
+    final targetRect = Offset.zero & targetSize;
+    final srcSize = Size(
+      sourceImage.width.toDouble(),
+      sourceImage.height.toDouble(),
+    );
+    final fitted = applyBoxFit(BoxFit.cover, srcSize, targetSize);
+    final inputSubrect = Alignment.center.inscribe(
+      fitted.source,
+      Offset.zero & srcSize,
+    );
+    final outputSubrect = Alignment.center.inscribe(
+      fitted.destination,
+      targetRect,
+    );
+
+    if (effectiveSigma > 0) {
+      canvas.saveLayer(
+        targetRect,
+        Paint()
+          ..imageFilter = ui.ImageFilter.blur(
+            sigmaX: effectiveSigma,
+            sigmaY: effectiveSigma,
+          ),
+      );
+    }
+    canvas.drawImageRect(
+      sourceImage,
+      inputSubrect,
+      outputSubrect,
+      Paint()..filterQuality = FilterQuality.medium,
+    );
+    if (effectiveSigma > 0) {
+      canvas.restore();
+    }
+
+    final picture = recorder.endRecording();
+    try {
+      return await picture.toImage(targetWidth, targetHeight);
+    } finally {
+      picture.dispose();
+    }
+  }
+
+  void _evictOverflow() {
+    while (_entries.length > maxEntries) {
+      _BlurredBackdropKey? victim;
+      for (final entry in _entries.entries) {
+        if (!entry.value.isInUse && !_subscribers.containsKey(entry.key)) {
+          victim = entry.key;
+          break;
+        }
+      }
+      victim ??= _entries.keys.first;
+      _entries.remove(victim)?.markEvicted();
+    }
+  }
+
+  void _evictByImagePath(String imagePath) {
+    final keysToRemove = [
+      for (final key in _entries.keys)
+        if (key.imagePath == imagePath) key,
+    ];
+    for (final key in keysToRemove) {
+      _entries.remove(key)?.markEvicted();
+    }
+    _failedKeys.removeWhere((key) => key.imagePath == imagePath);
+    _singleFrameByPath.remove(imagePath);
+  }
+
+  void _clearAll() {
+    for (final timer in _debounceTimers.values) {
+      timer.cancel();
+    }
+    _debounceTimers.clear();
+    for (final pending in _pendingBakes.values) {
+      pending.cancel();
+    }
+    _pendingBakes.clear();
+    _failedKeys.clear();
+    _singleFrameByPath.clear();
+    for (final entry in _entries.values) {
+      entry.markEvicted();
+    }
+    _entries.clear();
+  }
+
+  void reset() {
+    _subscribers.clear();
+    _clearAll();
   }
 }

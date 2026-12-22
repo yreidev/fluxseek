@@ -61,7 +61,9 @@ class _ThemeLivePreview extends ConsumerWidget {
     final shapes = context.shapes;
     final state = ref.watch(themeProvider);
     final bg = ref.watch(appBackgroundProvider);
-    final paperEnabled = ref.watch(paperTextureEnabledProvider);
+    final isPaperTheme =
+        !bg.hasImage &&
+        state.activeThemeSpec.style.texture == TextureStyle.paper;
 
     return ListenableBuilder(
       listenable: FontDownloadService.instance,
@@ -74,17 +76,17 @@ class _ThemeLivePreview extends ConsumerWidget {
           borderRadius: shapes.borderRadius(20),
           child: Stack(
             children: [
-              if (bg.hasImage || paperEnabled)
+              if (bg.hasImage)
+                Positioned.fill(child: AppBackgroundLayer(background: bg))
+              else if (isPaperTheme)
                 Positioned.fill(
-                  child: AppBackgroundLayer(
-                    background: bg,
-                    enablePaperTexture: paperEnabled,
-                    child: const SizedBox.expand(),
-                  ),
+                  child: PaperBackground(color: scheme.surfaceContainer),
                 ),
               Container(
                 color: bg.hasImage
                     ? scheme.surfaceContainer.withValues(alpha: 0.72)
+                    : isPaperTheme
+                    ? Colors.transparent
                     : scheme.surfaceContainer,
                 padding: const EdgeInsets.all(16),
                 child: Row(

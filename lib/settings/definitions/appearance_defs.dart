@@ -42,6 +42,7 @@ import '../../theme/theme_spec.dart';
 import '../../theme/theme_style.dart';
 import '../../utils/dialog_utils.dart';
 import '../../widgets/common/app_background_layer.dart';
+import '../../widgets/common/paper_texture.dart';
 import '../../widgets/settings/settings_group_page.dart';
 import '../settings_model.dart';
 
@@ -65,7 +66,7 @@ String _uxText(
       : zhFallback;
 }
 
-/// 背景图与纸张纹理持久化管理（保持 `lib/main.dart` 零修改兼容）。
+/// 自定义背景图持久化管理。
 class AppBackgroundNotifier extends StateNotifier<AppBackground> {
   static const _pathKey = 'app_bg_image_path';
   static const _scrimLightKey = 'app_bg_scrim_light';
@@ -161,24 +162,6 @@ final appBackgroundProvider =
     StateNotifierProvider<AppBackgroundNotifier, AppBackground>((ref) {
       final prefs = ref.watch(sharedPreferencesProvider);
       return AppBackgroundNotifier(prefs);
-    });
-
-class PaperTextureNotifier extends StateNotifier<bool> {
-  static const _key = 'app_paper_texture_enabled';
-  final SharedPreferences _prefs;
-
-  PaperTextureNotifier(this._prefs) : super(_prefs.getBool(_key) ?? false);
-
-  Future<void> setEnabled(bool enabled) async {
-    state = enabled;
-    await _prefs.setBool(_key, enabled);
-  }
-}
-
-final paperTextureEnabledProvider =
-    StateNotifierProvider<PaperTextureNotifier, bool>((ref) {
-      final prefs = ref.watch(sharedPreferencesProvider);
-      return PaperTextureNotifier(prefs);
     });
 
 class _DisplayModeRefreshRateNotifier extends StateNotifier<int> {
@@ -364,23 +347,6 @@ List<SettingsGroup> buildAppearanceSearchGroups(BuildContext context) {
             'Custom background',
           ),
           builder: (context, ref) => const BackgroundSection(),
-        ),
-      ],
-    ),
-
-    // ── 纸张纹理 ────────────────────────────────────────────────────
-    SettingsGroup(
-      title: l10n.settingsExportUx_paperTexture,
-      icon: Symbols.texture_rounded,
-      items: [
-        SwitchModel(
-          id: 'paperTexture',
-          title: l10n.settingsExportUx_paperTexture,
-          subtitle: l10n.settingsExportUx_paperTextureDesc,
-          icon: Symbols.texture_rounded,
-          getValue: (ref) => ref.watch(paperTextureEnabledProvider),
-          onChanged: (ref, v) =>
-              ref.read(paperTextureEnabledProvider.notifier).setEnabled(v),
         ),
       ],
     ),
@@ -1445,13 +1411,11 @@ class _BackgroundSectionState extends ConsumerState<BackgroundSection> {
     try {
       final notifier = ref.read(appBackgroundProvider.notifier);
       if (!value) {
-        AppBackgroundLayer.clearCache();
         await notifier.clearImage();
         return;
       }
       final path = await _pickFromGallery();
       if (path == null || !mounted) return;
-      AppBackgroundLayer.clearCache();
       await notifier.setImageFromFile(path);
     } finally {
       if (mounted) setState(() => _changing = false);
@@ -1515,8 +1479,8 @@ class _BackgroundSectionState extends ConsumerState<BackgroundSection> {
   }
 }
 
-/// 透明模式的背景控制：换图、遮罩透明度（明暗分开记忆 + 实时预览）、背景模糊（拖动实时预览 + 松手防抖烘焙）。
-class _BackgroundControls extends ConsumerStatefulWidget {
+/// 透明模式的背景控制：换图、遮罩透明度（明暗分开记忆）、背景模糊（拖动实时预览 + 静态共享烘焙）。
+class _BackgroundControls extends ConsumerWidget {
   const _BackgroundControls({
     this.fileExistsChecker,
     required this.importFromGallery,
@@ -1525,75 +1489,27 @@ class _BackgroundControls extends ConsumerStatefulWidget {
   final Future<bool> Function(String path)? fileExistsChecker;
   final Future<String?> Function() importFromGallery;
 
-  @override
-  ConsumerState<_BackgroundControls> createState() =>
-      _BackgroundControlsState();
-}
-
-class _BackgroundControlsState extends ConsumerState<_BackgroundControls> {
-  Timer? _blurReleaseDebounce;
-  Timer? _blurTapCommitDebounce;
-  Timer? _scrimTapDebounce;
-  bool _isDraggingBlur = false;
-  bool _isDraggingScrim = false;
-  double? _draggingBlurSigma;
-  double? _draggingScrim;
-
-  @override
-  void dispose() {
-    _blurReleaseDebounce?.cancel();
-    _blurTapCommitDebounce?.cancel();
-    _scrimTapDebounce?.cancel();
-    AppBackgroundLayer.previewBlurSigmaNotifier.value = null;
-    AppBackgroundLayer.previewScrimLightNotifier.value = null;
-    AppBackgroundLayer.previewScrimDarkNotifier.value = null;
-    AppBackgroundLayer.adjustingNotifier.value = false;
-    super.dispose();
-  }
-
-  Future<void> _changeImage() async {
-    final path = await widget.importFromGallery();
-    if (path == null || !mounted) return;
-    AppBackgroundLayer.clearCache();
+  Future<void> _changeImage(BuildContext context, WidgetRef ref) async {
+    final path = await importFromGallery();
+    if (path == null || !context.mounted) return;
     await ref.read(appBackgroundProvider.notifier).setImageFromFile(path);
   }
 
-  void _commitScrim(Brightness brightness, double v) {
-    final notifier = ref.read(appBackgroundProvider.notifier);
-    if (brightness == Brightness.light) {
-      unawaited(notifier.setScrimLight(v));
-      AppBackgroundLayer.previewScrimLightNotifier.value = null;
-    } else {
-      unawaited(notifier.setScrimDark(v));
-      AppBackgroundLayer.previewScrimDarkNotifier.value = null;
-    }
-  }
-
-  void _setPreviewScrim(Brightness brightness, double v) {
-    if (brightness == Brightness.light) {
-      AppBackgroundLayer.previewScrimLightNotifier.value = v;
-    } else {
-      AppBackgroundLayer.previewScrimDarkNotifier.value = v;
-    }
-  }
-
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
     final background = ref.watch(appBackgroundProvider);
     final bgNotifier = ref.read(appBackgroundProvider.notifier);
     final brightness = theme.brightness;
-    final displayScrim = _draggingScrim ?? background.scrimFor(brightness);
-    final displayBlur = _draggingBlurSigma ?? background.blurSigma;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         BackgroundImagePreviewRow(
           imagePath: background.imagePath,
-          onChangeImage: _changeImage,
-          fileExistsChecker: widget.fileExistsChecker,
+          onChangeImage: () => _changeImage(context, ref),
+          fileExistsChecker: fileExistsChecker,
         ),
         const SizedBox(height: 8),
         _SliderRow(
@@ -1601,74 +1517,22 @@ class _BackgroundControlsState extends ConsumerState<_BackgroundControls> {
           label:
               '${_uxText(context, 'settings_export_ux_appearance_bg_scrim', '遮罩透明度', 'Mask opacity')} · '
               '${brightness == Brightness.dark ? l10n.appearance_modeDark : l10n.appearance_modeLight}',
-          value: displayScrim,
+          value: background.scrimFor(brightness),
           max: 1,
-          onChangeStart: (_) {
-            _scrimTapDebounce?.cancel();
-            _isDraggingScrim = true;
-          },
           onChanged: (v) {
-            setState(() => _draggingScrim = v);
-            _setPreviewScrim(brightness, v);
-            if (!_isDraggingScrim) {
-              _scrimTapDebounce?.cancel();
-              _scrimTapDebounce = Timer(const Duration(milliseconds: 160), () {
-                _commitScrim(brightness, v);
-                if (mounted) setState(() => _draggingScrim = null);
-              });
+            if (brightness == Brightness.light) {
+              unawaited(bgNotifier.setScrimLight(v));
+            } else {
+              unawaited(bgNotifier.setScrimDark(v));
             }
-          },
-          onChangeEnd: (v) {
-            _isDraggingScrim = false;
-            _scrimTapDebounce?.cancel();
-            _commitScrim(brightness, v);
-            setState(() => _draggingScrim = null);
           },
         ),
         _SliderRow(
           icon: Symbols.blur_on_rounded,
           label: l10n.settingsExportUx_bgBlurSigma,
-          value: displayBlur,
+          value: background.blurSigma,
           max: AppBackground.maxBlurSigma,
-          onChangeStart: (_) {
-            _blurReleaseDebounce?.cancel();
-            _blurTapCommitDebounce?.cancel();
-            _isDraggingBlur = true;
-            AppBackgroundLayer.adjustingNotifier.value = true;
-          },
-          onChanged: (v) {
-            setState(() => _draggingBlurSigma = v);
-            AppBackgroundLayer.previewBlurSigmaNotifier.value = v;
-            if (!_isDraggingBlur) {
-              AppBackgroundLayer.adjustingNotifier.value = true;
-              _blurTapCommitDebounce?.cancel();
-              _blurTapCommitDebounce = Timer(
-                const Duration(milliseconds: 200),
-                () {
-                  unawaited(bgNotifier.setBlurSigma(v));
-                  AppBackgroundLayer.previewBlurSigmaNotifier.value = null;
-                  AppBackgroundLayer.adjustingNotifier.value = false;
-                  if (mounted) setState(() => _draggingBlurSigma = null);
-                },
-              );
-            }
-          },
-          onChangeEnd: (v) {
-            _isDraggingBlur = false;
-            _blurTapCommitDebounce?.cancel();
-            unawaited(bgNotifier.setBlurSigma(v));
-            AppBackgroundLayer.previewBlurSigmaNotifier.value = null;
-            setState(() => _draggingBlurSigma = null);
-            _blurReleaseDebounce?.cancel();
-            _blurReleaseDebounce = Timer(
-              const Duration(milliseconds: 120),
-              () {
-                if (!_isDraggingBlur) {
-                  AppBackgroundLayer.adjustingNotifier.value = false;
-                }
-              },
-            );
-          },
+          onChanged: (v) => unawaited(bgNotifier.setBlurSigma(v)),
         ),
       ],
     );
@@ -1847,18 +1711,14 @@ class _SliderRow extends StatelessWidget {
   final String label;
   final double value;
   final double max;
-  final ValueChanged<double>? onChangeStart;
   final ValueChanged<double> onChanged;
-  final ValueChanged<double>? onChangeEnd;
 
   const _SliderRow({
     required this.icon,
     required this.label,
     required this.value,
     required this.max,
-    this.onChangeStart,
     required this.onChanged,
-    this.onChangeEnd,
   });
 
   @override
@@ -1887,9 +1747,7 @@ class _SliderRow extends StatelessWidget {
           label: max == 1
               ? '${(value * 100).round()}%'
               : value.toStringAsFixed(0),
-          onChangeStart: onChangeStart,
           onChanged: onChanged,
-          onChangeEnd: onChangeEnd,
         ),
       ],
     );

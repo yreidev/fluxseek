@@ -54,6 +54,13 @@ class MigrationService {
   static const String deadPrefsCleanupMarker =
       'cleanup_legacy_ldc_cdk_prefs_v1';
 
+  /// 一次性废弃全局纸张纹理开关 SharedPreferences 清理标记
+  static const String legacyPaperTextureCleanupMarker =
+      'cleanup_legacy_paper_texture_pref_v1';
+
+  /// 已下线全局纸张纹理开关遗留键
+  static const String legacyPaperTexturePrefKey = 'app_paper_texture_enabled';
+
   /// 已下线 LDC/CDK 模块遗留的明文 SharedPreferences 键列表
   static const List<String> legacyDeadPreferenceKeys = [
     'ldc_reward_client_id',
@@ -201,6 +208,16 @@ class MigrationService {
             await prefs.remove(key);
           }
         }
+      },
+    ),
+    // v7: 清理废弃的全局纸张纹理开关（现与 FluxDO 1:1 一致，仅随纸质主题自动启用）
+    Migration(
+      key: legacyPaperTextureCleanupMarker,
+      name: 'Cleanup legacy paper texture preference',
+      shouldRun: (prefs) async =>
+          prefs.containsKey(legacyPaperTexturePrefKey),
+      run: () async {
+        await prefs.remove(legacyPaperTexturePrefKey);
       },
     ),
   ];

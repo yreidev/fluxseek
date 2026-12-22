@@ -8,7 +8,8 @@ import 'package:common_ui/common_ui.dart'
         DesktopScrollInteractionBehavior,
         GlassCaptureHost,
         GlassSettingsScope,
-        InteractionPageRoute;
+        InteractionPageRoute,
+        PageBackgroundScope;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -83,9 +84,12 @@ import 'widgets/onboarding_gate.dart';
 import 'widgets/layout/adaptive_scaffold.dart';
 import 'widgets/layout/adaptive_navigation.dart';
 import 'widgets/browser/browser_dock_host.dart';
+import 'theme/app_background.dart';
 import 'theme/app_theme.dart' show AppThemeBridge;
+import 'theme/theme_style.dart' show TextureStyle;
 import 'widgets/common/app_background_layer.dart';
 import 'widgets/common/app_glass_settings.dart';
+import 'widgets/common/paper_texture.dart';
 import 'widgets/esc_fallback_observer.dart';
 import 'settings/definitions/appearance_defs.dart';
 import 'widgets/notification/notification_quick_panel.dart';
@@ -333,6 +337,22 @@ Future<void> main() async {
   });
 }
 
+/// 页面背景构建器需保持同一实例：[PageBackgroundScope] 按引用比较，
+/// 换实例会通知所有路由重建背景（顶层函数的引用恒定）。
+Widget _paperBackgroundBuilder(BuildContext context) => PaperBackground(
+  color: Theme.of(context).colorScheme.surface.withValues(alpha: 1),
+);
+
+(AppBackground, WidgetBuilder)? _userBackground;
+
+WidgetBuilder _userBackgroundBuilder(AppBackground background) {
+  final cached = _userBackground;
+  if (cached != null && identical(cached.$1, background)) return cached.$2;
+  Widget builder(BuildContext _) => AppBackgroundLayer(background: background);
+  _userBackground = (background, builder);
+  return builder;
+}
+
 class MainApp extends ConsumerStatefulWidget {
   const MainApp({super.key});
 
@@ -346,6 +366,7 @@ class _MainAppState extends ConsumerState<MainApp> {
     enableGlobalKeyHandler: true,
   );
   Brightness? _lastAcrylicBrightness;
+  bool? _lastAcrylicPageBackground;
 
   @override
   void dispose() {
@@ -383,9 +404,12 @@ class _MainAppState extends ConsumerState<MainApp> {
         // 仅注入 fontFamilyFallback，不调用 chinese_font_library 的
         // ThemeData.useSystemChineseFont（其基于 flutter/material 且会
         // 覆盖 Android OEM 字体并导致视觉偏粗）。
-        final hasPageBackground =
-            ref.watch(appBackgroundProvider.select((b) => b.hasImage)) ||
-            ref.watch(paperTextureEnabledProvider);
+        final background = ref.watch(appBackgroundProvider);
+        final isTransparentActive = background.hasImage;
+        final isPaperTextureActive =
+            !isTransparentActive &&
+            themeVisual.activeSpec.style.texture == TextureStyle.paper;
+        final hasPageBackground = isTransparentActive || isPaperTextureActive;
         final chineseFallback = SystemChineseFont.fontFamilyFallback;
         final themes = themeVisual.buildThemes(
           fontFamilyFallback: chineseFallback,
@@ -414,24 +438,34 @@ class _MainAppState extends ConsumerState<MainApp> {
               darkTheme: themes.dark,
               builder: (context, child) {
                 final brightness = Theme.of(context).brightness;
+                // 页面背景：用户背景图优先，其次是主题声明的纸张纹理（与 FluxDO 1:1 一致）
+                final WidgetBuilder? pageBackground = isTransparentActive
+                    ? _userBackgroundBuilder(background)
+                    : isPaperTextureActive
+                    ? _paperBackgroundBuilder
+                    : null;
                 final iconBrightness = brightness == Brightness.light
                     ? Brightness.dark
                     : Brightness.light;
-                // 桌面平台：仅在明暗变化时切换窗口效果，避免重复原生调用
+                // 桌面平台：仅在明暗或页面背景状态变化时切换窗口效果，避免重复原生调用
                 if ((Platform.isMacOS ||
                         Platform.isWindows ||
                         Platform.isLinux) &&
-                    _lastAcrylicBrightness != brightness) {
+                    (_lastAcrylicBrightness != brightness ||
+                        _lastAcrylicPageBackground != hasPageBackground)) {
                   _lastAcrylicBrightness = brightness;
+                  _lastAcrylicPageBackground = hasPageBackground;
                   final isDark = brightness == Brightness.dark;
-                  acrylic.Window.setEffect(
-                    effect: Platform.isMacOS
-                        ? acrylic.WindowEffect.sidebar
-                        : Platform.isWindows
-                        ? acrylic.WindowEffect.mica
-                        : acrylic.WindowEffect.disabled,
-                    dark: isDark,
-                  );
+                  final effect = hasPageBackground
+                      // 有页面背景（自定义背景、主题纹理）时禁用系统窗口
+                      // 效果，避免桌面壁纸与页面背景叠在一起
+                      ? acrylic.WindowEffect.disabled
+                      : Platform.isMacOS
+                      ? acrylic.WindowEffect.sidebar
+                      : Platform.isWindows
+                      ? acrylic.WindowEffect.mica
+                      : acrylic.WindowEffect.disabled;
+                  acrylic.Window.setEffect(effect: effect, dark: isDark);
                   if (Platform.isMacOS) {
                     acrylic.Window.overrideMacOSBrightness(dark: isDark);
                   }
@@ -448,19 +482,16 @@ class _MainAppState extends ConsumerState<MainApp> {
                     // 关闭系统自动 scrim，实现完全沉浸
                     systemNavigationBarContrastEnforced: false,
                   ),
-                  child: Consumer(
-                    builder: (context, bgRef, innerChild) => AppBackgroundLayer(
-                      background: bgRef.watch(appBackgroundProvider),
-                      enablePaperTexture: bgRef.watch(
-                        paperTextureEnabledProvider,
-                      ),
-                      child: innerChild!,
-                    ),
+                  child: BrowserDockHost(
+                    controller: BrowserTabsController.instance,
                     child: Stack(
                       fit: StackFit.passthrough,
                       children: [
-                        BrowserDockHost(
-                          controller: BrowserTabsController.instance,
+                        // 根背景只兜底路由间隙；各普通页面独立铺壁纸，隔离前后页。
+                        if (pageBackground != null)
+                          Positioned.fill(child: pageBackground(context)),
+                        PageBackgroundScope(
+                          backgroundBuilder: pageBackground,
                           child: child!,
                         ),
                         const ReadLaterBubble(),
