@@ -1,731 +1,820 @@
-import 'package:app_icons/app_icons.dart';
-import 'dart:collection';
+import 'dart:collection' show LinkedHashMap;
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
 import '../../models/user.dart';
-import '../../services/app_cache_manager.dart';
 import '../../services/toast_service.dart';
 import '../../utils/number_utils.dart';
 import '../../utils/time_utils.dart';
-import '../../utils/url_helper.dart';
-import '../common/grain_gradient_background.dart';
+import '../common/emoji_text.dart';
 import '../common/relative_time_text.dart';
-import '../common/smart_avatar.dart';
 import '../content/collapsed_html_content.dart';
+import 'user_profile_cover.dart';
 
-/// 文本测量缓存：避免个人主页在折叠/滚动过程中反复创建 TextPainter 造成抖动。
+export 'user_profile_cover.dart';
+
+/// 用户资料页宽版排版契约（页面与骨架屏共用，避免加载完成瞬间版式跳变）。
+class UserProfileWideLayout {
+  UserProfileWideLayout._();
+
+  /// 启用宽版资料与操作横排的最小实际可用宽度。
+  static const double minWidth = 900;
+
+  /// 宽屏总览的最大宽度，动态正文仍使用通用阅读宽度。
+  static const double maxWidth = 1120;
+}
+
+typedef _ProfileTextMeasureKey = ({
+  String text,
+  TextStyle? style,
+  double maxWidth,
+  TextScaler textScaler,
+  TextDirection textDirection,
+  int? maxLines,
+});
+
+/// 个人主页高频单行文本测量结果的有界 LRU 缓存。
+///
+/// 仅缓存纯数值 [Size]，每次缓存未命中时在局部创建 [TextPainter] 并在 `finally` 中
+/// 立即调用 [TextPainter.dispose] 释放底层原生 `Paragraph`，消除滚动/下拉期间重复
+/// 排版开销的同时确保零原生排版对象泄漏。
 class ProfileTextMeasureCache {
-  ProfileTextMeasureCache({this.maxEntries = 64});
+  ProfileTextMeasureCache._();
 
-  final int maxEntries;
-  final LinkedHashMap<String, double> _heights = LinkedHashMap<String, double>();
+  static const int maxEntries = 64;
+  static final LinkedHashMap<_ProfileTextMeasureKey, Size> _cache =
+      LinkedHashMap<_ProfileTextMeasureKey, Size>();
 
-  double measureHeight({
+  static int _hits = 0;
+  static int _misses = 0;
+  static int _undisposedPainters = 0;
+
+  @visibleForTesting
+  static int get debugCacheHits => _hits;
+
+  @visibleForTesting
+  static int get debugCacheMisses => _misses;
+
+  @visibleForTesting
+  static int get debugCacheLength => _cache.length;
+
+  @visibleForTesting
+  static int get debugUndisposedPainterCount => _undisposedPainters;
+
+  @visibleForTesting
+  static void debugReset() {
+    _cache.clear();
+    _hits = 0;
+    _misses = 0;
+    _undisposedPainters = 0;
+  }
+
+  static Size measure({
     required String text,
-    required TextStyle style,
+    required TextStyle? style,
     required double maxWidth,
+    required TextScaler textScaler,
     required TextDirection textDirection,
-    int? maxLines,
+    int? maxLines = 1,
   }) {
-    final roundedWidth = (maxWidth * 2).round() / 2.0;
-    final key =
-        '$roundedWidth|${maxLines ?? -1}|${style.fontSize}|${style.height}|$text';
-    final cached = _heights.remove(key);
+    final normalizedMaxWidth = maxWidth.isFinite
+        ? math.max(0.0, maxWidth)
+        : double.infinity;
+    final key = (
+      text: text,
+      style: style,
+      maxWidth: normalizedMaxWidth,
+      textScaler: textScaler,
+      textDirection: textDirection,
+      maxLines: maxLines,
+    );
+    final cached = _cache.remove(key);
     if (cached != null) {
-      _heights[key] = cached;
+      _cache[key] = cached;
+      assert(() {
+        _hits++;
+        return true;
+      }());
       return cached;
     }
 
+    assert(() {
+      _misses++;
+      return true;
+    }());
     final painter = TextPainter(
       text: TextSpan(text: text, style: style),
-      maxLines: maxLines,
       textDirection: textDirection,
-    )..layout(maxWidth: maxWidth);
-    final height = painter.size.height;
-    painter.dispose();
-
-    _heights[key] = height;
-    while (_heights.length > maxEntries) {
-      _heights.remove(_heights.keys.first);
-    }
-    return height;
-  }
-
-  void clear() => _heights.clear();
-}
-
-/// 可点击复制的 `@username` 标签。
-class CopyableUsername extends StatelessWidget {
-  const CopyableUsername({
-    super.key,
-    required this.username,
-    this.style,
-    this.iconColor,
-  });
-
-  final String username;
-  final TextStyle? style;
-  final Color? iconColor;
-
-  void _copy() {
-    Clipboard.setData(ClipboardData(text: username));
-    HapticFeedback.selectionClick();
-    ToastService.showSuccess(S.current.feedSocialUx_usernameCopied(username));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final effectiveColor =
-        iconColor ?? Colors.white.withValues(alpha: 0.72);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: _copy,
-      onLongPress: _copy,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Flexible(
-            child: Text(
-              '@$username',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style:
-                  style ??
-                  TextStyle(
-                    color: Colors.white.withValues(alpha: 0.85),
-                    fontSize: 13,
-                  ),
-            ),
-          ),
-          const SizedBox(width: 4),
-          Icon(Symbols.content_copy_rounded, size: 12, color: effectiveColor),
-        ],
-      ),
+      textScaler: textScaler,
+      maxLines: maxLines,
     );
+    assert(() {
+      _undisposedPainters++;
+      return true;
+    }());
+    final Size size;
+    try {
+      painter.layout(maxWidth: normalizedMaxWidth);
+      size = painter.size;
+    } finally {
+      painter.dispose();
+      assert(() {
+        _undisposedPainters--;
+        return true;
+      }());
+    }
+
+    _cache[key] = size;
+    while (_cache.length > maxEntries) {
+      _cache.remove(_cache.keys.first);
+    }
+    return size;
   }
 }
 
-/// 程序化纹理封面：基于用户名/UID 生成确定性几何点阵/光弧，
-/// 叠加现有 [GrainGradientBackground] 与可选自定义背景图。
-class UserProfileCover extends StatelessWidget {
-  const UserProfileCover({
-    super.key,
-    required this.seed,
-    required this.expandedHeight,
-    required this.collapseProgress,
-    this.backgroundUrl,
-  });
-
-  final String seed;
-  final double expandedHeight;
-
-  /// 展开度：1.0 = 完全展开，0.0 = 完全收起。
-  final double collapseProgress;
-  final String? backgroundUrl;
-
-  @override
-  Widget build(BuildContext context) {
-    final hasBackground = backgroundUrl != null && backgroundUrl!.isNotEmpty;
-    final cs = Theme.of(context).colorScheme;
-
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        Positioned.fill(
-          child: ClipRect(
-            child: OverflowBox(
-              alignment: Alignment.topCenter,
-              maxHeight: expandedHeight,
-              child: SizedBox(
-                height: expandedHeight,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    const GrainGradientBackground(),
-                    RepaintBoundary(
-                      child: CustomPaint(
-                        painter: _ProceduralCoverPatternPainter(
-                          seed: seed,
-                          accentColor: cs.primaryContainer,
-                          secondaryColor: cs.tertiaryContainer,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-        if (hasBackground)
-          Image(
-            image: appImageProvider(UrlHelper.resolveUrlWithCdn(backgroundUrl!)),
-            fit: BoxFit.cover,
-            alignment: Alignment.center,
-            frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-              if (wasSynchronouslyLoaded || frame != null) {
-                return AnimatedOpacity(
-                  opacity: frame != null ? 1.0 : 0.0,
-                  duration: const Duration(milliseconds: 300),
-                  child: child,
-                );
-              }
-              return const SizedBox.shrink();
-            },
-            errorBuilder: (_, _, _) => const SizedBox.shrink(),
-          ),
-        ColoredBox(
-          color: Color.lerp(
-            Colors.black.withValues(alpha: 0.56),
-            Colors.black.withValues(alpha: 0.84),
-            Curves.easeOut.transform(1.0 - collapseProgress),
-          )!,
-        ),
-      ],
-    );
-  }
+/// 复制用户名到剪贴板并给出轻触与 Toast 反馈。
+void copyUsernameToClipboard(String username) {
+  Clipboard.setData(ClipboardData(text: username));
+  HapticFeedback.selectionClick();
+  ToastService.showSuccess(S.current.feedSocialUx_usernameCopied(username));
 }
 
-class _ProceduralCoverPatternPainter extends CustomPainter {
-  const _ProceduralCoverPatternPainter({
-    required this.seed,
-    required this.accentColor,
-    required this.secondaryColor,
-  });
-
-  final String seed;
-  final Color accentColor;
-  final Color secondaryColor;
-
-  int _stableHash(String value) {
-    var hash = 0x811c9dc5;
-    for (final unit in value.codeUnits) {
-      hash ^= unit;
-      hash = (hash * 0x01000193) & 0x7fffffff;
-    }
-    return hash;
-  }
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rng = math.Random(_stableHash(seed));
-    // 柔光几何圆弧
-    for (var i = 0; i < 3; i++) {
-      final cx = size.width * (0.15 + rng.nextDouble() * 0.78);
-      final cy = size.height * (0.1 + rng.nextDouble() * 0.65);
-      final radius = size.shortestSide * (0.24 + rng.nextDouble() * 0.34);
-      final paint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2
-        ..color = (i.isEven ? accentColor : secondaryColor).withValues(
-          alpha: 0.14,
-        );
-      canvas.drawCircle(Offset(cx, cy), radius, paint);
-    }
-
-    // 稀疏点阵纹理
-    final dotPaint = Paint()..color = Colors.white.withValues(alpha: 0.08);
-    final step = 28.0;
-    final offsetX = (rng.nextDouble() * step);
-    final offsetY = (rng.nextDouble() * step);
-    for (var x = offsetX; x < size.width; x += step) {
-      for (var y = offsetY; y < size.height; y += step) {
-        if (rng.nextDouble() > 0.62) {
-          canvas.drawCircle(Offset(x, y), 1.3, dotPaint);
-        }
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _ProceduralCoverPatternPainter oldDelegate) =>
-      oldDelegate.seed != seed ||
-      oldDelegate.accentColor != accentColor ||
-      oldDelegate.secondaryColor != secondaryColor;
-}
-
-/// 模块化用户主页展开头部。
+/// 资料内容沿同一滚动轴上移，封面连续收起并成为模糊顶栏。
 class UserProfileHeader extends StatelessWidget {
   const UserProfileHeader({
     super.key,
     required this.user,
-    required this.summary,
-    required this.isOwnProfile,
-    required this.hasInfo,
-    required this.followButton,
-    required this.onAvatarTap,
-    required this.onShowUserInfo,
-    required this.statusEmojiBuilder,
-    this.onTapFollowing,
-    this.onTapFollowers,
-    this.measureCache,
+    required this.avatar,
+    required this.trailing,
+    required this.onBackground,
+    this.wide = false,
   });
 
-  final User? user;
-  final UserSummary? summary;
-  final bool isOwnProfile;
-  final bool hasInfo;
-  final Widget followButton;
-  final VoidCallback onAvatarTap;
-  final VoidCallback onShowUserInfo;
-  final Widget Function(UserStatus status) statusEmojiBuilder;
-  final VoidCallback? onTapFollowing;
-  final VoidCallback? onTapFollowers;
-  final ProfileTextMeasureCache? measureCache;
+  final User user;
+  final Widget avatar;
+  final Widget trailing;
+  final VoidCallback onBackground;
+  final bool wide;
+
+  _ProfileHeaderLayout _layout(
+    BuildContext context,
+    double width,
+    double topInset,
+  ) {
+    final style = Theme.of(
+      context,
+    ).textTheme.titleLarge!.copyWith(fontWeight: FontWeight.w700);
+    final displayName = user.name?.trim().isNotEmpty == true
+        ? user.name!
+        : user.username;
+    final titleHeight = ProfileTextMeasureCache.measure(
+      text: displayName,
+      style: style,
+      maxWidth: width - 32,
+      textScaler: MediaQuery.textScalerOf(context),
+      textDirection: Directionality.of(context),
+      maxLines: 1,
+    ).height;
+    final coverHeight = math.max(
+      topInset + kToolbarHeight + 32,
+      (width / 3).clamp(112.0, 224.0),
+    );
+    return _ProfileHeaderLayout(
+      coverHeight: coverHeight,
+      titleTop: coverHeight + (wide ? 12 : 80),
+      titleHeight: titleHeight,
+      titleStyle: style,
+      wide: wide,
+    );
+  }
 
   @override
-  Widget build(BuildContext context) {
-    final currentUser = user;
-    final hasBio = currentUser?.bio != null && currentUser!.bio!.isNotEmpty;
-    final bioHeight = _resolveBioHeight(context, hasBio ? currentUser.bio! : '');
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) =>
+        _buildHeader(context, _layout(context, constraints.maxWidth, 0)),
+  );
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // 头像 + 显示名 + @username（可点击复制）+ 关注按钮
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
+  Widget _buildHeader(
+    BuildContext context,
+    _ProfileHeaderLayout layout, {
+    double shrinkOffset = 0,
+    double topInset = 0,
+    double pullExtent = 0,
+    Widget Function(double titleOpacity, bool shareCollapsed)? toolbarBuilder,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final toolbarHeight = toolbarBuilder == null
+        ? 0.0
+        : topInset + kToolbarHeight;
+    final height = math.max(
+      toolbarHeight,
+      layout.height + pullExtent - shrinkOffset,
+    );
+    final collapsedOffset = math.max(0.0, shrinkOffset - pullExtent);
+    final remainingPull = math.max(0.0, pullExtent - shrinkOffset);
+    final collapseRange = math.max(1.0, layout.height - toolbarHeight);
+    final collapseProgress = (collapsedOffset / collapseRange).clamp(0.0, 1.0);
+    final coverHeight =
+        toolbarHeight +
+        remainingPull +
+        (layout.coverHeight - toolbarHeight) * (1 - collapseProgress);
+    final avatarProgress = (1 - collapsedOffset / 64).clamp(0.0, 1.0);
+    final blurProgress = ((shrinkOffset + pullExtent) / 80).clamp(0.0, 1.0);
+    final titleOpacity = layout.titleHeight <= 0
+        ? 0.0
+        : ((coverHeight - layout.titleTop + shrinkOffset - pullExtent) /
+                  layout.titleHeight)
+              .clamp(0.0, 1.0);
+
+    return ClipRect(
+      child: SizedBox(
+        height: height,
+        child: Stack(
           children: [
-            GestureDetector(
-              onTap: onAvatarTap,
-              child: Container(
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 2),
-                ),
-                child: Hero(
-                  tag: 'user_avatar_${currentUser?.username ?? ''}',
-                  child: SmartAvatar(
-                    imageUrl: currentUser?.getAvatarUrl() != null
-                        ? currentUser!.getAvatarUrl(size: 144)
-                        : null,
-                    radius: 36,
-                    fallbackText: currentUser?.username,
+            const Positioned.fill(child: PageBackdrop()),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: coverHeight,
+              child: ClipRect(
+                key: const ValueKey('profile-header-cover'),
+                child: IgnorePointer(
+                  ignoring: shrinkOffset > 0 || pullExtent > 0,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ImageFiltered(
+                        imageFilter: ImageFilter.blur(
+                          sigmaX: 12 * blurProgress,
+                          sigmaY: 12 * blurProgress,
+                        ),
+                        enabled: blurProgress > 0,
+                        child: UserProfileCover(
+                          imageUrl: user.backgroundUrl,
+                          heroTag: 'user_cover_${user.username}',
+                          onTap: onBackground,
+                        ),
+                      ),
+                      IgnorePointer(
+                        child: ColoredBox(
+                          color: scheme.surface.withValues(
+                            alpha: 0.28 * blurProgress,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
+            // 头像跨越封面下缘独立淡出，其他资料在封面下方裁切。
+            Positioned(
+              left: wide ? 24 : 16,
+              top: layout.coverHeight + pullExtent - 16 - shrinkOffset,
+              width: 80,
+              height: 80,
+              child: KeyedSubtree(
+                key: const ValueKey('profile-avatar'),
+                child: IgnorePointer(
+                  ignoring: avatarProgress == 0,
+                  child: Opacity(
+                    key: const ValueKey('profile-avatar-opacity'),
+                    opacity: avatarProgress * avatarProgress,
+                    child: Transform.scale(
+                      scale: 0.5 + 0.5 * avatarProgress,
+                      child: avatar,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned.fill(
+              top: coverHeight,
+              child: ClipRect(
+                key: const ValueKey('profile-header-content-clip'),
+                child: Stack(
+                  children: [
+                    Positioned(
+                      right: 16,
+                      top:
+                          layout.coverHeight +
+                          pullExtent +
+                          8 -
+                          shrinkOffset -
+                          coverHeight,
+                      child: trailing,
+                    ),
+                    Positioned(
+                      left: wide ? 128 : 16,
+                      right: wide ? 80 : 16,
+                      top:
+                          layout.titleTop +
+                          pullExtent -
+                          shrinkOffset -
+                          coverHeight,
+                      child: _CopyableUsername(
+                        username: user.username,
+                        tapToCopy: false,
                         child: Text(
-                          currentUser?.name?.isNotEmpty == true
-                              ? currentUser!.name!
-                              : (currentUser?.username ?? ''),
+                          user.name?.trim().isNotEmpty == true
+                              ? user.name!
+                              : user.username,
+                          key: const ValueKey('profile-display-name'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 22,
-                            fontWeight: FontWeight.bold,
-                            shadows: [
-                              Shadow(
-                                color: Colors.black45,
-                                offset: Offset(0, 1),
-                                blurRadius: 2,
+                          style: layout.titleStyle,
+                        ),
+                      ),
+                    ),
+                    if (wide)
+                      Positioned(
+                        left: 128,
+                        right: 80,
+                        top:
+                            layout.titleTop +
+                            layout.titleHeight +
+                            4 +
+                            pullExtent -
+                            shrinkOffset -
+                            coverHeight,
+                        child: _CopyableUsername(
+                          username: user.username,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  '@${user.username}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodyMedium
+                                      ?.copyWith(
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(
+                                Symbols.content_copy_rounded,
+                                size: 13,
+                                color: scheme.onSurfaceVariant.withValues(
+                                  alpha: 0.72,
+                                ),
                               ),
                             ],
                           ),
                         ),
                       ),
-                      if (currentUser?.status != null) ...[
-                        const SizedBox(width: 8),
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: statusEmojiBuilder(currentUser!.status!),
-                        ),
-                      ],
-                    ],
-                  ),
-                  if (currentUser?.username != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2, bottom: 6),
-                      child: CopyableUsername(username: currentUser!.username),
-                    )
-                  else
-                    const SizedBox(height: 6),
-                ],
+                  ],
+                ),
               ),
             ),
-            if (currentUser != null && !isOwnProfile) ...[
-              const SizedBox(width: 12),
-              followButton,
-            ],
+            if (toolbarBuilder != null)
+              Positioned(
+                top: remainingPull,
+                left: 0,
+                right: 0,
+                height: toolbarHeight,
+                child: IconButtonTheme(
+                  data: IconButtonThemeData(
+                    style:
+                        (Theme.of(context).iconButtonTheme.style ??
+                                const ButtonStyle())
+                            .copyWith(
+                              fixedSize: const WidgetStatePropertyAll(
+                                Size.square(40),
+                              ),
+                              shape: WidgetStatePropertyAll(
+                                context.shapes.circle() as OutlinedBorder,
+                              ),
+                              foregroundColor: WidgetStatePropertyAll(
+                                scheme.onSurface,
+                              ),
+                              backgroundColor: WidgetStatePropertyAll(
+                                scheme.surface.withValues(alpha: 0.72),
+                              ),
+                            ),
+                  ),
+                  child: toolbarBuilder(
+                    titleOpacity,
+                    layout.coverHeight + 8 + pullExtent - shrinkOffset <=
+                        coverHeight,
+                  ),
+                ),
+              ),
           ],
         ),
-        const SizedBox(height: 16),
-
-        // 封禁/禁言 与 简介互斥
-        if (currentUser != null &&
-            (currentUser.isSuspended || currentUser.isSilenced))
-          GestureDetector(
-            onTap: onShowUserInfo,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (currentUser.isSuspended) ...[
-                  _RestrictionBanner(
-                    icon: Symbols.block_rounded,
-                    label: currentUser.isSuspendedForever
-                        ? context.l10n.userProfile_suspendedBannerForever
-                        : context.l10n.userProfile_suspendedBannerUntil(
-                            TimeUtils.formatFullDate(currentUser.suspendedTill),
-                          ),
-                    reason: currentUser.suspendReason,
-                    color: Colors.redAccent,
-                  ),
-                  if (currentUser.isSilenced) const SizedBox(height: 8),
-                ],
-                if (currentUser.isSilenced)
-                  _RestrictionBanner(
-                    icon: Symbols.mic_off_rounded,
-                    label: currentUser.isSilencedForever
-                        ? context.l10n.userProfile_silencedBannerForever
-                        : context.l10n.userProfile_silencedBannerUntil(
-                            TimeUtils.formatFullDate(currentUser.silencedTill),
-                          ),
-                    reason: currentUser.silenceReason,
-                    color: Colors.orangeAccent,
-                  ),
-              ],
-            ),
-          )
-        else ...[
-          const SizedBox(height: 8),
-          GestureDetector(
-            onTap: hasInfo ? onShowUserInfo : null,
-            child: Container(
-              constraints: BoxConstraints(minHeight: bioHeight.clamp(48.0, 56.0)),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: hasBio
-                        ? CollapsedHtmlContent(
-                            html: currentUser.bio!,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            textStyle: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.9),
-                              fontSize: 14,
-                              height: 1.3,
-                            ),
-                          )
-                        : Text(
-                            context.l10n.userProfile_noBio,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.5),
-                              fontSize: 14,
-                              height: 1.3,
-                              fontStyle: FontStyle.italic,
-                            ),
-                          ),
-                  ),
-                  if (hasInfo) ...[
-                    const SizedBox(width: 8),
-                    Icon(
-                      Symbols.chevron_right_rounded,
-                      size: 16,
-                      color: Colors.white.withValues(alpha: 0.6),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        ],
-
-        const SizedBox(height: 14),
-        if (summary != null && currentUser != null)
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (currentUser.totalFollowing != null ||
-                  currentUser.totalFollowers != null)
-                Wrap(
-                  spacing: 16,
-                  children: [
-                    if (currentUser.totalFollowing != null)
-                      GestureDetector(
-                        onTap: onTapFollowing,
-                        child: _ProfileStatSlot(
-                          value: NumberUtils.formatCount(
-                            currentUser.totalFollowing!,
-                          ),
-                          label: context.l10n.userProfile_following,
-                          rawValue: currentUser.totalFollowing!,
-                        ),
-                      ),
-                    if (currentUser.totalFollowers != null)
-                      GestureDetector(
-                        onTap: onTapFollowers,
-                        child: _ProfileStatSlot(
-                          value: NumberUtils.formatCount(
-                            currentUser.totalFollowers!,
-                          ),
-                          label: context.l10n.userProfile_followers,
-                          rawValue: currentUser.totalFollowers!,
-                        ),
-                      ),
-                  ],
-                ),
-              if (currentUser.totalFollowing != null ||
-                  currentUser.totalFollowers != null)
-                const SizedBox(height: 8),
-              Wrap(
-                spacing: 16,
-                runSpacing: 6,
-                children: [
-                  _ProfileStatSlot(
-                    value: summary!.daysVisited.toString(),
-                    label: context.l10n.feedSocialUx_userCardDaysJoined,
-                    rawValue: summary!.daysVisited,
-                  ),
-                  _ProfileStatSlot(
-                    value: NumberUtils.formatCount(currentUser.trustLevel),
-                    label: context.l10n.feedSocialUx_userCardLevel,
-                    rawValue: currentUser.trustLevel,
-                  ),
-                  _ProfileStatSlot(
-                    value:
-                        (currentUser.gamificationScore ??
-                                summary!.likesReceived)
-                            .toString(),
-                    label: context.l10n.feedSocialUx_userCardChickens,
-                    rawValue:
-                        currentUser.gamificationScore ?? summary!.likesReceived,
-                  ),
-                  _ProfileStatSlot(
-                    value: NumberUtils.formatCount(summary!.topicCount),
-                    label: context.l10n.feedSocialUx_userCardTopics,
-                    rawValue: summary!.topicCount,
-                  ),
-                  _ProfileStatSlot(
-                    value: NumberUtils.formatCount(summary!.postCount),
-                    label: context.l10n.feedSocialUx_userCardComments,
-                    rawValue: summary!.postCount,
-                  ),
-                ],
-              ),
-            ],
-          ),
-
-        if (currentUser?.lastPostedAt != null ||
-            currentUser?.lastSeenAt != null) ...[
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Symbols.flash_on_rounded,
-                  size: 12,
-                  color: Colors.white70,
-                ),
-                const SizedBox(width: 4),
-                RelativeTimeText(
-                  dateTime:
-                      currentUser?.lastSeenAt ?? currentUser!.lastPostedAt!,
-                  style: const TextStyle(color: Colors.white70, fontSize: 11),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ],
+      ),
     );
-  }
-
-  double _resolveBioHeight(BuildContext context, String rawHtml) {
-    final plain = rawHtml.replaceAll(RegExp(r'<[^>]*>'), ' ').trim();
-    if (plain.isEmpty || measureCache == null) return 52.0;
-    final maxWidth = (MediaQuery.sizeOf(context).width - 88).clamp(
-      120.0,
-      760.0,
-    );
-    final measured = measureCache!.measureHeight(
-      text: plain,
-      style: const TextStyle(fontSize: 14, height: 1.3),
-      maxWidth: maxWidth,
-      textDirection: Directionality.of(context),
-      maxLines: 2,
-    );
-    return measured + 16;
   }
 }
 
-/// 收起态标题栏组件。
-class UserProfileCollapsedTitle extends StatelessWidget {
-  const UserProfileCollapsedTitle({
+class UserProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
+  UserProfileHeaderDelegate({
+    required BuildContext context,
+    required double width,
+    required this.header,
+    required this.toolbarBuilder,
+    required this.topInset,
+    this.pullExtent = 0,
+  }) : _layout = header._layout(context, width, topInset);
+
+  final UserProfileHeader header;
+  final Widget Function(double titleOpacity, bool shareCollapsed)
+  toolbarBuilder;
+  final double topInset;
+  final double pullExtent;
+  final _ProfileHeaderLayout _layout;
+
+  @override
+  double get minExtent => topInset + kToolbarHeight;
+  @override
+  double get maxExtent => _layout.height + pullExtent;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) => header._buildHeader(
+    context,
+    _layout,
+    shrinkOffset: shrinkOffset.clamp(0.0, maxExtent - minExtent),
+    topInset: topInset,
+    pullExtent: pullExtent,
+    toolbarBuilder: toolbarBuilder,
+  );
+
+  @override
+  bool shouldRebuild(UserProfileHeaderDelegate oldDelegate) => true;
+}
+
+class _ProfileHeaderLayout {
+  const _ProfileHeaderLayout({
+    required this.coverHeight,
+    required this.titleTop,
+    required this.titleHeight,
+    required this.titleStyle,
+    required this.wide,
+  });
+  final double coverHeight;
+  final double titleTop;
+  final double titleHeight;
+  final TextStyle titleStyle;
+  final bool wide;
+  double get height => wide
+      ? math.max(coverHeight + 80, titleTop + titleHeight + 32)
+      : titleTop + titleHeight + 2;
+}
+
+/// 复制交互只覆盖文字本身，保留原有排版和辅助功能提示。
+class _CopyableUsername extends StatelessWidget {
+  const _CopyableUsername({
+    required this.username,
+    required this.child,
+    this.tapToCopy = true,
+  });
+
+  final String username;
+  final Widget child;
+  final bool tapToCopy;
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: AlignmentDirectional.centerStart,
+    widthFactor: 1,
+    child: Semantics(
+      onLongPressHint: context.l10n.feedSocialUx_userCardCopyUsername,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: tapToCopy ? () => copyUsernameToClipboard(username) : null,
+        onLongPress: () => copyUsernameToClipboard(username),
+        child: child,
+      ),
+    ),
+  );
+}
+
+/// 身份、NodeSeek 核心统计胶囊、关注数据和简介按阅读顺序排列，长内容保持自然高度。
+class UserProfileDetails extends StatelessWidget {
+  const UserProfileDetails({
     super.key,
     required this.user,
-    required this.opacity,
-    required this.onTap,
+    this.summary,
+    required this.onAbout,
+    required this.onFollowing,
+    required this.onFollowers,
+    this.statusIcon,
+    this.restriction,
+    this.showUsername = true,
+    this.isBlocked = false,
   });
 
-  final User? user;
-  final double opacity;
-  final VoidCallback? onTap;
+  final User user;
+  final UserSummary? summary;
+  final VoidCallback onAbout;
+  final VoidCallback onFollowing;
+  final VoidCallback onFollowers;
+  final Widget? statusIcon;
+  final Widget? restriction;
+  final bool showUsername;
+  final bool isBlocked;
 
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: opacity > 0.5 ? onTap : null,
-      behavior: HitTestBehavior.opaque,
-      child: Opacity(
-        opacity: opacity,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SmartAvatar(
-              imageUrl: user?.getAvatarUrl() != null
-                  ? user!.getAvatarUrl(size: 64)
-                  : null,
-              radius: 16,
-              fallbackText: user?.username,
-              border: Border.all(color: Colors.white70, width: 1),
-            ),
-            const SizedBox(width: 12),
-            Flexible(
-              child: Text(
-                user?.name?.isNotEmpty == true
-                    ? user!.name!
-                    : (user?.username ?? ''),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+  String _blockedBadgeLabel(BuildContext context) {
+    final v = context.l10n['reader_editor_ux.reader_editor_ux_user_blocked_badge'];
+    return v is String && v.isNotEmpty ? v : '已屏蔽';
   }
-}
-
-class _ProfileStatSlot extends StatelessWidget {
-  const _ProfileStatSlot({
-    required this.value,
-    required this.label,
-    required this.rawValue,
-  });
-
-  final String value;
-  final String label;
-  final int rawValue;
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: '$rawValue',
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.baseline,
-        textBaseline: TextBaseline.alphabetic,
-        children: [
-          Text(
-            value,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 17,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.7),
-              fontSize: 12,
-            ),
-          ),
-        ],
-      ),
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final muted = theme.textTheme.bodyMedium?.copyWith(
+      color: scheme.onSurfaceVariant,
     );
-  }
-}
+    final description = user.status?.description?.trim();
+    final chickens = user.gamificationScore ?? summary?.likesReceived;
 
-class _RestrictionBanner extends StatelessWidget {
-  const _RestrictionBanner({
-    required this.icon,
-    required this.label,
-    required this.reason,
-    required this.color,
-  });
-
-  final IconData icon;
-  final String label;
-  final String? reason;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withValues(alpha: 0.3)),
-      ),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          if (showUsername)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  _CopyableUsername(
+                    username: user.username,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('@${user.username}', style: muted),
+                        const SizedBox(width: 4),
+                        Icon(
+                          Symbols.content_copy_rounded,
+                          size: 13,
+                          color: scheme.onSurfaceVariant.withValues(alpha: 0.72),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (isBlocked)
+                    _statPill(
+                      context,
+                      icon: Symbols.block_rounded,
+                      text: _blockedBadgeLabel(context),
+                      background: scheme.errorContainer.withValues(alpha: 0.72),
+                      foreground: scheme.onErrorContainer,
+                    ),
+                ],
+              ),
+            )
+          else if (isBlocked)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _statPill(
+                context,
+                icon: Symbols.block_rounded,
+                text: _blockedBadgeLabel(context),
+                background: scheme.errorContainer.withValues(alpha: 0.72),
+                foreground: scheme.onErrorContainer,
+              ),
+            ),
+
+          // NodeSeek 核心统计胶囊：Lv 等级 / 鸡腿 / 主题 / 评论 / 加入天数
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
             children: [
-              Icon(icon, size: 16, color: color),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    color: color,
-                    fontSize: 13,
-                    fontWeight: FontWeight.bold,
+              _statPill(
+                context,
+                icon: Symbols.diamond_rounded,
+                text: 'Lv.${user.trustLevel}',
+                background: scheme.primaryContainer.withValues(alpha: 0.72),
+                foreground: scheme.onPrimaryContainer,
+                bold: true,
+              ),
+              if (chickens != null)
+                _statPill(
+                  context,
+                  icon: Symbols.restaurant_menu_rounded,
+                  text:
+                      '${NumberUtils.formatCount(chickens)} ${context.l10n.feedSocialUx_userCardChickens}',
+                ),
+              if (summary != null) ...[
+                _statPill(
+                  context,
+                  icon: Symbols.article_rounded,
+                  text:
+                      '${NumberUtils.formatCount(summary!.topicCount)} ${context.l10n.feedSocialUx_userCardTopics}',
+                ),
+                _statPill(
+                  context,
+                  icon: Symbols.chat_bubble_rounded,
+                  text:
+                      '${NumberUtils.formatCount(summary!.postCount)} ${context.l10n.feedSocialUx_userCardComments}',
+                ),
+                if (summary!.daysVisited > 0)
+                  _statPill(
+                    context,
+                    icon: Symbols.timer_rounded,
+                    text:
+                        '${summary!.daysVisited} ${context.l10n.feedSocialUx_userCardDaysJoined}',
+                  ),
+              ],
+            ],
+          ),
+
+          if (description != null && description.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (statusIcon != null) ...[
+                    statusIcon!,
+                    const SizedBox(width: 8),
+                  ],
+                  Expanded(child: EmojiText(description)),
+                ],
+              ),
+            ),
+
+          if (restriction != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: restriction!,
+            ),
+
+          if (user.bio?.isNotEmpty == true)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: InkWell(
+                onTap: onAbout,
+                borderRadius: context.shapes.borderRadius(8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: CollapsedHtmlContent(
+                    html: user.bio!,
+                    maxLines: 3,
+                    textStyle: theme.textTheme.bodyMedium,
                   ),
                 ),
               ),
-            ],
-          ),
-          if (reason != null && reason!.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(
-              reason!,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.8),
-                fontSize: 12,
-                height: 1.4,
+            ),
+
+          if (user.location?.isNotEmpty == true ||
+              user.createdAt != null ||
+              user.lastSeenAt != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Wrap(
+                spacing: 14,
+                runSpacing: 6,
+                children: [
+                  if (user.location?.isNotEmpty == true)
+                    _metadata(
+                      context,
+                      Symbols.location_on_rounded,
+                      Text(user.location!, style: muted),
+                    ),
+                  if (user.createdAt != null)
+                    _metadata(
+                      context,
+                      Symbols.calendar_month_rounded,
+                      Text(
+                        '${context.l10n.userProfile_joinDate} ${TimeUtils.formatFullDate(user.createdAt)}',
+                        style: muted,
+                      ),
+                    ),
+                  if (user.lastSeenAt != null)
+                    _metadata(
+                      context,
+                      Symbols.schedule_rounded,
+                      RelativeTimeText(dateTime: user.lastSeenAt!, style: muted),
+                    ),
+                ],
               ),
             ),
-          ],
+
+          if (user.totalFollowing != null || user.totalFollowers != null)
+            Wrap(
+              spacing: 20,
+              children: [
+                if (user.totalFollowing != null)
+                  _followCount(
+                    context,
+                    user.totalFollowing!,
+                    context.l10n.userProfile_following,
+                    onFollowing,
+                  ),
+                if (user.totalFollowers != null)
+                  _followCount(
+                    context,
+                    user.totalFollowers!,
+                    context.l10n.userProfile_followers,
+                    onFollowers,
+                  ),
+              ],
+            ),
         ],
+      ),
+    );
+  }
+
+  Widget _statPill(
+    BuildContext context, {
+    required IconData icon,
+    required String text,
+    Color? background,
+    Color? foreground,
+    bool bold = false,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final fg = foreground ?? scheme.onSurfaceVariant;
+    final bg =
+        background ?? scheme.surfaceContainerHighest.withValues(alpha: 0.55);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: ShapeDecoration(
+        color: bg,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: context.shapes.borderRadius(8),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ExcludeSemantics(child: Icon(icon, size: 13, color: fg)),
+          const SizedBox(width: 4),
+          Text(
+            text,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: fg,
+              fontWeight: bold ? FontWeight.w700 : FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _metadata(BuildContext context, IconData icon, Widget child) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      ExcludeSemantics(
+        child: Icon(
+          icon,
+          size: 16,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+      ),
+      const SizedBox(width: 4),
+      Flexible(child: child),
+    ],
+  );
+
+  Widget _followCount(
+    BuildContext context,
+    int count,
+    String label,
+    VoidCallback onTap,
+  ) {
+    final theme = Theme.of(context);
+    return TextButton(
+      onPressed: onTap,
+      style: TextButton.styleFrom(
+        padding: EdgeInsets.zero,
+        foregroundColor: theme.colorScheme.onSurface,
+        minimumSize: const Size(48, 48),
+      ),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: NumberUtils.formatCount(count),
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            TextSpan(
+              text: ' $label',
+              style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+            ),
+          ],
+        ),
+        style: theme.textTheme.bodyMedium,
       ),
     );
   }

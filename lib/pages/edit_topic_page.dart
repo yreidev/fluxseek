@@ -1,21 +1,29 @@
 import 'package:app_icons/app_icons.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:fluxseek/widgets/common/loading_spinner.dart';
-import 'package:fluxseek/widgets/markdown_editor/markdown_editor.dart';
-import 'package:fluxseek/models/category.dart';
-import 'package:fluxseek/models/topic.dart';
-
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import 'package:fluxseek/providers/nodeseek_providers.dart';
-import 'package:fluxseek/services/app_error_handler.dart';
-import 'package:fluxseek/services/nodeseek/node_seek_client.dart';
-import 'package:fluxseek/services/nodeseek/node_seek_service.dart';
-import 'package:fluxseek/services/nodeseek/ssr_parser.dart';
-import 'package:fluxseek/services/toast_service.dart';
-import 'package:fluxseek/widgets/markdown_editor/markdown_renderer.dart';
-import 'package:fluxseek/widgets/topic/topic_editor_helpers.dart';
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:m3e_ui/m3e_ui.dart';
+import 'package:material_ui/material_ui.dart';
+
 import '../l10n/s.dart';
+import '../models/category.dart';
+import '../models/topic.dart';
+import '../providers/nodeseek_providers.dart';
+import '../services/app_error_handler.dart';
+import '../services/nodeseek/node_seek_client.dart';
+import '../services/nodeseek/node_seek_service.dart';
+import '../services/nodeseek/ssr_parser.dart';
+import '../services/toast_service.dart';
+import '../utils/platform_utils.dart';
+import '../widgets/common/error_view.dart';
+import '../widgets/common/top_fade_scrim.dart';
+import '../widgets/markdown_editor/composer_page_chrome.dart';
+import '../widgets/markdown_editor/markdown_editor.dart';
+import '../widgets/markdown_editor/markdown_renderer.dart';
+import '../widgets/topic/topic_editor_helpers.dart';
 
 /// 编辑话题结果
 class EditTopicResult {
@@ -54,19 +62,22 @@ class EditTopicPage extends ConsumerStatefulWidget {
 
 class _EditTopicPageState extends ConsumerState<EditTopicPage> {
   final _formKey = GlobalKey<FormState>();
+  final _chrome = ComposerChromeController();
   final _titleController = TextEditingController();
+  final _titleFocusNode = FocusNode(debugLabel: 'EditTopicTitleFocus');
   final _contentController = TextEditingController();
-  final _contentFocusNode = FocusNode();
+  final _contentFocusNode = FocusNode(debugLabel: 'EditTopicContentFocus');
   final _editorKey = GlobalKey<MarkdownEditorState>();
 
   Category? _selectedCategory;
   List<String> _selectedTags = [];
   bool _isSubmitting = false;
   bool _showPreview = false;
-  bool _showEmojiPanel = false;
+  bool _previewHadFocus = false;
+  bool _showOverlayPanel = false;
   bool _isLoadingContent = true;
 
-  final PageController _pageController = PageController();
+  int _titleLength = 0;
   int _contentLength = 0;
 
   // 首贴（可能从 widget 传入，也可能异步加载）
@@ -89,25 +100,32 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
   /// 是否可以编辑首贴内容（需要有首贴且有编辑权限）
   bool get _canEditContent => _firstPost?.canEdit ?? false;
 
+  double get _topChromeInset =>
+      TopFadeScrim.barHeightFor(context) +
+      (PlatformUtils.isDesktop &&
+              MediaQuery.sizeOf(context).width <
+                  ComposerPageGrid.expandedWidth &&
+              !_isPrivateMessage
+          ? 56
+          : 0);
+
   @override
   void initState() {
     super.initState();
 
-    // 预填充数据
     _titleController.text = widget.topicDetail.title;
+    _titleLength = _titleController.text.trim().length;
     _originalTitle = widget.topicDetail.title;
     _originalCategoryId = widget.topicDetail.categoryId;
     _originalTags =
         widget.topicDetail.tags?.map((tag) => tag.name).toList() ?? [];
     _selectedTags = List.from(_originalTags!);
 
-    // 初始化首贴
-    _firstPost = widget.firstPost;
+    _titleController.addListener(_updateTitleLength);
 
-    // 加载首贴和内容
+    _firstPost = widget.firstPost;
     _loadFirstPostAndContent();
 
-    // 非私信时加载分类数据
     if (!_isPrivateMessage) {
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => _loadSelectedCategory(),
@@ -133,7 +151,6 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
     final service = ref.read(nodeSeekClientProvider);
 
     try {
-      // 如果没有首贴但有首贴 ID，先加载首贴
       if (_firstPost == null && widget.firstPostId != null) {
         final postStream = await service.getPosts(widget.topicDetail.id, [
           widget.firstPostId!,
@@ -165,7 +182,6 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
         _contentLength = raw.length;
       }
 
-      // 可编辑时添加字符计数监听器
       if (mounted && _canEditContent && !_contentListenerAttached) {
         _contentController.addListener(_updateContentLength);
         _contentListenerAttached = true;
@@ -220,11 +236,21 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
 
   @override
   void dispose() {
-    _pageController.dispose();
+    _chrome.dispose();
+    _titleController.removeListener(_updateTitleLength);
+    if (_contentListenerAttached) {
+      _contentController.removeListener(_updateContentLength);
+    }
     _titleController.dispose();
+    _titleFocusNode.dispose();
     _contentController.dispose();
     _contentFocusNode.dispose();
     super.dispose();
+  }
+
+  void _updateTitleLength() {
+    final len = _titleController.text.trim().length;
+    if (len != _titleLength) setState(() => _titleLength = len);
   }
 
   void _updateContentLength() {
@@ -236,33 +262,32 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
   }
 
   void _togglePreview() {
-    if (_showPreview) {
-      _pageController.animateToPage(
-        0,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeInOut,
-      );
-    } else {
-      _pageController.animateToPage(
-        1,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeInOut,
-      );
+    final leaving = _showPreview;
+    if (!leaving) {
+      _previewHadFocus = _contentFocusNode.hasFocus;
+      _editorKey.currentState?.closeEmojiPanel();
       FocusScope.of(context).unfocus();
+    }
+    setState(() => _showPreview = !leaving);
+    if (leaving && _previewHadFocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _editorKey.currentState?.resumeEditing();
+      });
     }
   }
 
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) {
-      // 预览模式下验证错误不可见，切回编辑模式并提示
+    if (_isSubmitting || _isLoadingContent) return;
+    if (_formKey.currentState?.validate() != true) {
       if (_showPreview) {
         _togglePreview();
         ToastService.showInfo(S.current.common_checkInput);
       }
+      _editorKey.currentState?.scrollToTop();
       return;
     }
 
-    // 手动验证内容
     if (_canEditContent) {
       final minContentLength = _isPrivateMessage
           ? (ref.read(minPmPostLengthProvider).value ?? 10)
@@ -282,14 +307,12 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
       }
     }
 
-    // 只有在有权限编辑元数据且不是私信时才验证分类
     if (_canEditMetadata && !_isPrivateMessage && _selectedCategory == null) {
       if (_showPreview) _togglePreview();
       ToastService.showInfo(S.current.createTopic_selectCategory);
       return;
     }
 
-    // 只有在有权限编辑元数据时才验证标签数量
     if (_canEditMetadata &&
         !_isPrivateMessage &&
         _selectedCategory != null &&
@@ -309,9 +332,7 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
       final newTitle = _titleController.text.trim();
       final newContent = _contentController.text;
 
-      // 检测话题元数据变化（仅当有权限编辑元数据时）
       final titleChanged = _canEditMetadata && newTitle != _originalTitle;
-      // 私信不支持分类和标签
       final categoryChanged =
           _canEditMetadata &&
           !_isPrivateMessage &&
@@ -321,13 +342,11 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
           _canEditMetadata &&
           !_isPrivateMessage &&
           !_listEquals(_selectedTags, _originalTags ?? []);
-      // 检测内容变化（仅当有权限编辑内容时）
       final contentChanged = _canEditContent && newContent != _originalContent;
 
       // NodeSeek: title + content 通过一次 edit-discussion 调用完成，并保留现有 rank
       Post? updatedPost;
       if (titleChanged || contentChanged) {
-        // 若初始化时未能加载到 rank 或原帖内容，提交前先查缓存再拉取一次 SSR，避免误重置权限或清空正文。
         _originalRank ??= NodeSeekService(
           service.dio,
         ).cachedTopicRank(widget.topicDetail.id);
@@ -356,7 +375,6 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
 
       if (!mounted) return;
 
-      // 返回编辑结果
       Navigator.of(context).pop(
         EditTopicResult(
           title: titleChanged ? newTitle : null,
@@ -384,75 +402,280 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
     return true;
   }
 
+  Widget? _buildMetaBar(
+    List<Category> categories,
+    bool canTagTopics,
+    AsyncValue<List<String>> tagsAsync, {
+    bool floating = false,
+  }) {
+    if (_isPrivateMessage) return null;
+    return ComposerMetaBar(
+      category: _selectedCategory,
+      categories: categories,
+      onCategorySelected: _onCategorySelected,
+      showTags: canTagTopics,
+      selectedTags: _selectedTags,
+      allTags: tagsAsync.value ?? const [],
+      onTagsChanged: (tags) => setState(() => _selectedTags = tags),
+      enabled: _canEditMetadata && !_isSubmitting,
+      floating: floating,
+    );
+  }
+
+  Widget _buildComposerHeader(ThemeData theme, int minTitleLength) {
+    final cs = theme.colorScheme;
+    final remaining = _canEditMetadata ? (minTitleLength - _titleLength) : 0;
+    return ComposerReadingPadding(
+      vertical: EdgeInsets.only(
+        top: _topChromeInset + ComposerChromeScope.contentGap,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Stack(
+            children: [
+              TextFormField(
+                controller: _titleController,
+                focusNode: _titleFocusNode,
+                enabled: _canEditMetadata,
+                decoration: InputDecoration(
+                  hintMaxLines: 1,
+                  hintText: context.l10n.createTopic_titleHint,
+                  hintStyle: TextStyle(
+                    color: cs.onSurfaceVariant.withValues(alpha: 0.5),
+                    fontWeight: FontWeight.normal,
+                  ),
+                  contentPadding: EdgeInsets.zero,
+                  isDense: true,
+                ).withoutBorder(),
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0,
+                  color: _canEditMetadata ? null : cs.onSurfaceVariant,
+                ),
+                maxLines: null,
+                maxLength: 200,
+                buildCounter:
+                    (
+                      context, {
+                      required currentLength,
+                      required isFocused,
+                      maxLength,
+                    }) => null,
+                validator: _canEditMetadata
+                    ? (value) {
+                        if (value == null || value.trim().isEmpty) {
+                          return context.l10n.createTopic_enterTitle;
+                        }
+                        if (value.trim().length < minTitleLength) {
+                          return context.l10n.createTopic_minTitleLength(
+                            minTitleLength,
+                          );
+                        }
+                        return null;
+                      }
+                    : null,
+                onTap: () {
+                  _editorKey.currentState?.closeEmojiPanel();
+                },
+              ),
+              if (remaining > 0)
+                Positioned(
+                  right: 0,
+                  bottom: 0,
+                  child: IgnorePointer(
+                    child: Text(
+                      '$_titleLength / $minTitleLength',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: cs.onSurfaceVariant.withValues(alpha: 0.65),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Divider(height: 1, color: cs.outlineVariant.withValues(alpha: 0.28)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBodyOverlay(ThemeData theme) {
+    final cs = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: ShapeDecoration(
+        color: cs.surfaceContainerHigh.withValues(alpha: 0.8),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: context.shapes.borderRadius(9999),
+        ),
+      ),
+      child: Text(
+        context.l10n.createTopic_charCount(_contentLength),
+        style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final categoriesAsync = ref.watch(categoriesProvider);
+    final categories = categoriesAsync.value ?? const <Category>[];
     final tagsAsync = ref.watch(tagsProvider);
     final canTagTopics = ref.watch(canTagTopicsProvider).value ?? false;
     final theme = Theme.of(context);
 
-    // 获取站点配置的最小长度
     final minTitleLength = _isPrivateMessage
         ? (ref.watch(minPmTitleLengthProvider).value ?? 2)
         : (ref.watch(minTopicTitleLengthProvider).value ?? 15);
 
-    return PopScope(
-      canPop: !_showEmojiPanel,
-      onPopInvokedWithResult: (bool didPop, dynamic result) async {
+    final desktop = PlatformUtils.isDesktop;
+    final grid = ComposerPageGrid.of(context);
+    final inlineProperties = desktop && grid.expanded;
+    final isMac = defaultTargetPlatform == TargetPlatform.macOS;
+    final metadata = _buildMetaBar(
+      categories,
+      canTagTopics,
+      tagsAsync,
+      floating: true,
+    );
+
+    final page = PopScope(
+      canPop: !_showOverlayPanel,
+      onPopInvokedWithResult: (bool didPop, dynamic result) {
         if (didPop) return;
         _editorKey.currentState?.closeEmojiPanel();
       },
       child: Scaffold(
-        resizeToAvoidBottomInset: false,
-        appBar: AppBar(
-          title: Text(
-            _isPrivateMessage
-                ? context.l10n.editTopic_editPm
-                : context.l10n.editTopic_editTopic,
-          ),
-          scrolledUnderElevation: 0,
-          actions: [
-            Padding(
-              padding: const EdgeInsets.only(right: 16),
-              child: FilledButton(
-                onPressed: (_isSubmitting || _isLoadingContent)
-                    ? null
-                    : _submit,
-                style: FilledButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+        resizeToAvoidBottomInset: !_canEditContent,
+        extendBodyBehindAppBar: true,
+        appBar: ComposerAutoHideAppBar(
+          child: AppBar(
+            centerTitle: false,
+            automaticallyImplyLeading: false,
+            leading: grid.leading,
+            leadingWidth: grid.leadingWidth,
+            titleSpacing: grid.titleSpacing,
+            title: Row(
+              children: [
+                Flexible(
+                  child: ComposerBarTitle(
+                    child: Text(
+                      _isPrivateMessage
+                          ? context.l10n.editTopic_editPm
+                          : context.l10n.editTopic_editTopic,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                 ),
-                child: _isSubmitting
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : Text(context.l10n.common_save),
+                if (inlineProperties && metadata != null) ...[
+                  const SizedBox(width: 20),
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 390),
+                      child: TextFieldTapRegion(child: metadata),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            bottom: desktop && !inlineProperties && metadata != null
+                ? PreferredSize(
+                    preferredSize: const Size.fromHeight(56),
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        grid.contentStart,
+                        0,
+                        grid.end,
+                        12,
+                      ),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextFieldTapRegion(child: metadata),
+                      ),
+                    ),
+                  )
+                : null,
+            backgroundColor: Colors.transparent,
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            scrolledUnderElevation: 0,
+            systemOverlayStyle: ComposerAutoHideAppBar.overlayStyle(
+              theme.brightness,
+            ),
+            actions: [
+              ComposerHeaderActions(
+                floating: true,
+                endInset: grid.end,
+                submitLabel: context.l10n.common_save,
+                submitIcon: Symbols.check_rounded,
+                onSubmit: (_isSubmitting || _isLoadingContent) ? null : _submit,
+                submitting: _isSubmitting,
+                previewing: _showPreview,
+                onTogglePreview:
+                    !_isSubmitting && !_isLoadingContent && _canEditContent
+                    ? _togglePreview
+                    : null,
+              ),
+            ],
+          ),
+        ),
+        body: Stack(
+          children: [
+            _isPrivateMessage
+                ? _buildBody(
+                    theme,
+                    const [],
+                    canTagTopics,
+                    tagsAsync,
+                    minTitleLength,
+                    desktop: desktop,
+                  )
+                : categoriesAsync.when(
+                    data: (cats) => _buildBody(
+                      theme,
+                      cats,
+                      canTagTopics,
+                      tagsAsync,
+                      minTitleLength,
+                      desktop: desktop,
+                    ),
+                    loading: () => const Center(child: LoadingSpinner()),
+                    error: (err, stack) => ErrorView(
+                      error: err,
+                      stackTrace: stack,
+                      onRetry: () => ref.invalidate(categoriesProvider),
+                    ),
+                  ),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: ComposerTopFade(
+                height: _topChromeInset + TopFadeScrim.tail,
+                statusBarHeight: MediaQuery.viewPaddingOf(context).top,
               ),
             ),
           ],
         ),
-        body: _isPrivateMessage
-            ? _buildBody(theme, [], canTagTopics, tagsAsync, minTitleLength)
-            : categoriesAsync.when(
-                data: (categories) => _buildBody(
-                  theme,
-                  categories,
-                  canTagTopics,
-                  tagsAsync,
-                  minTitleLength,
-                ),
-                loading: () => const Center(child: LoadingSpinner()),
-                error: (err, stack) => Center(
-                  child: Text(
-                    context.l10n.createTopic_loadCategoryFailed(err.toString()),
-                  ),
-                ),
-              ),
+      ),
+    );
+
+    return CallbackShortcuts(
+      bindings: {
+        SingleActivator(
+          LogicalKeyboardKey.enter,
+          meta: isMac,
+          control: !isMac,
+        ): () {
+          if (!_isSubmitting && !_isLoadingContent) _submit();
+        },
+      },
+      child: ComposerChromeScope(
+        controller: _chrome,
+        topInset: _topChromeInset,
+        child: page,
       ),
     );
   }
@@ -462,269 +685,116 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
     List<Category> categories,
     bool canTagTopics,
     AsyncValue<List<String>> tagsAsync,
-    int minTitleLength,
-  ) {
+    int minTitleLength, {
+    required bool desktop,
+  }) {
     if (_isLoadingContent) {
       return const Center(child: LoadingSpinner());
     }
 
-    // 构建元数据编辑区域（标题、分类、标签）
-    Widget buildMetadataSection() {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // 标题输入
-          TextFormField(
-            controller: _titleController,
-            enabled: _canEditMetadata,
-            decoration: InputDecoration(
-              hintText: context.l10n.createTopic_titleHint,
-              hintStyle: TextStyle(
-                color: theme.colorScheme.onSurfaceVariant.withValues(
-                  alpha: 0.5,
-                ),
-                fontWeight: FontWeight.normal,
-              ),
-              border: InputBorder.none,
-              contentPadding: EdgeInsets.zero,
-              isDense: true,
-            ),
-            style: theme.textTheme.headlineSmall?.copyWith(
-              fontWeight: FontWeight.w900,
-              letterSpacing: -0.5,
-              color: _canEditMetadata
-                  ? null
-                  : theme.colorScheme.onSurfaceVariant,
-            ),
-            maxLines: null,
-            maxLength: 200,
-            buildCounter:
-                (
-                  context, {
-                  required currentLength,
-                  required isFocused,
-                  maxLength,
-                }) => null,
-            validator: _canEditMetadata
-                ? (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return context.l10n.createTopic_enterTitle;
-                    }
-                    if (value.trim().length < minTitleLength) {
-                      return context.l10n.createTopic_minTitleLength(
-                        minTitleLength,
-                      );
-                    }
-                    return null;
-                  }
-                : null,
-            onTap: () {
-              _editorKey.currentState?.closeEmojiPanel();
-            },
-          ),
-
-          const SizedBox(height: 16),
-
-          // 元数据区域 (分类 + 标签) - 私信不显示
-          if (!_isPrivateMessage)
-            IgnorePointer(
-              ignoring: !_canEditMetadata,
-              child: Opacity(
-                opacity: _canEditMetadata ? 1.0 : 0.6,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    CategoryTrigger(
-                      category: _selectedCategory,
-                      categories: categories,
-                      onSelected: _onCategorySelected,
-                    ),
-                    if (canTagTopics) ...[
-                      const SizedBox(height: 12),
-                      tagsAsync.when(
-                        data: (tags) => TagsArea(
-                          selectedCategory: _selectedCategory,
-                          selectedTags: _selectedTags,
-                          allTags: tags,
-                          onTagsChanged: (newTags) =>
-                              setState(() => _selectedTags = newTags),
-                        ),
-                        loading: () => const SizedBox.shrink(),
-                        error: (e, s) => const SizedBox.shrink(),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-
-          const SizedBox(height: 20),
-          Divider(
-            height: 1,
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
-          ),
-        ],
-      );
-    }
-
-    // 如果没有内容编辑权限，不需要 PageView，直接显示表单 + 渲染后的内容
     if (!_canEditContent) {
       return Form(
         key: _formKey,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.paddingOf(context).bottom + 32,
+          ),
           children: [
-            buildMetadataSection(),
-            const SizedBox(height: 20),
-            // 直接显示渲染后的内容
-            MarkdownBody(data: _contentController.text),
+            _buildComposerHeader(theme, minTitleLength),
+            if (!desktop && !_isPrivateMessage)
+              ComposerReadingPadding(
+                vertical: const EdgeInsets.only(top: 12),
+                child: _buildMetaBar(categories, canTagTopics, tagsAsync) ??
+                    const SizedBox.shrink(),
+              ),
+            ComposerReadingPadding(
+              vertical: const EdgeInsets.only(top: 20),
+              child: MarkdownBody(data: _contentController.text),
+            ),
           ],
         ),
       );
     }
 
-    // 有内容编辑权限时，使用 PageView 支持编辑/预览切换
-    return Stack(
-      children: [
-        Column(
-          children: [
-            Expanded(
-              child: PageView(
-                controller: _pageController,
-                allowImplicitScrolling: true,
-                onPageChanged: (index) {
-                  setState(() {
-                    _showPreview = index == 1;
-                  });
-                  if (_showPreview) {
-                    FocusScope.of(context).unfocus();
-                    _editorKey.currentState?.closeEmojiPanel();
-                  }
-                },
-                children: [
-                  // Page 0: 编辑模式
-                  Column(
-                    children: [
-                      // 标题 + 元数据区域
-                      Form(
-                        key: _formKey,
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [buildMetadataSection()],
-                          ),
-                        ),
-                      ),
-
-                      // 字符计数
-                      Padding(
-                        padding: const EdgeInsets.only(right: 20, top: 8),
-                        child: Align(
-                          alignment: Alignment.centerRight,
-                          child: Text(
-                            context.l10n.createTopic_charCount(_contentLength),
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                      ),
-
-                      // 内容编辑器
-                      Expanded(
-                        child: MarkdownEditor(
-                          key: _editorKey,
-                          controller: _contentController,
-                          focusNode: _contentFocusNode,
-                          hintText: context.l10n.createTopic_contentHint,
-                          expands: true,
-                          emojiPanelHeight: 350,
-                          onTogglePreview: _togglePreview,
-                          isPreview: _showPreview,
-                          onEmojiPanelChanged: (show) {
-                            setState(() => _showEmojiPanel = show);
-                          },
-                          mentionDataSource: (term) => ref
-                              .read(nodeSeekClientProvider)
-                              .searchUsers(
-                                term: term,
-                                categoryId: _selectedCategory?.id,
-                                includeGroups: !_isPrivateMessage,
-                              ),
-                        ),
-                      ),
-                    ],
-                  ),
-
-                  // Page 1: 预览模式
-                  SingleChildScrollView(
-                    padding: EdgeInsets.fromLTRB(
-                      24,
-                      24,
-                      24,
-                      MediaQuery.paddingOf(context).bottom + 80,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _titleController.text.isEmpty
-                              ? context.l10n.createTopic_noTitle
-                              : _titleController.text,
-                          style: theme.textTheme.headlineSmall?.copyWith(
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: -0.5,
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        if (!_isPrivateMessage)
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              if (_selectedCategory != null)
-                                CategoryTrigger(
-                                  category: _selectedCategory,
-                                  categories: categories,
-                                  onSelected: _onCategorySelected,
-                                ),
-                              PreviewTagsList(tags: _selectedTags),
-                            ],
-                          ),
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 24),
-                          child: Divider(height: 1),
-                        ),
-                        if (_contentController.text.isEmpty)
-                          Text(
-                            context.l10n.createTopic_noContent,
-                            style: TextStyle(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          )
-                        else
-                          MarkdownBody(data: _contentController.text),
-                      ],
-                    ),
-                  ),
-                ],
+    return ComposerPreviewPane(
+      previewing: _showPreview,
+      editor: Form(
+        key: _formKey,
+        child: MarkdownEditor(
+          key: _editorKey,
+          controller: _contentController,
+          focusNode: _contentFocusNode,
+          header: _buildComposerHeader(theme, minTitleLength),
+          metaBar: desktop
+              ? null
+              : _buildMetaBar(categories, canTagTopics, tagsAsync),
+          bodyOverlay: _buildBodyOverlay(theme),
+          hintText: context.l10n.createTopic_contentHint,
+          expands: true,
+          emojiPanelHeight: 350,
+          showPreviewButton: false,
+          onTogglePreview: _togglePreview,
+          isPreview: _showPreview,
+          onEmojiPanelChanged: (show) {
+            setState(() => _showOverlayPanel = show);
+          },
+          mentionDataSource: (term) => ref
+              .read(nodeSeekClientProvider)
+              .searchUsers(
+                term: term,
+                categoryId: _selectedCategory?.id,
+                includeGroups: !_isPrivateMessage,
               ),
-            ),
-          ],
         ),
-        // 预览模式下的退出预览按钮
-        if (_showPreview)
-          Positioned(
-            right: 16,
-            bottom: MediaQuery.paddingOf(context).bottom + 16,
-            child: FloatingActionButton.small(
-              onPressed: _togglePreview,
-              tooltip: context.l10n.common_exitPreview,
-              child: const Icon(Symbols.edit_rounded),
-            ),
+      ),
+      preview: SingleChildScrollView(
+        padding: EdgeInsets.only(
+          top: _topChromeInset + ComposerChromeScope.contentGap,
+          bottom: MediaQuery.paddingOf(context).bottom + 80,
+        ),
+        child: ComposerReadingPadding(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _titleController.text.isEmpty
+                    ? context.l10n.createTopic_noTitle
+                    : _titleController.text,
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0,
+                ),
+              ),
+              const SizedBox(height: 16),
+              if (!desktop && !_isPrivateMessage)
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (_selectedCategory != null && categories.isNotEmpty)
+                      CategoryTrigger(
+                        category: _selectedCategory,
+                        categories: categories,
+                        onSelected: _onCategorySelected,
+                      ),
+                    PreviewTagsList(tags: _selectedTags),
+                  ],
+                ),
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Divider(height: 1),
+              ),
+              if (_contentController.text.isEmpty)
+                Text(
+                  context.l10n.createTopic_noContent,
+                  style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+                )
+              else
+                MarkdownBody(data: _contentController.text),
+            ],
           ),
-      ],
+        ),
+      ),
     );
   }
 }

@@ -1,223 +1,265 @@
-import 'package:material_ui/material_ui.dart';
-import '../common/grain_gradient_background.dart';
-import '../common/skeleton.dart';
+import 'dart:math' as math;
 
-/// 用户资料页骨架屏
+import 'package:common_ui/common_ui.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:m3e_ui/m3e_ui.dart';
+
+import '../../utils/responsive.dart';
+import '../common/skeleton.dart';
+import 'user_profile_header.dart' show UserProfileWideLayout;
+
+/// 加载占位沿用资料页的宽窄排版和内容流结构。
 class UserProfileSkeleton extends StatelessWidget {
-  const UserProfileSkeleton({super.key});
+  const UserProfileSkeleton({
+    super.key,
+    this.embeddedMode = false,
+    this.onBack,
+  });
+
+  final bool embeddedMode;
+  final VoidCallback? onBack;
 
   @override
-  Widget build(BuildContext context) {
-    // 横屏时屏幕高度有限，限制 expandedHeight 不超过屏幕高度的 70%
-    final screenHeight = MediaQuery.of(context).size.height;
-    final double expandedHeight = 410.0.clamp(0.0, screenHeight * 0.7);
-
-    return Scaffold(
-      body: Skeleton(
-        child: CustomScrollView(
-          slivers: [
-            // AppBar 骨架屏
-            SliverAppBar(
-              expandedHeight: expandedHeight,
-              pinned: true,
-              stretch: true,
-              elevation: 0,
-              scrolledUnderElevation: 0,
-              backgroundColor: Colors.transparent,
-              surfaceTintColor: Colors.transparent,
-              iconTheme: const IconThemeData(color: Colors.white),
-              bottom: PreferredSize(
-                preferredSize: const Size.fromHeight(36),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).scaffoldBackgroundColor,
-                    borderRadius: const BorderRadius.vertical(
-                      top: Radius.circular(16),
-                    ),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: _buildTabBarSkeleton(context),
-                ),
-              ),
-              flexibleSpace: _buildFlexibleSpaceSkeleton(context),
-            ),
-            // 内容骨架屏
-            SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              sliver: SliverList(
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) => const UserActionItemSkeleton(),
-                  childCount: 5,
-                ),
-              ),
-            ),
-          ],
+  Widget build(BuildContext context) => PageBackdrop(
+    child: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          maxWidth: UserProfileWideLayout.maxWidth,
         ),
-      ),
-    );
-  }
-
-  Widget _buildTabBarSkeleton(BuildContext context) {
-    return SizedBox(
-      height: 36,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: List.generate(6, (index) {
-          // 不同宽度模拟真实 Tab 文字长度
-          final widths = [32.0, 32.0, 32.0, 32.0, 24.0, 32.0];
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: SkeletonBox(
-              width: widths[index],
-              height: 20,
-              borderRadius: 4,
-            ),
-          );
-        }),
-      ),
-    );
-  }
-
-  Widget _buildFlexibleSpaceSkeleton(BuildContext context) {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        // 背景 - 使用 GrainGradient，与正式页面同款
-        const GrainGradientBackground(),
-        // 压暗遮罩（与正式页面展开时一致）
-        Container(color: Colors.black.withValues(alpha: 0.6)),
-        // 内容
-        Positioned(
-          left: 20 + MediaQuery.of(context).padding.left,
-          right: 20 + MediaQuery.of(context).padding.right,
-          bottom: 36 + 24, // TabBar 高度 + 间距
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // 头像和信息行
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  // 头像 (radius=36 + border 2 = 76，但内部圆72)
-                  Container(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 2),
-                    ),
-                    child: const _SkeletonCircleWhite(size: 72),
-                  ),
-                  const SizedBox(width: 16),
-                  // 姓名和信息
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final topInset = MediaQuery.paddingOf(context).top;
+            final wide =
+                constraints.maxWidth >= UserProfileWideLayout.minWidth &&
+                constraints.maxWidth >=
+                    MediaQuery.textScalerOf(context).scale(14) * 60;
+            final coverHeight = math.max(
+              topInset + kToolbarHeight + 32,
+              (constraints.maxWidth / 3).clamp(112.0, 224.0),
+            );
+            return Scaffold(
+              body: Skeleton(
+                child: Stack(
+                  children: [
+                    ListView(
+                      padding: EdgeInsets.zero,
                       children: [
-                        // 名字 (fontSize: 22)
-                        const _SkeletonBoxWhite(width: 120, height: 22),
-                        const SizedBox(height: 2),
-                        // 用户名 (fontSize:13, 下方留 bottom:6 给等级标签)
-                        const Padding(
-                          padding: EdgeInsets.only(bottom: 6),
-                          child: _SkeletonBoxWhite(width: 80, height: 16),
+                        SizedBox(
+                          height: coverHeight + 80,
+                          child: Stack(
+                            children: [
+                              Positioned(
+                                top: 0,
+                                left: 0,
+                                right: 0,
+                                height: coverHeight,
+                                child: SkeletonBox(
+                                  width: double.infinity,
+                                  height: coverHeight,
+                                ),
+                              ),
+                              Positioned(
+                                left: wide ? 24 : 16,
+                                top: coverHeight - 16,
+                                child: const SkeletonCircle(size: 80),
+                              ),
+                              if (wide)
+                                Positioned(
+                                  left: 128,
+                                  top: coverHeight + 12,
+                                  child: const Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      SkeletonBox(width: 160, height: 24),
+                                      SizedBox(height: 6),
+                                      SkeletonBox(width: 100, height: 14),
+                                    ],
+                                  ),
+                                ),
+                              Positioned(
+                                right: 16,
+                                top: coverHeight + 8,
+                                child: const SkeletonCircle(size: 40),
+                              ),
+                            ],
+                          ),
                         ),
-                        // 等级标签 (padding vertical:2, fontSize:10, 总高约18)
-                        const _SkeletonBoxWhite(
-                          width: 72,
-                          height: 18,
-                          borderRadius: 12,
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (!wide) ...[
+                                const SkeletonBox(width: 160, height: 24),
+                                const SizedBox(height: 6),
+                                const SkeletonBox(width: 100, height: 14),
+                                const SizedBox(height: 12),
+                              ],
+                              const Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: [
+                                  SkeletonBox(
+                                    width: 56,
+                                    height: 24,
+                                    borderRadius: 8,
+                                  ),
+                                  SkeletonBox(
+                                    width: 72,
+                                    height: 24,
+                                    borderRadius: 8,
+                                  ),
+                                  SkeletonBox(
+                                    width: 68,
+                                    height: 24,
+                                    borderRadius: 8,
+                                  ),
+                                  SkeletonBox(
+                                    width: 68,
+                                    height: 24,
+                                    borderRadius: 8,
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              SkeletonBox(
+                                width: wide ? 600 : double.infinity,
+                                height: 36,
+                              ),
+                              const SizedBox(height: 12),
+                              const SkeletonBox(width: 180, height: 14),
+                              const SizedBox(height: 16),
+                              if (!wide) ...[
+                                const SkeletonBox(
+                                  width: double.infinity,
+                                  height: 44,
+                                  borderRadius: 22,
+                                ),
+                                const SizedBox(height: 12),
+                              ],
+                            ],
+                          ),
                         ),
+                        const PageBackdrop(
+                          child: Padding(
+                            padding: EdgeInsets.all(16),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                SkeletonBox(width: 64, height: 18),
+                                SkeletonBox(width: 24, height: 18),
+                                SkeletonBox(width: 24, height: 18),
+                                SkeletonBox(width: 24, height: 18),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const UserSummaryStatsSkeleton(),
                       ],
                     ),
-                  ),
-                  // 关注按钮 (高度32)
-                  const _SkeletonBoxWhite(
-                    width: 72,
-                    height: 32,
-                    borderRadius: 18,
-                  ),
-                ],
-              ),
-              // 与真实页面一致：16 + 12 = 28
-              const SizedBox(height: 16),
-              const SizedBox(height: 12),
-              // 签名区域 (高度54)
-              Container(
-                height: 54,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: topInset + kToolbarHeight,
+                      child: AppBar(
+                        forceMaterialTransparency: true,
+                        automaticallyImplyLeading: !embeddedMode,
+                        leading: embeddedMode && onBack != null
+                            ? BackButton(onPressed: onBack)
+                            : null,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              // 签名后间距
-              const SizedBox(height: 16),
-              // 统计行1：关注、粉丝（高度17）
-              const _SkeletonBoxWhite(width: 140, height: 17),
-              const SizedBox(height: 8),
-              // 统计行2：NodeSeek 核心统计（高度17）
-              const _SkeletonBoxWhite(width: 200, height: 17),
-              // 活动时间
-              const SizedBox(height: 12),
-              const _SkeletonBoxWhite(width: 80, height: 20, borderRadius: 12),
-            ],
-          ),
+            );
+          },
         ),
-      ],
-    );
-  }
+      ),
+    ),
+  );
 }
 
-/// 用户动态项骨架屏
+/// 用户动态项骨架屏（遵循 SegmentedCardItem 分段/平铺规范）
 class UserActionItemSkeleton extends StatelessWidget {
-  const UserActionItemSkeleton({super.key});
+  const UserActionItemSkeleton({
+    super.key,
+    this.index = 0,
+    this.count = 1,
+    this.compact = false,
+  });
+
+  final int index;
+  final int count;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // 头部：类型图标和时间
-            Row(
-              children: [
-                Container(
-                  width: 16,
-                  height: 16,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.primary.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                SkeletonBox(width: 48, height: 14, borderRadius: 4),
-                const Spacer(),
-                SkeletonBox(width: 40, height: 12, borderRadius: 4),
-              ],
-            ),
-            const SizedBox(height: 12),
-            // 标题
-            SkeletonBox(width: double.infinity, height: 18, borderRadius: 4),
-            const SizedBox(height: 6),
-            SkeletonBox(width: 180, height: 18, borderRadius: 4),
-            const SizedBox(height: 10),
-            // 摘要
-            SkeletonBox(width: double.infinity, height: 14, borderRadius: 4),
-            const SizedBox(height: 5),
-            SkeletonBox(width: double.infinity, height: 14, borderRadius: 4),
-            const SizedBox(height: 5),
-            SkeletonBox(width: 120, height: 14, borderRadius: 4),
-          ],
-        ),
+    final baseColor = compact
+        ? Colors.transparent
+        : PageBackgroundScope.contentColor(
+            context,
+            theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow,
+          );
+    final content = Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: const [
+              SkeletonCircle(size: 32),
+              SizedBox(width: 10),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SkeletonBox(width: 100, height: 14, borderRadius: 4),
+                  SizedBox(height: 5),
+                  SkeletonBox(width: 72, height: 11, borderRadius: 4),
+                ],
+              ),
+              Spacer(),
+              SkeletonBox(width: 40, height: 12, borderRadius: 4),
+            ],
+          ),
+          const SizedBox(height: 12),
+          const SkeletonBox(
+            width: double.infinity,
+            height: 18,
+            borderRadius: 4,
+          ),
+          const SizedBox(height: 6),
+          const SkeletonBox(width: 200, height: 18, borderRadius: 4),
+          const SizedBox(height: 10),
+          const SkeletonBox(
+            width: double.infinity,
+            height: 54,
+            borderRadius: 10,
+          ),
+        ],
       ),
     );
+
+    final item = SegmentedCardItem(
+      index: index,
+      count: count,
+      gap: 4,
+      outerRadius: compact ? 0 : 20,
+      color: baseColor,
+      child: content,
+    );
+
+    final style = SegmentedCardStyle.of(context);
+    if (compact && style.mode != SegmentedCardMode.flat) {
+      return SegmentedCardStyleScope(
+        style: style.copyWith(mode: SegmentedCardMode.flat),
+        child: item,
+      );
+    }
+    return item;
   }
 }
 
@@ -230,55 +272,71 @@ class UserActionListSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Skeleton(
-      child: ListView.builder(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        itemCount: itemCount,
-        itemBuilder: (context, index) => const UserActionItemSkeleton(),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxWidth < Breakpoints.mobile;
+          return ListView.builder(
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 0 : 16,
+              vertical: 12,
+            ),
+            itemCount: itemCount,
+            itemBuilder: (context, index) => UserActionItemSkeleton(
+              index: index,
+              count: itemCount,
+              compact: compact,
+            ),
+          );
+        },
       ),
     );
   }
 }
 
-/// 白色骨架框（用于深色背景）
-class _SkeletonBoxWhite extends StatelessWidget {
-  final double? width;
-  final double height;
-  final double borderRadius;
-
-  const _SkeletonBoxWhite({
-    this.width,
-    required this.height,
-    this.borderRadius = 4,
-  });
+/// 总览统计的加载占位与真实分组使用相同结构。
+class UserSummaryStatsSkeleton extends StatelessWidget {
+  const UserSummaryStatsSkeleton({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: width,
-      height: height,
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.18),
-        borderRadius: BorderRadius.circular(borderRadius),
+  Widget build(BuildContext context) => Skeleton(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final available =
+              constraints.maxWidth / MediaQuery.textScalerOf(context).scale(14);
+          final columns = available >= 52
+              ? 4
+              : available >= 14
+              ? 2
+              : 1;
+          return SegmentedCardGroup(
+            children: [
+              for (var row = 0; row < 4; row += columns)
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      for (var column = 0; column < columns; column++)
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SkeletonBox(width: 18, height: 18),
+                              SizedBox(height: 10),
+                              SkeletonBox(width: 52, height: 28),
+                              SizedBox(height: 6),
+                              SkeletonBox(width: 40, height: 14),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+            ],
+          );
+        },
       ),
-    );
-  }
-}
-
-/// 白色圆形骨架框（用于深色背景）
-class _SkeletonCircleWhite extends StatelessWidget {
-  final double size;
-
-  const _SkeletonCircleWhite({required this.size});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.18),
-        shape: BoxShape.circle,
-      ),
-    );
-  }
+    ),
+  );
 }

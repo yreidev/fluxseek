@@ -1,55 +1,38 @@
-import 'package:app_icons/app_icons.dart';
 import 'dart:async';
+import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:super_clipboard/super_clipboard.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:super_clipboard/super_clipboard.dart';
+
+import '../../l10n/s.dart';
 import '../../services/app_error_handler.dart';
 import '../../services/toast_service.dart';
+import '../../utils/platform_utils.dart';
 import '../common/fading_edge_scroll_view.dart';
+import 'composer_island.dart';
+import 'composer_tools_panel.dart';
 import 'cursor_swipe_control.dart';
 import 'image_privacy_mask_page.dart';
 import 'link_insert_dialog.dart';
-import '../common/dismissible_popup_menu.dart';
-import '../../../../../l10n/s.dart';
 
-/// 可自定义钉选的工具项元数据
-class _ComposerToolEntry {
-  final String id;
-  final String label;
-  final List<String> keywords;
-  final FaIconData icon;
-  final VoidCallback? onTap;
-
-  const _ComposerToolEntry({
-    required this.id,
-    required this.label,
-    required this.keywords,
-    required this.icon,
-    this.onTap,
-  });
-
-  bool matches(String query) {
-    if (query.isEmpty) return true;
-    final lower = query.toLowerCase();
-    if (label.toLowerCase().contains(lower)) return true;
-    return keywords.any((k) => k.toLowerCase().contains(lower));
-  }
-}
-
-/// Markdown 工具栏组件
-/// 提供格式化按钮、预览切换和图片上传功能（纯按钮行，不含面板和间距）
+/// Markdown 工具栏组件（1:1 接入 FluxDO ComposerIsland 浮岛 + 可展开 3–6 列 ComposerToolsPanel）
+/// 保留 CursorSwipeControl、Undo/Redo 与纯 NodeSeek 隐私打码（saveOnlyMode: true）。
 class MarkdownToolbar extends StatefulWidget {
   /// 内容控制器（必需，用于文本操作）
   final TextEditingController controller;
 
   /// 内容焦点节点（可选，用于恢复焦点）
   final FocusNode? focusNode;
+
+  /// 正文撤销历史（可选，传入时在工具网格与桌面栏提供撤销/重做）
+  final UndoHistoryController? undoController;
 
   /// 是否显示预览按钮
   final bool showPreviewButton;
@@ -72,10 +55,29 @@ class MarkdownToolbar extends StatefulWidget {
   /// 表情面板是否可见（控制表情/键盘按钮图标切换）
   final bool isEmojiPanelVisible;
 
+  /// 外部工具锚点（可选，不传则内部创建）
+  final ComposerToolsAnchor? toolsAnchor;
+
+  /// 工具面板展开状态变化回调
+  final ValueChanged<bool>? onToolsExpandedChanged;
+
+  /// 工具岛上方独立悬浮横幅（如 ComposerDraftRestoreBanner）
+  final Widget? topBanner;
+
+  /// 移动端第一行上下文元数据条（如 ComposerMetaBar：分类/标签）
+  final Widget? metaBar;
+
+  /// 是否贴底抽屉态（键盘或表情面板展开时贴紧顶部，仅保留顶圆角）
+  final bool docked;
+
+  /// 贴底抽屉态下底部的安全区留白
+  final double bottomSafeInset;
+
   const MarkdownToolbar({
     super.key,
     required this.controller,
     this.focusNode,
+    this.undoController,
     this.showPreviewButton = true,
     this.isPreview = false,
     this.onTogglePreview,
@@ -83,40 +85,233 @@ class MarkdownToolbar extends StatefulWidget {
     this.showPanguButton = false,
     this.onToggleEmoji,
     this.isEmojiPanelVisible = false,
+    this.toolsAnchor,
+    this.onToolsExpandedChanged,
+    this.topBanner,
+    this.metaBar,
+    this.docked = false,
+    this.bottomSafeInset = 0,
   });
 
   @override
   State<MarkdownToolbar> createState() => MarkdownToolbarState();
 }
 
-class MarkdownToolbarState extends State<MarkdownToolbar> {
+class MarkdownToolbarState extends State<MarkdownToolbar>
+    with SingleTickerProviderStateMixin {
   static const String _pinnedToolsPrefsKey = 'pref_composer_pinned_tools_v1';
   static const List<String> _defaultPinnedToolIds = <String>[
     'mask',
     'bold',
+    'heading',
     'code',
     'link',
     'quote',
   ];
 
   final _picker = ImagePicker();
-  final _toolSearchController = TextEditingController();
-  bool _toolsExpanded = false;
-  String _toolQuery = '';
+  late ComposerToolsAnchor _anchor;
+  bool _ownsAnchor = false;
+  late final AnimationController _expandAnim = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 280),
+    reverseDuration: const Duration(milliseconds: 200),
+  );
+
   List<String> _pinnedToolIds = List<String>.from(_defaultPinnedToolIds);
+  bool _presenting = false;
+  bool _dragging = false;
+  bool _dragWasExpanded = false;
+  double _expansionHeight = 320.0;
+  double? _lastDragY;
+  Widget? _expandedTools;
+
+  bool get isToolsExpanded => _anchor.presenting;
+
+  void dismissTools() {
+    _anchor.dismiss();
+  }
 
   @override
   void initState() {
     super.initState();
+    if (widget.toolsAnchor != null) {
+      _anchor = widget.toolsAnchor!;
+    } else {
+      _anchor = ComposerToolsAnchor();
+      _ownsAnchor = true;
+    }
+    _anchor.addListener(_onAnchorChanged);
+    _expandAnim.addStatusListener(_onExpandStatus);
     HardwareKeyboard.instance.addHandler(_handleRawKeyEvent);
     unawaited(_loadPinnedTools());
   }
 
   @override
+  void didUpdateWidget(covariant MarkdownToolbar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.toolsAnchor != widget.toolsAnchor) {
+      _anchor.removeListener(_onAnchorChanged);
+      if (_ownsAnchor) _anchor.dispose();
+      if (widget.toolsAnchor != null) {
+        _anchor = widget.toolsAnchor!;
+        _ownsAnchor = false;
+      } else {
+        _anchor = ComposerToolsAnchor();
+        _ownsAnchor = true;
+      }
+      _anchor.addListener(_onAnchorChanged);
+    }
+  }
+
+  @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_handleRawKeyEvent);
-    _toolSearchController.dispose();
+    _anchor.removeListener(_onAnchorChanged);
+    if (_ownsAnchor) {
+      _anchor.dispose();
+    }
+    _expandAnim.removeStatusListener(_onExpandStatus);
+    _expandAnim.dispose();
     super.dispose();
+  }
+
+  void _onAnchorChanged() {
+    if (!mounted) return;
+    if (_anchor.expanded && !_presenting) {
+      _presenting = true;
+      _anchor.animation = _expandAnim;
+      _expandedTools = ComposerExpandedTools(
+        anchor: _anchor,
+        showBottomDivider: !PlatformUtils.isDesktop,
+        onCollapseStart: PlatformUtils.isDesktop ? null : _startDrag,
+        onCollapseUpdate: PlatformUtils.isDesktop ? null : _dragFromPanel,
+        onCollapseEnd: PlatformUtils.isDesktop ? null : _endDrag,
+        onCollapseCancel: PlatformUtils.isDesktop ? null : _cancelDrag,
+      );
+      widget.onToolsExpandedChanged?.call(true);
+      setState(() {});
+      if (!_dragging) _settle(true);
+    } else if (_presenting) {
+      if (!_dragging) {
+        if (_anchor.expanded && _expandAnim.status != AnimationStatus.forward &&
+            _expandAnim.value < 1.0) {
+          _settle(true);
+        } else if (!_anchor.expanded &&
+            _expandAnim.status != AnimationStatus.reverse &&
+            _expandAnim.value > 0.0) {
+          _settle(false);
+        } else if (!_anchor.expanded && _expandAnim.value == 0.0) {
+          _finishTools();
+        }
+      }
+      if (mounted) setState(() {});
+    }
+  }
+
+  void _onExpandStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && _presenting && !_dragging) {
+      _finishTools();
+    }
+  }
+
+  void _finishTools() {
+    _presenting = false;
+    _expandedTools = null;
+    _anchor.finish();
+    widget.onToolsExpandedChanged?.call(false);
+    if (mounted) setState(() {});
+  }
+
+  void _settle(bool open) {
+    final target = open ? 1.0 : 0.0;
+    final remaining = (target - _expandAnim.value).abs();
+    if (remaining == 0) {
+      if (!open) _finishTools();
+      return;
+    }
+    final reduceMotion =
+        MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.reduceMotionOf(context);
+    if (reduceMotion) {
+      _expandAnim.value = target;
+      if (!open) _finishTools();
+      return;
+    }
+    final duration = Duration(
+      milliseconds: ((open ? 280 : 200) * remaining).round().clamp(1, 300),
+    );
+    if (open) {
+      _expandAnim.animateTo(target, duration: duration, curve: Curves.easeOutCubic);
+    } else {
+      _expandAnim.animateBack(
+        target,
+        duration: duration,
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  void _startDrag(DragStartDetails details) {
+    _dragWasExpanded = _anchor.expanded;
+    _dragging = true;
+    _lastDragY = details.globalPosition.dy;
+    if (_presenting) _expandAnim.stop();
+  }
+
+  void _dragUpdate(DragUpdateDetails details) {
+    final y = details.globalPosition.dy;
+    final delta = _lastDragY == null ? details.delta.dy : y - _lastDragY!;
+    _lastDragY = y;
+    _drag(delta);
+  }
+
+  void _drag(double delta) {
+    if (!_presenting) {
+      if (delta >= 0) return;
+      _openTools();
+      _expandAnim.stop();
+    }
+    if (!_presenting || _expansionHeight <= 0) return;
+    _expandAnim.value = (_expandAnim.value - delta / _expansionHeight).clamp(
+      0.0,
+      1.0,
+    );
+  }
+
+  double _dragFromPanel(double delta) {
+    final previous = _expandAnim.value;
+    _drag(delta);
+    return delta - (previous - _expandAnim.value) * _expansionHeight;
+  }
+
+  void _cancelDrag() {
+    if (!_dragging) return;
+    setState(() => _dragging = false);
+    if (_presenting) {
+      if (_dragWasExpanded) {
+        _anchor.reopen();
+      } else {
+        _anchor.collapse();
+      }
+      _settle(_dragWasExpanded);
+    }
+  }
+
+  void _endDrag(double velocity) {
+    if (!_dragging) return;
+    setState(() => _dragging = false);
+    if (!_presenting) return;
+    final progress = _expandAnim.value;
+    final open =
+        velocity < -240 ||
+        (velocity <= 240 && progress > (_dragWasExpanded ? 0.84 : 0.16));
+    if (open) {
+      _anchor.reopen();
+    } else {
+      _anchor.collapse();
+    }
+    _settle(open);
   }
 
   Future<void> _loadPinnedTools() async {
@@ -125,33 +320,82 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
       final saved = prefs.getStringList(_pinnedToolsPrefsKey);
       if (saved != null && saved.isNotEmpty && mounted) {
         setState(() => _pinnedToolIds = saved);
+        _anchor.updatePinnedIds(_pinnedToolIds);
       }
     } catch (_) {}
   }
 
-  Future<void> _togglePinTool(_ComposerToolEntry entry) async {
-    final next = List<String>.from(_pinnedToolIds);
-    final pinned = next.contains(entry.id);
-    if (pinned) {
-      next.remove(entry.id);
-    } else {
-      next.add(entry.id);
-    }
-    HapticFeedback.selectionClick();
-    setState(() => _pinnedToolIds = next);
-    ToastService.showInfo(
-      pinned
-          ? S.current.readerEditorUx_composerUnpinTool(entry.label)
-          : S.current.readerEditorUx_composerPinTool(entry.label),
-    );
+  Future<void> _savePinnedTools(List<String> next) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setStringList(_pinnedToolsPrefsKey, next);
     } catch (_) {}
   }
 
-  /// 全局键盘事件处理，检测 Cmd+V / Ctrl+V 粘贴图片
+  void _togglePinTool(String id, String label) {
+    final next = List<String>.from(_pinnedToolIds);
+    final wasPinned = next.contains(id);
+    if (wasPinned) {
+      next.remove(id);
+    } else {
+      next.add(id);
+    }
+    HapticFeedback.selectionClick();
+    setState(() => _pinnedToolIds = next);
+    _anchor.updatePinnedIds(next);
+    ToastService.showInfo(
+      wasPinned
+          ? S.current.readerEditorUx_composerUnpinTool(label)
+          : S.current.readerEditorUx_composerPinTool(label),
+    );
+    unawaited(_savePinnedTools(next));
+  }
+
+  void _resetPinnedTools() {
+    final next = List<String>.from(_defaultPinnedToolIds);
+    HapticFeedback.selectionClick();
+    setState(() => _pinnedToolIds = next);
+    _anchor.updatePinnedIds(next, regroup: true);
+    unawaited(_savePinnedTools(next));
+  }
+
+  void toggleTools() {
+    if (_anchor.presenting) {
+      if (_anchor.expanded) {
+        _anchor.collapse();
+      } else {
+        _anchor.reopen();
+      }
+    } else {
+      _openTools();
+    }
+  }
+
+  void _openTools() {
+    if (_anchor.presenting) return;
+    final actions = _buildToolActions(context);
+    unawaited(
+      showComposerTools(
+        context,
+        actions,
+        anchor: _anchor,
+        pinnedIds: _pinnedToolIds,
+      ),
+    );
+  }
+
+  /// 全局键盘事件处理，检测 Cmd+V / Ctrl+V 粘贴图片与 Escape 关闭工具面板
   bool _handleRawKeyEvent(KeyEvent event) {
+    if (event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape &&
+        _presenting) {
+      if (_anchor.searching) {
+        _anchor.setSearching(false);
+      } else {
+        _anchor.collapse();
+      }
+      return true;
+    }
     if (widget.focusNode == null || !widget.focusNode!.hasFocus) return false;
     if (event is KeyDownEvent &&
         event.logicalKey == LogicalKeyboardKey.keyV &&
@@ -160,8 +404,6 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
         (HardwareKeyboard.instance.isMetaPressed ||
             HardwareKeyboard.instance.isControlPressed)) {
       _handlePasteImage();
-      // 不返回 true：让 TextField 自行处理文本粘贴，
-      // 仅在检测到图片时通过上传流程处理
       return false;
     }
     return false;
@@ -223,7 +465,6 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     return false;
   }
 
-  /// 处理粘贴事件：仅检测剪贴板图片，文本粘贴由 TextField 自行处理
   Future<void> _handlePasteImage() async {
     try {
       final clipboard = SystemClipboard.instance;
@@ -235,20 +476,25 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
           S.current.readerEditorUx_composerUploadDisabledHint,
         );
       }
-    } catch (_) {
-      // 读取图片失败，忽略，文本粘贴由 TextField 自行处理
-    }
+    } catch (_) {}
   }
 
-  /// 从字节数据上传图片（供 markdown_editor.dart 调用；NodeSeek 无直接图床上传）
+  /// 从字节数据上传图片（NodeSeek 官方站无直接图床上传）
   Future<void> uploadImageFromBytes({
     required Uint8List bytes,
     required String fileName,
   }) async {
     if (!mounted) return;
-    ToastService.showInfo(
-      S.current.readerEditorUx_composerUploadDisabledHint,
-    );
+    ToastService.showInfo(S.current.readerEditorUx_composerUploadDisabledHint);
+  }
+
+  /// 从文件路径上传图片（NodeSeek 官方站无直接图床上传）
+  Future<void> uploadImageFromPath({
+    required String imagePath,
+    required String imageName,
+  }) async {
+    if (!mounted) return;
+    ToastService.showInfo(S.current.readerEditorUx_composerUploadDisabledHint);
   }
 
   /// 插入文本到光标位置
@@ -280,12 +526,23 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
   /// 用指定前后缀包裹选中文本（无选中时插入占位符并选中）
   void wrapSelection(String start, String end, {String? placeholder}) {
     final selection = widget.controller.selection;
-    if (!selection.isValid) return;
-
     final text = widget.controller.text;
+    if (!selection.isValid) {
+      final body = placeholder ?? '';
+      final insertPos = text.length;
+      final wrapped = '$start$body$end';
+      widget.controller.value = TextEditingValue(
+        text: '$text$wrapped',
+        selection: TextSelection(
+          baseOffset: insertPos + start.length,
+          extentOffset: insertPos + start.length + body.length,
+        ),
+      );
+      widget.focusNode?.requestFocus();
+      return;
+    }
 
     if (selection.start == selection.end && placeholder != null) {
-      // 没有选中文本，插入带占位符的内容
       final wrapped = '$start$placeholder$end';
       final insertPos = selection.start;
       final newText = text.replaceRange(insertPos, insertPos, wrapped);
@@ -315,37 +572,35 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
         extentOffset: selection.start + start.length + selectedText.length,
       ),
     );
+    widget.focusNode?.requestFocus();
   }
 
-  /// 在行首添加前缀（用于标题、列表等）
+  /// 在行首添加或取消前缀（用于标题、列表等）
   void applyLinePrefix(String prefix) {
     final selection = widget.controller.selection;
     final text = widget.controller.text;
 
     if (!selection.isValid) {
-      // 没有选中，在文本末尾添加
       final newText = text.isEmpty ? prefix : '$text\n$prefix';
       widget.controller.value = TextEditingValue(
         text: newText,
         selection: TextSelection.collapsed(offset: newText.length),
       );
+      widget.focusNode?.requestFocus();
       return;
     }
 
-    // 找到选中区域所在行的开始位置
     int lineStart = selection.start;
     while (lineStart > 0 && text[lineStart - 1] != '\n') {
       lineStart--;
     }
 
-    // 检查行首是否已有相同前缀
     final lineEnd = text.indexOf('\n', lineStart);
     final currentLine = lineEnd == -1
         ? text.substring(lineStart)
         : text.substring(lineStart, lineEnd);
 
     if (currentLine.startsWith(prefix)) {
-      // 已有前缀，移除它
       final newText = text.replaceRange(
         lineStart,
         lineStart + prefix.length,
@@ -354,11 +609,10 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
       widget.controller.value = TextEditingValue(
         text: newText,
         selection: TextSelection.collapsed(
-          offset: selection.start - prefix.length,
+          offset: (selection.start - prefix.length).clamp(0, newText.length),
         ),
       );
     } else {
-      // 添加前缀
       final newText = text.replaceRange(lineStart, lineStart, prefix);
       widget.controller.value = TextEditingValue(
         text: newText,
@@ -367,6 +621,19 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
         ),
       );
     }
+    widget.focusNode?.requestFocus();
+  }
+
+  /// 插入分隔线 `---`
+  void insertHorizontalRule() {
+    final selection = widget.controller.selection;
+    final text = widget.controller.text;
+    final needsNewline =
+        selection.isValid &&
+        selection.start > 0 &&
+        text[selection.start - 1] != '\n';
+    insertText('${needsNewline ? '\n' : ''}---\n');
+    widget.focusNode?.requestFocus();
   }
 
   /// 插入代码块（带占位符并自动选中）
@@ -375,12 +642,10 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     final text = widget.controller.text;
 
     if (!selection.isValid) {
-      // 没有选中，在文本末尾插入
       final placeholder = S.current.toolbar_codePlaceholder;
       final codeBlock = '```\n$placeholder\n```';
       final newText = text.isEmpty ? codeBlock : '$text\n$codeBlock';
-      final placeholderStart =
-          newText.length - codeBlock.length + 4; // 4 = '```\n'.length
+      final placeholderStart = newText.length - codeBlock.length + 4;
 
       widget.controller.value = TextEditingValue(
         text: newText,
@@ -390,7 +655,6 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
         ),
       );
     } else {
-      // 有选中文本，用代码块包裹
       final selectedText = selection.textInside(text);
       final codeBlock = '```\n$selectedText\n```';
       final newText = text.replaceRange(
@@ -399,8 +663,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
         codeBlock,
       );
 
-      // 选中代码块内的文本
-      final contentStart = selection.start + 4; // 4 = '```\n'.length
+      final contentStart = selection.start + 4;
       widget.controller.value = TextEditingValue(
         text: newText,
         selection: TextSelection(
@@ -410,7 +673,6 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
       );
     }
 
-    // 请求焦点以便用户可以立即开始输入
     widget.focusNode?.requestFocus();
   }
 
@@ -419,20 +681,17 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     final selection = widget.controller.selection;
     final text = widget.controller.text;
 
-    // 获取选中的文本作为初始链接文本
     String? initialText;
     if (selection.isValid && selection.start != selection.end) {
       initialText = selection.textInside(text);
     }
 
-    // 显示对话框
     final result = await showLinkInsertDialog(
       context,
       initialText: initialText,
     );
 
     if (result == null) {
-      // 用户取消
       widget.focusNode?.requestFocus();
       return;
     }
@@ -441,7 +700,6 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     final url = result['url']!;
     final link = '[$linkText]($url)';
 
-    // 插入链接
     final insertPos = selection.isValid ? selection.start : text.length;
     final endPos = selection.isValid && selection.start != selection.end
         ? selection.end
@@ -457,156 +715,47 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     widget.focusNode?.requestFocus();
   }
 
-  /// 插入删除线（带占位符并自动选中）
+  /// 插入删除线
   void insertStrikethrough() {
-    final selection = widget.controller.selection;
-    final text = widget.controller.text;
-
-    if (!selection.isValid || selection.start == selection.end) {
-      // 没有选中文本，插入带占位符的删除线
-      final placeholder = S.current.toolbar_strikethroughPlaceholder;
-      final strikethrough = '~~$placeholder~~';
-      final insertPos = selection.isValid ? selection.start : text.length;
-      final newText = text.replaceRange(insertPos, insertPos, strikethrough);
-
-      // 选中占位符
-      widget.controller.value = TextEditingValue(
-        text: newText,
-        selection: TextSelection(
-          baseOffset: insertPos + 2, // 2 = '~~'.length
-          extentOffset: insertPos + 2 + placeholder.length,
-        ),
-      );
-    } else {
-      // 有选中文本，用删除线包裹
-      final selectedText = selection.textInside(text);
-      final strikethrough = '~~$selectedText~~';
-      final newText = text.replaceRange(
-        selection.start,
-        selection.end,
-        strikethrough,
-      );
-
-      // 选中删除线内容
-      widget.controller.value = TextEditingValue(
-        text: newText,
-        selection: TextSelection(
-          baseOffset: selection.start + 2,
-          extentOffset: selection.start + 2 + selectedText.length,
-        ),
-      );
-    }
-
-    widget.focusNode?.requestFocus();
+    wrapSelection(
+      '~~',
+      '~~',
+      placeholder: S.current.toolbar_strikethroughPlaceholder,
+    );
   }
 
-  /// 插入剧透标记（带占位符并自动选中）
+  /// 插入剧透标记
   void insertSpoiler() {
-    final selection = widget.controller.selection;
-    final text = widget.controller.text;
-
-    if (!selection.isValid || selection.start == selection.end) {
-      // 没有选中文本，插入带占位符的剧透
-      final placeholder = S.current.toolbar_spoilerPlaceholder;
-      final spoiler = '[spoiler]$placeholder[/spoiler]';
-      final insertPos = selection.isValid ? selection.start : text.length;
-      final newText = text.replaceRange(insertPos, insertPos, spoiler);
-
-      // 选中占位符
-      widget.controller.value = TextEditingValue(
-        text: newText,
-        selection: TextSelection(
-          baseOffset: insertPos + '[spoiler]'.length,
-          extentOffset: insertPos + '[spoiler]'.length + placeholder.length,
-        ),
-      );
-    } else {
-      // 有选中文本，用剧透标记包裹
-      final selectedText = selection.textInside(text);
-      final spoiler = '[spoiler]$selectedText[/spoiler]';
-      final newText = text.replaceRange(
-        selection.start,
-        selection.end,
-        spoiler,
-      );
-
-      // 选中剧透内容
-      widget.controller.value = TextEditingValue(
-        text: newText,
-        selection: TextSelection(
-          baseOffset: selection.start + '[spoiler]'.length,
-          extentOffset:
-              selection.start + '[spoiler]'.length + selectedText.length,
-        ),
-      );
-    }
-
-    widget.focusNode?.requestFocus();
+    wrapSelection(
+      '[spoiler]',
+      '[/spoiler]',
+      placeholder: S.current.toolbar_spoilerPlaceholder,
+    );
   }
 
-  /// 插入行内代码（带占位符并自动选中）
+  /// 插入行内代码
   void insertInlineCode() {
-    final selection = widget.controller.selection;
-    final text = widget.controller.text;
-
-    if (!selection.isValid || selection.start == selection.end) {
-      // 没有选中文本，插入带占位符的代码
-      final placeholder = S.current.codeBlock_code;
-      final code = '`$placeholder`';
-      final insertPos = selection.isValid ? selection.start : text.length;
-      final newText = text.replaceRange(insertPos, insertPos, code);
-
-      // 选中占位符
-      widget.controller.value = TextEditingValue(
-        text: newText,
-        selection: TextSelection(
-          baseOffset: insertPos + 1, // 1 = '`'.length
-          extentOffset: insertPos + 1 + placeholder.length,
-        ),
-      );
-    } else {
-      // 有选中文本，用代码包裹
-      final selectedText = selection.textInside(text);
-      final code = '`$selectedText`';
-      final newText = text.replaceRange(selection.start, selection.end, code);
-
-      // 选中代码内容
-      widget.controller.value = TextEditingValue(
-        text: newText,
-        selection: TextSelection(
-          baseOffset: selection.start + 1,
-          extentOffset: selection.start + 1 + selectedText.length,
-        ),
-      );
-    }
-
-    widget.focusNode?.requestFocus();
+    wrapSelection('`', '`', placeholder: S.current.codeBlock_code);
   }
 
   /// 将选中的图片包裹为网格
-  /// 如果没有选中，则查找光标附近的连续图片
   void wrapImagesInGrid() {
     final text = widget.controller.text;
     final selection = widget.controller.selection;
     if (!selection.isValid) return;
 
-    // 图片 markdown 正则：![alt](url) 或 ![alt](url "title")
     final imageRegex = RegExp(r'!\[[^\]]*\]\([^)]+\)');
 
-    // 如果有选中文本，检查是否包含图片
     if (selection.start != selection.end) {
       final selectedText = text.substring(selection.start, selection.end);
       final images = imageRegex.allMatches(selectedText).toList();
-
       if (images.length >= 2) {
-        // 选中区域包含多张图片，直接包裹
         final wrappedText = '[grid]\n$selectedText\n[/grid]';
         final newText = text.replaceRange(
           selection.start,
           selection.end,
           wrappedText,
         );
-
         widget.controller.value = TextEditingValue(
           text: newText,
           selection: TextSelection.collapsed(
@@ -618,44 +767,33 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
       }
     }
 
-    // 没有选中或选中区域图片不足，查找所有连续图片块
     final allImages = imageRegex.allMatches(text).toList();
     if (allImages.length < 2) {
-      // 图片数量不足
-      _showToast(S.current.toolbar_gridMinImages);
+      ToastService.showInfo(S.current.toolbar_gridMinImages);
       return;
     }
 
-    // 查找光标所在位置附近的连续图片块
     final cursorPos = selection.start;
-
-    // 找到包含光标位置的连续图片组
     int? groupStart;
     int? groupEnd;
     int consecutiveStart = 0;
 
     for (int i = 0; i < allImages.length; i++) {
       final match = allImages[i];
-
-      // 检查是否与前一个图片连续（之间只有空白）
       if (i == 0) {
         consecutiveStart = i;
       } else {
         final prevMatch = allImages[i - 1];
         final between = text.substring(prevMatch.end, match.start);
         if (between.trim().isNotEmpty) {
-          // 不连续，开始新组
           consecutiveStart = i;
         }
       }
 
-      // 检查光标是否在这个图片附近
       if (cursorPos >= allImages[consecutiveStart].start &&
           cursorPos <= match.end + 10) {
         groupStart = allImages[consecutiveStart].start;
         groupEnd = match.end;
-
-        // 继续查找后续连续的图片
         for (int j = i + 1; j < allImages.length; j++) {
           final nextMatch = allImages[j];
           final between = text.substring(allImages[j - 1].end, nextMatch.start);
@@ -669,34 +807,25 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
       }
     }
 
-    if (groupStart == null || groupEnd == null) {
-      // 找不到光标附近的图片组，使用所有图片
-      groupStart = allImages.first.start;
-      groupEnd = allImages.last.end;
-    }
+    groupStart ??= allImages.first.start;
+    groupEnd ??= allImages.last.end;
 
-    // 检查选中的图片数量
     final groupText = text.substring(groupStart, groupEnd);
-    final groupImages = imageRegex.allMatches(groupText).toList();
-
-    if (groupImages.length < 2) {
-      _showToast(S.current.toolbar_gridNeedConsecutive);
+    if (imageRegex.allMatches(groupText).length < 2) {
+      ToastService.showInfo(S.current.toolbar_gridNeedConsecutive);
       return;
     }
 
-    // 检查是否已经在 grid 内
     final beforeGroup = text.substring(0, groupStart);
     final afterGroup = text.substring(groupEnd);
     if (beforeGroup.trimRight().endsWith('[grid]') &&
         afterGroup.trimLeft().startsWith('[/grid]')) {
-      _showToast(S.current.toolbar_imagesAlreadyInGrid);
+      ToastService.showInfo(S.current.toolbar_imagesAlreadyInGrid);
       return;
     }
 
-    // 包裹图片
     final wrappedText = '[grid]\n$groupText\n[/grid]';
     final newText = text.replaceRange(groupStart, groupEnd, wrappedText);
-
     widget.controller.value = TextEditingValue(
       text: newText,
       selection: TextSelection.collapsed(
@@ -706,35 +835,26 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     widget.focusNode?.requestFocus();
   }
 
-  void _showToast(String message) {
-    ToastService.showInfo(message);
-  }
-
   /// 插入模板（NodeSeek 不支持模板功能）
   Future<void> insertTemplate(BuildContext context) async {
-    // NodeSeek 没有模板接口，此功能已移除
     widget.focusNode?.requestFocus();
   }
 
-  /// 插入 Obsidian Callout（带占位符并自动选中）
+  /// 插入 Obsidian Callout
   void insertCallout(String type) {
     final selection = widget.controller.selection;
     final text = widget.controller.text;
     final placeholder = S.current.toolbar_calloutPlaceholder;
 
     if (!selection.isValid || selection.start == selection.end) {
-      // 没有选中文本，插入带占位符的 callout
       final callout = '> [!$type]\n> $placeholder';
       final insertPos = selection.isValid ? selection.start : text.length;
-
       final needNewline = insertPos > 0 && text[insertPos - 1] != '\n';
       final newText = text.replaceRange(
         insertPos,
         insertPos,
         needNewline ? '\n$callout' : callout,
       );
-
-      // 选中占位符
       final placeholderStart =
           insertPos + (needNewline ? 1 : 0) + '> [!$type]\n> '.length;
       widget.controller.value = TextEditingValue(
@@ -745,18 +865,15 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
         ),
       );
     } else {
-      // 有选中文本，将每行添加 > 前缀并加上 callout 头
       final selectedText = selection.textInside(text);
       final lines = selectedText.split('\n');
       final quotedLines = lines.map((line) => '> $line').join('\n');
       final callout = '> [!$type]\n$quotedLines';
-
       final newText = text.replaceRange(
         selection.start,
         selection.end,
         callout,
       );
-
       final contentStart = selection.start + '> [!$type]\n'.length;
       widget.controller.value = TextEditingValue(
         text: newText,
@@ -770,28 +887,22 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     widget.focusNode?.requestFocus();
   }
 
-  /// 插入引用（带占位符并自动选中）
+  /// 插入引用
   void insertQuote() {
     final selection = widget.controller.selection;
     final text = widget.controller.text;
 
     if (!selection.isValid || selection.start == selection.end) {
-      // 没有选中文本，插入带占位符的引用
       final placeholder = S.current.toolbar_quotePlaceholder;
       final quote = '> $placeholder';
       final insertPos = selection.isValid ? selection.start : text.length;
-
-      // 如果不在行首，先添加换行
       final needNewline = insertPos > 0 && text[insertPos - 1] != '\n';
       final newText = text.replaceRange(
         insertPos,
         insertPos,
         needNewline ? '\n$quote' : quote,
       );
-
-      // 选中占位符
-      final placeholderStart =
-          insertPos + (needNewline ? 1 : 0) + 2; // '> '.length
+      final placeholderStart = insertPos + (needNewline ? 1 : 0) + 2;
       widget.controller.value = TextEditingValue(
         text: newText,
         selection: TextSelection(
@@ -800,23 +911,11 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
         ),
       );
     } else {
-      // 有选中文本，在行首添加 >
       applyLinePrefix('> ');
       return;
     }
 
     widget.focusNode?.requestFocus();
-  }
-
-  /// 从文件路径上传图片（公开方法，供外部调用；NodeSeek 无直接图床上传）
-  Future<void> uploadImageFromPath({
-    required String imagePath,
-    required String imageName,
-  }) async {
-    if (!mounted) return;
-    ToastService.showInfo(
-      S.current.readerEditorUx_composerUploadDisabledHint,
-    );
   }
 
   /// 选择单张图片进行隐私打码并保存至相册/本地（纯 NodeSeek save-only 模式）。
@@ -839,547 +938,699 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     }
   }
 
-  Future<void> _pickAndUploadImages() async {
-    ToastService.showInfo(
-      S.current.readerEditorUx_composerUploadDisabledHint,
-    );
+  Future<void> _notifyUploadDisabled() async {
+    ToastService.showInfo(S.current.readerEditorUx_composerUploadDisabledHint);
   }
 
-  /// 附件上传入口（NodeSeek 不支持服务端附件直传，提示使用外部图床/网盘）
-  Future<void> _pickAndUploadFile() async {
-    ToastService.showInfo(
-      S.current.readerEditorUx_composerUploadDisabledHint,
-    );
-  }
-
-  List<_ComposerToolEntry> _buildToolCatalog(BuildContext context) {
+  List<ComposerToolAction> _buildToolActions(BuildContext context) {
     final l10n = S.current;
-    return [
-      _ComposerToolEntry(
-        id: 'image',
-        label: '图片',
-        keywords: const ['image', 'photo', 'img', 'upload', 'picture', '上传'],
-        icon: FontAwesomeIcons.image,
-        onTap: _pickAndUploadImages,
-      ),
-      _ComposerToolEntry(
-        id: 'mask',
-        label: l10n.imageMask_title,
-        keywords: const ['mask', 'privacy', 'mosaic', 'blur', '打码', '隐私', '马赛克'],
-        icon: FontAwesomeIcons.userShield,
-        onTap: pickAndMaskImage,
-      ),
-      _ComposerToolEntry(
-        id: 'file',
-        label: '附件',
-        keywords: const ['file', 'attachment', 'upload', 'paperclip', '文件'],
-        icon: FontAwesomeIcons.paperclip,
-        onTap: _pickAndUploadFile,
-      ),
-      _ComposerToolEntry(
-        id: 'h2',
-        label: l10n.toolbar_h2,
-        keywords: const ['h1', 'h2', 'h3', 'heading', 'title', '标题'],
-        icon: FontAwesomeIcons.heading,
-        onTap: () => applyLinePrefix('## '),
-      ),
-      _ComposerToolEntry(
+    final undo = widget.undoController;
+
+    ComposerToolAction pinnable({
+      required String id,
+      required String label,
+      required Widget icon,
+      required VoidCallback run,
+      required ComposerToolGroup group,
+      String searchText = '',
+      List<ComposerToolAction> children = const [],
+      bool enabled = true,
+    }) => ComposerToolAction(
+      id: id,
+      label: label,
+      icon: icon,
+      run: run,
+      group: group,
+      searchText: '$id $searchText',
+      children: children,
+      enabled: enabled,
+      isPinned: () => _pinnedToolIds.contains(id),
+      togglePinned: () => _togglePinTool(id, label),
+    );
+
+    return <ComposerToolAction>[
+      if (undo != null) ...[
+        pinnable(
+          id: 'undo',
+          label: l10n.common_undo,
+          icon: const Icon(Symbols.undo_rounded),
+          group: ComposerToolGroup.editing,
+          searchText: 'undo 撤销',
+          enabled: undo.value.canUndo,
+          run: undo.undo,
+        ),
+        pinnable(
+          id: 'redo',
+          label: l10n.common_redo,
+          icon: const Icon(Symbols.redo_rounded),
+          group: ComposerToolGroup.editing,
+          searchText: 'redo 重做',
+          enabled: undo.value.canRedo,
+          run: undo.redo,
+        ),
+      ],
+      pinnable(
         id: 'bold',
         label: '加粗',
-        keywords: const ['bold', 'strong', '粗体', 'b'],
-        icon: FontAwesomeIcons.bold,
-        onTap: () => wrapSelection(
+        icon: const FaIcon(FontAwesomeIcons.bold),
+        group: ComposerToolGroup.format,
+        searchText: 'bold strong 粗体 b',
+        run: () => wrapSelection(
           '**',
           '**',
           placeholder: l10n.toolbar_boldPlaceholder,
         ),
       ),
-      _ComposerToolEntry(
+      pinnable(
         id: 'italic',
         label: '斜体',
-        keywords: const ['italic', 'em', 'i'],
-        icon: FontAwesomeIcons.italic,
-        onTap: () => wrapSelection(
+        icon: const FaIcon(FontAwesomeIcons.italic),
+        group: ComposerToolGroup.format,
+        searchText: 'italic em i',
+        run: () => wrapSelection(
           '*',
           '*',
           placeholder: l10n.toolbar_italicPlaceholder,
         ),
       ),
-      _ComposerToolEntry(
+      pinnable(
         id: 'strike',
         label: '删除线',
-        keywords: const ['strike', 'strikethrough', 'del', '删除'],
-        icon: FontAwesomeIcons.strikethrough,
-        onTap: insertStrikethrough,
+        icon: const FaIcon(FontAwesomeIcons.strikethrough),
+        group: ComposerToolGroup.format,
+        searchText: 'strike strikethrough del 删除',
+        run: insertStrikethrough,
       ),
-      _ComposerToolEntry(
-        id: 'spoiler',
-        label: '剧透',
-        keywords: const ['spoiler', 'hide', '隐藏', '模糊'],
-        icon: FontAwesomeIcons.eyeSlash,
-        onTap: insertSpoiler,
-      ),
-      _ComposerToolEntry(
-        id: 'ul',
-        label: '无序列表',
-        keywords: const ['list', 'ul', 'bullet', '列表'],
-        icon: FontAwesomeIcons.listUl,
-        onTap: () => applyLinePrefix('- '),
-      ),
-      _ComposerToolEntry(
-        id: 'ol',
-        label: '有序列表',
-        keywords: const ['list', 'ol', 'number', '编号'],
-        icon: FontAwesomeIcons.listOl,
-        onTap: () => applyLinePrefix('1. '),
-      ),
-      _ComposerToolEntry(
-        id: 'link',
-        label: '链接',
-        keywords: const ['link', 'url', 'href', '超链接'],
-        icon: FontAwesomeIcons.link,
-        onTap: () => insertLink(context),
-      ),
-      _ComposerToolEntry(
-        id: 'quote',
-        label: '引用',
-        keywords: const ['quote', 'blockquote', '>'],
-        icon: FontAwesomeIcons.quoteRight,
-        onTap: insertQuote,
-      ),
-      _ComposerToolEntry(
-        id: 'callout',
-        label: 'Callout',
-        keywords: const ['callout', 'note', 'tip', 'warning', '提示框'],
-        icon: FontAwesomeIcons.noteSticky,
-        onTap: () => insertCallout('note'),
-      ),
-      _ComposerToolEntry(
+      pinnable(
         id: 'code',
         label: '行内代码',
-        keywords: const ['code', 'inline', '代码'],
-        icon: FontAwesomeIcons.code,
-        onTap: insertInlineCode,
+        icon: const FaIcon(FontAwesomeIcons.code),
+        group: ComposerToolGroup.format,
+        searchText: 'code inline 代码',
+        run: insertInlineCode,
       ),
-      _ComposerToolEntry(
+      pinnable(
+        id: 'heading',
+        label: l10n.toolbar_h2,
+        icon: const FaIcon(FontAwesomeIcons.heading),
+        group: ComposerToolGroup.format,
+        searchText: 'h1 h2 h3 h4 h5 heading title 标题',
+        run: () => applyLinePrefix('## '),
+        children: [
+          for (var level = 1; level <= 5; level++)
+            ComposerToolAction(
+              id: 'heading.h$level',
+              label: switch (level) {
+                1 => l10n.toolbar_h1,
+                2 => l10n.toolbar_h2,
+                3 => l10n.toolbar_h3,
+                4 => l10n.toolbar_h4,
+                _ => l10n.toolbar_h5,
+              },
+              icon: const FaIcon(FontAwesomeIcons.heading),
+              group: ComposerToolGroup.format,
+              searchText: 'h$level heading 标题',
+              run: () => applyLinePrefix('${'#' * level} '),
+            ),
+        ],
+      ),
+      pinnable(
+        id: 'ul',
+        label: '无序列表',
+        icon: const FaIcon(FontAwesomeIcons.listUl),
+        group: ComposerToolGroup.format,
+        searchText: 'list ul bullet 列表',
+        run: () => applyLinePrefix('- '),
+      ),
+      pinnable(
+        id: 'ol',
+        label: '有序列表',
+        icon: const FaIcon(FontAwesomeIcons.listOl),
+        group: ComposerToolGroup.format,
+        searchText: 'list ol number 编号',
+        run: () => applyLinePrefix('1. '),
+      ),
+      pinnable(
+        id: 'quote',
+        label: '引用',
+        icon: const FaIcon(FontAwesomeIcons.quoteRight),
+        group: ComposerToolGroup.format,
+        searchText: 'quote blockquote >',
+        run: insertQuote,
+      ),
+      // 插入组
+      pinnable(
+        id: 'mask',
+        label: l10n.imageMask_title,
+        icon: const FaIcon(FontAwesomeIcons.userShield),
+        group: ComposerToolGroup.insert,
+        searchText: 'mask privacy mosaic blur 打码 隐私 马赛克',
+        run: pickAndMaskImage,
+      ),
+      pinnable(
+        id: 'link',
+        label: '链接',
+        icon: const FaIcon(FontAwesomeIcons.link),
+        group: ComposerToolGroup.insert,
+        searchText: 'link url href 超链接',
+        run: () => insertLink(context),
+      ),
+      pinnable(
         id: 'codeblock',
         label: '代码块',
-        keywords: const ['codeblock', 'pre', 'snippet', '多行代码'],
-        icon: FontAwesomeIcons.fileCode,
-        onTap: insertCodeBlock,
+        icon: const FaIcon(FontAwesomeIcons.fileCode),
+        group: ComposerToolGroup.insert,
+        searchText: 'codeblock pre snippet 多行代码',
+        run: insertCodeBlock,
       ),
-      _ComposerToolEntry(
+      pinnable(
+        id: 'spoiler',
+        label: l10n.toolbar_spoilerTooltip,
+        icon: const FaIcon(FontAwesomeIcons.eyeSlash),
+        group: ComposerToolGroup.insert,
+        searchText: 'spoiler hide 隐藏 模糊 剧透',
+        run: insertSpoiler,
+      ),
+      pinnable(
+        id: 'callout',
+        label: l10n.toolbar_calloutTooltip,
+        icon: const FaIcon(FontAwesomeIcons.noteSticky),
+        group: ComposerToolGroup.insert,
+        searchText: 'callout note tip warning danger info 提示框 标注',
+        run: () => insertCallout('note'),
+        children: [
+          for (final entry in const [
+            ('note', 'Note', Symbols.sticky_note_2_rounded),
+            ('tip', 'Tip', Symbols.lightbulb_rounded),
+            ('info', 'Info', Symbols.info_rounded),
+            ('warning', 'Warning', Symbols.warning_rounded),
+            ('danger', 'Danger', Symbols.bolt_rounded),
+          ])
+            ComposerToolAction(
+              id: 'callout.${entry.$1}',
+              label: entry.$2,
+              quickLabel: '${l10n.toolbar_calloutTooltip} · ${entry.$2}',
+              icon: Icon(entry.$3),
+              group: ComposerToolGroup.insert,
+              searchText: 'callout ${entry.$1} 标注',
+              run: () => insertCallout(entry.$1),
+            ),
+        ],
+      ),
+      pinnable(
+        id: 'hr',
+        label: '分隔线',
+        icon: const Icon(Symbols.horizontal_rule_rounded),
+        group: ComposerToolGroup.insert,
+        searchText: 'hr divider line 分隔线',
+        run: insertHorizontalRule,
+      ),
+      pinnable(
         id: 'grid',
-        label: '图片网格',
-        keywords: const ['grid', 'gallery', '多图', '宫格'],
-        icon: FontAwesomeIcons.tableColumns,
-        onTap: wrapImagesInGrid,
+        label: l10n.toolbar_imageGridTooltip,
+        icon: const FaIcon(FontAwesomeIcons.tableColumns),
+        group: ComposerToolGroup.insert,
+        searchText: 'grid gallery 多图 宫格',
+        run: wrapImagesInGrid,
       ),
+      pinnable(
+        id: 'image',
+        label: '图片',
+        icon: const FaIcon(FontAwesomeIcons.image),
+        group: ComposerToolGroup.insert,
+        searchText: 'image photo img upload picture 上传',
+        run: _notifyUploadDisabled,
+      ),
+      pinnable(
+        id: 'file',
+        label: l10n.toolbar_attachFileTooltip,
+        icon: const FaIcon(FontAwesomeIcons.paperclip),
+        group: ComposerToolGroup.insert,
+        searchText: 'file attachment upload paperclip 附件 文件',
+        run: _notifyUploadDisabled,
+      ),
+      if (widget.showPanguButton && widget.onApplyPangu != null)
+        pinnable(
+          id: 'pangu',
+          label: l10n.toolbar_mixOptimize,
+          icon: const Icon(Symbols.auto_fix_high_rounded),
+          group: ComposerToolGroup.editing,
+          searchText: 'pangu spacing 混排 优化 空格',
+          run: widget.onApplyPangu!,
+        ),
     ];
   }
 
-  Widget _buildExpandedToolsPanel(
+  Widget _buildPinnedBarButton(
     BuildContext context,
-    ThemeData theme,
-    List<_ComposerToolEntry> catalog,
-  ) {
-    final cs = theme.colorScheme;
-    final l10n = context.l10n;
-    final filtered = catalog.where((e) => e.matches(_toolQuery)).toList();
-    final pinned = filtered
-        .where((e) => _pinnedToolIds.contains(e.id))
-        .toList();
-
-    return Container(
-      constraints: const BoxConstraints(maxHeight: 240),
-      margin: const EdgeInsets.fromLTRB(8, 6, 8, 2),
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: cs.outlineVariant.withValues(alpha: 0.45),
-          width: 0.75,
-        ),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final columns = (constraints.maxWidth / 76).floor().clamp(3, 6);
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // 搜索输入框
-              SizedBox(
-                height: 34,
-                child: TextField(
-                  controller: _toolSearchController,
-                  onChanged: (value) =>
-                      setState(() => _toolQuery = value.trim()),
-                  style: theme.textTheme.bodySmall,
-                  decoration: InputDecoration(
-                    hintText: l10n.readerEditorUx_composerSearchTools,
-                    prefixIcon: const Icon(Symbols.search_rounded, size: 16),
-                    suffixIcon: _toolQuery.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Symbols.close_rounded, size: 14),
-                            padding: EdgeInsets.zero,
-                            onPressed: () {
-                              _toolSearchController.clear();
-                              setState(() => _toolQuery = '');
-                            },
-                          )
-                        : null,
-                    filled: true,
-                    fillColor: cs.surfaceContainerHighest.withValues(
-                      alpha: 0.65,
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide.none,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Flexible(
-                child: filtered.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Text(
-                            l10n.readerEditorUx_composerNoToolsFound,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: cs.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                      )
-                    : SingleChildScrollView(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (pinned.isNotEmpty) ...[
-                              Text(
-                                l10n.readerEditorUx_composerPinnedTools,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: cs.primary,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              _buildToolGrid(
-                                theme,
-                                pinned,
-                                columns,
-                                isPinnedSection: true,
-                              ),
-                              const SizedBox(height: 8),
-                            ],
-                            Text(
-                              l10n.readerEditorUx_composerAllTools,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            _buildToolGrid(theme, filtered, columns),
-                          ],
-                        ),
-                      ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildToolGrid(
-    ThemeData theme,
-    List<_ComposerToolEntry> entries,
-    int columns, {
-    bool isPinnedSection = false,
+    ComposerToolAction action, {
+    required bool compact,
   }) {
-    final cs = theme.colorScheme;
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: columns,
-        mainAxisSpacing: 6,
-        crossAxisSpacing: 6,
-        childAspectRatio: 1.25,
-      ),
-      itemCount: entries.length,
-      itemBuilder: (context, index) {
-        final entry = entries[index];
-        final isPinned = _pinnedToolIds.contains(entry.id);
-        return InkWell(
-          borderRadius: BorderRadius.circular(10),
-          onTap: entry.onTap == null
-              ? null
-              : () {
-                  entry.onTap!();
-                  setState(() => _toolsExpanded = false);
-                },
-          onLongPress: () => _togglePinTool(entry),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-            decoration: BoxDecoration(
-              color: isPinnedSection
-                  ? cs.primaryContainer.withValues(alpha: 0.45)
-                  : cs.surface,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: isPinned
-                    ? cs.primary.withValues(alpha: 0.45)
-                    : cs.outlineVariant.withValues(alpha: 0.4),
-                width: 0.6,
-              ),
-            ),
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    FaIcon(
-                      entry.icon,
-                      size: 15,
-                      color: isPinned ? cs.primary : cs.onSurfaceVariant,
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      entry.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall?.copyWith(fontSize: 10),
-                    ),
-                  ],
-                ),
-                if (isPinned)
-                  Positioned(
-                    top: 1,
-                    right: 1,
-                    child: Icon(
-                      Symbols.push_pin_rounded,
-                      fill: 1,
-                      size: 10,
-                      color: cs.primary,
-                    ),
-                  ),
-              ],
-            ),
+    if (action.id == 'heading') {
+      final theme = Theme.of(context);
+      return SwipeDismissiblePopupMenuButton<int>(
+        requestFocus: PlatformUtils.isDesktop,
+        icon: IconTheme.merge(
+          data: IconThemeData(
+            size: 16,
+            color: theme.colorScheme.onSurfaceVariant,
           ),
-        );
-      },
+          child: action.icon,
+        ),
+        tooltip: action.label,
+        padding: EdgeInsets.zero,
+        iconSize: 18,
+        style: composerToolButtonStyle(context, compact: compact),
+        itemBuilder: (_) => [
+          PopupMenuItem(value: 1, child: Text(S.current.toolbar_h1)),
+          PopupMenuItem(value: 2, child: Text(S.current.toolbar_h2)),
+          PopupMenuItem(value: 3, child: Text(S.current.toolbar_h3)),
+          PopupMenuItem(value: 4, child: Text(S.current.toolbar_h4)),
+          PopupMenuItem(value: 5, child: Text(S.current.toolbar_h5)),
+        ],
+        onSelected: (level) => applyLinePrefix('${'#' * level} '),
+      );
+    }
+
+    return IconButton(
+      visualDensity: VisualDensity.standard,
+      tooltip: action.label,
+      onPressed: action.enabled ? action.run : null,
+      style: composerToolButtonStyle(context, compact: compact),
+      icon: IconTheme.merge(
+        data: const IconThemeData(size: 16),
+        child: action.icon,
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final catalog = _buildToolCatalog(context);
-    final pinnedEntries = <String, _ComposerToolEntry>{
-      for (final e in catalog) e.id: e,
-    };
+    final desktop = PlatformUtils.isDesktop;
+    final catalog = _buildToolActions(context);
+    final byId = {for (final a in catalog) a.id: a};
     final visiblePinned = _pinnedToolIds
-        .map((id) => pinnedEntries[id])
-        .whereType<_ComposerToolEntry>()
+        .map((id) => byId[id])
+        .whereType<ComposerToolAction>()
         .toList();
 
-    return Container(
-      decoration: BoxDecoration(
-        color: cs.surface,
-        border: Border(
-          top: BorderSide(
-            color: cs.outlineVariant.withValues(alpha: 0.5),
-            width: 0.5,
+    final hasMetadata = widget.metaBar != null;
+    final showContextRow = !desktop && (hasMetadata || true);
+    final contextRowHeight = hasMetadata
+        ? math.max(38.0, MediaQuery.textScalerOf(context).scale(14) + 18)
+        : 34.0;
+    final formatRowHeight = desktop
+        ? math.max(42.0, MediaQuery.textScalerOf(context).scale(14) + 20)
+        : math.max(44.0, MediaQuery.textScalerOf(context).scale(14) + 22);
+    final handleHeight = desktop ? 0.0 : ComposerToolsHandle.height;
+    final contextSectionHeight = showContextRow ? contextRowHeight + 1.0 : 0.0;
+    final footerHeight = desktop
+        ? formatRowHeight + 4
+        : contextSectionHeight + formatRowHeight;
+    final baseHeight = footerHeight + handleHeight;
+
+    final maxAvailable = MediaQuery.sizeOf(context).height * 0.48;
+    _expansionHeight = math.min(
+      desktop ? 340.0 : 320.0,
+      math.max(180.0, maxAvailable - baseHeight),
+    );
+
+    final emojiButton = IconButton(
+      icon: Icon(
+        widget.isEmojiPanelVisible
+            ? Symbols.keyboard_rounded
+            : Symbols.sentiment_satisfied_rounded,
+        size: 20,
+      ),
+      tooltip: widget.isEmojiPanelVisible
+          ? context.l10n.common_edit
+          : context.l10n.emoji_tab,
+      onPressed: () {
+        if (_presenting) _anchor.dismiss();
+        widget.onToggleEmoji?.call();
+      },
+      isSelected: widget.isEmojiPanelVisible,
+      style: composerToolButtonStyle(
+        context,
+        active: widget.isEmojiPanelVisible,
+        compact: desktop,
+      ),
+    );
+
+    final cursorSwipe = CursorSwipeControl(
+      controller: widget.controller,
+      focusNode: widget.focusNode,
+      hintText: context.l10n.readerEditorUx_cursorSwipeHint,
+      moveTooltip: context.l10n.readerEditorUx_cursorSwipeMove,
+      selectTooltip: context.l10n.readerEditorUx_cursorSwipeSelect,
+    );
+
+    final toolsRow = Row(
+      children: [
+        emojiButton,
+        ComposerToolbarDivider(anchor: _anchor),
+        Expanded(
+          child: ComposerCompactTools(
+            anchor: _anchor,
+            onResetPinned: _resetPinnedTools,
+            child: FadingEdgeScrollView(
+              fadeLeft: true,
+              fadeRight: true,
+              fadeExtent: 0.08,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final entry in visiblePinned)
+                      _buildPinnedBarButton(context, entry, compact: desktop),
+                    if (widget.showPanguButton &&
+                        widget.onApplyPangu != null &&
+                        !_pinnedToolIds.contains('pangu'))
+                      IconButton(
+                        icon: const Icon(
+                          Symbols.auto_fix_high_rounded,
+                          size: 19,
+                        ),
+                        tooltip: S.current.toolbar_mixOptimize,
+                        onPressed: widget.onApplyPangu,
+                        style: composerToolButtonStyle(
+                          context,
+                          compact: desktop,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
-      ),
-      child: Focus(
-        canRequestFocus: false,
-        descendantsAreFocusable: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // 可展开、可搜索、可长按钉选的工具网格
-            AnimatedSize(
-              duration: const Duration(milliseconds: 200),
-              curve: Curves.easeOutCubic,
-              child: _toolsExpanded
-                  ? _buildExpandedToolsPanel(context, theme, catalog)
-                  : const SizedBox.shrink(),
+        ComposerToolbarDivider(anchor: _anchor),
+        ComposerToolsToggle(
+          anchor: _anchor,
+          active: _anchor.expanded,
+          compact: desktop,
+          onPressed: toggleTools,
+        ),
+        if (widget.showPreviewButton) ...[
+          const SizedBox(width: 2),
+          IconButton(
+            icon: AppIcon(
+              widget.isPreview ? AppIcons.edit : AppIcons.openBook,
+              size: 19,
             ),
-            // 收起态极简高频工具条 + 光标滑动控制钮 + 展开切换按钮
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              child: Row(
-                children: [
-                  IconButton(
-                    icon: FaIcon(
-                      widget.isEmojiPanelVisible
-                          ? FontAwesomeIcons.keyboard
-                          : FontAwesomeIcons.faceSmile,
-                      size: 19,
-                      color: widget.isEmojiPanelVisible
-                          ? cs.primary
-                          : cs.onSurfaceVariant,
+            tooltip: widget.isPreview
+                ? context.l10n.common_exitPreview
+                : context.l10n.common_preview,
+            onPressed: widget.onTogglePreview,
+            style: composerToolButtonStyle(
+              context,
+              active: widget.isPreview,
+              compact: desktop,
+            ),
+          ),
+        ],
+      ],
+    );
+
+    Widget buildFooter(double progress) {
+      if (desktop) {
+        return SizedBox(
+          key: const ValueKey('composer-format-row'),
+          height: footerHeight,
+          child: Row(
+            children: [
+              Expanded(child: toolsRow),
+              if (widget.undoController != null) ...[
+                const SizedBox(width: 4),
+                SizedBox(
+                  height: 18,
+                  child: VerticalDivider(
+                    width: 8,
+                    color: theme.colorScheme.outlineVariant,
+                  ),
+                ),
+                for (final redo in [false, true])
+                  ValueListenableBuilder<UndoHistoryValue>(
+                    valueListenable: widget.undoController!,
+                    builder: (context, val, _) => IconButton(
+                      tooltip: redo
+                          ? context.l10n.common_redo
+                          : context.l10n.common_undo,
+                      icon: Icon(
+                        redo ? Symbols.redo_rounded : Symbols.undo_rounded,
+                        size: 19,
+                      ),
+                      style: composerToolButtonStyle(context, compact: true),
+                      onPressed: (redo ? val.canRedo : val.canUndo)
+                          ? (redo
+                                ? widget.undoController!.redo
+                                : widget.undoController!.undo)
+                          : null,
                     ),
-                    onPressed: widget.onToggleEmoji,
                   ),
-                  CursorSwipeControl(
-                    controller: widget.controller,
-                    focusNode: widget.focusNode,
-                    hintText: context.l10n.readerEditorUx_cursorSwipeHint,
-                    moveTooltip: context.l10n.readerEditorUx_cursorSwipeMove,
-                    selectTooltip:
-                        context.l10n.readerEditorUx_cursorSwipeSelect,
-                  ),
-                  const SizedBox(width: 4),
-                  Container(
-                    height: 20,
-                    width: 1,
-                    color: cs.outlineVariant,
-                    margin: const EdgeInsets.symmetric(horizontal: 2),
-                  ),
-                  Expanded(
-                    child: FadingEdgeScrollView(
-                      fadeLeft: true,
-                      fadeRight: true,
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            for (final entry in visiblePinned)
-                              _ToolbarButton(
-                                icon: entry.icon,
-                                onPressed: entry.onTap,
-                                tooltip: entry.label,
-                              ),
-                            // 保留标题菜单快速入口
-                            SwipeDismissiblePopupMenuButton<int>(
-                              icon: FaIcon(
-                                FontAwesomeIcons.heading,
-                                size: 15,
-                                color: cs.onSurfaceVariant,
-                              ),
-                              itemBuilder: (context) => [
-                                PopupMenuItem(
-                                  value: 1,
-                                  child: Text(S.current.toolbar_h1),
-                                ),
-                                PopupMenuItem(
-                                  value: 2,
-                                  child: Text(S.current.toolbar_h2),
-                                ),
-                                PopupMenuItem(
-                                  value: 3,
-                                  child: Text(S.current.toolbar_h3),
-                                ),
-                                PopupMenuItem(
-                                  value: 4,
-                                  child: Text(S.current.toolbar_h4),
-                                ),
-                                PopupMenuItem(
-                                  value: 5,
-                                  child: Text(S.current.toolbar_h5),
-                                ),
+              ],
+            ],
+          ),
+        );
+      }
+
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (showContextRow)
+            ClipRect(
+              child: Align(
+                alignment: Alignment.topCenter,
+                heightFactor: (1 - progress).clamp(0.0, 1.0),
+                child: IgnorePointer(
+                  ignoring: progress > 0.2,
+                  child: Opacity(
+                    opacity: (1 - progress * 1.4).clamp(0.0, 1.0),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          key: const ValueKey('composer-context-row'),
+                          height: contextRowHeight,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: Row(
+                              mainAxisAlignment: hasMetadata
+                                  ? MainAxisAlignment.start
+                                  : MainAxisAlignment.end,
+                              children: [
+                                if (hasMetadata)
+                                  Expanded(child: widget.metaBar!),
+                                if (hasMetadata) const SizedBox(width: 6),
+                                cursorSwipe,
                               ],
-                              onSelected: (level) =>
-                                  applyLinePrefix('${'#' * level} '),
-                              padding: EdgeInsets.zero,
-                              iconSize: 20,
                             ),
-                            if (widget.showPanguButton)
-                              IconButton(
-                                icon: Icon(
-                                  Symbols.auto_fix_high_rounded,
-                                  size: 19,
-                                  color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          child: Divider(
+                            height: 1.0,
+                            thickness: 0.6,
+                            color: theme.colorScheme.outlineVariant.withValues(
+                              alpha: theme.brightness == Brightness.dark
+                                  ? 0.54
+                                  : 0.4,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          SizedBox(
+            key: const ValueKey('composer-format-row'),
+            height: formatRowHeight,
+            child: toolsRow,
+          ),
+        ],
+      );
+    }
+
+    return TextFieldTapRegion(
+      child: TapRegion(
+        groupId: _anchor,
+        onTapOutside: _presenting ? (_) => _anchor.dismiss() : null,
+        child: Listener(
+          onPointerCancel: (_) => _cancelDrag(),
+          child: Center(
+            heightFactor: 1,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: desktop
+                    ? 640
+                    : (widget.docked ? double.infinity : 720),
+              ),
+              child: AnimatedBuilder(
+                animation: _expandAnim,
+                builder: (context, _) {
+                  final progress = _expandAnim.value.clamp(0.0, 1.0);
+                  final revealed = _expansionHeight * progress;
+                  final collapsedContext = contextSectionHeight * progress;
+                  final toolsFullHeight =
+                      _expansionHeight + contextSectionHeight;
+                  final toolsRevealedHeight = revealed + collapsedContext;
+
+                  final island = ComposerIsland(
+                    key: const ValueKey('composer-workbench'),
+                    anchorSurfaceKey: _anchor.surfaceKey,
+                    expansion: progress,
+                    docked: !desktop && widget.docked,
+                    bottomSafeInset: !desktop ? widget.bottomSafeInset : 0,
+                    child: IconButtonTheme(
+                      data: IconButtonThemeData(
+                        style: composerToolButtonStyle(
+                          context,
+                          compact: desktop,
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: SizedBox(
+                          height: baseHeight + revealed,
+                          child: Stack(
+                            clipBehavior: Clip.hardEdge,
+                            children: [
+                              if (_presenting && _expandedTools != null)
+                                Positioned(
+                                  key: const ValueKey(
+                                    'composer-tools-grid-region',
+                                  ),
+                                  left: 0,
+                                  right: 0,
+                                  top: handleHeight,
+                                  height: toolsFullHeight,
+                                  child: ClipRect(
+                                    clipper: _ToolsRevealClipper(
+                                      toolsRevealedHeight,
+                                    ),
+                                    child: IgnorePointer(
+                                      ignoring: progress < 0.98,
+                                      child: Opacity(
+                                        opacity: const Interval(
+                                          0.08,
+                                          0.68,
+                                        ).transform(progress),
+                                        child: _expandedTools!,
+                                      ),
+                                    ),
+                                  ),
                                 ),
-                                onPressed: widget.onApplyPangu,
-                                tooltip: S.current.toolbar_mixOptimize,
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                bottom: 0,
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.translucent,
+                                  onVerticalDragStart: desktop
+                                      ? null
+                                      : _startDrag,
+                                  onVerticalDragUpdate: desktop
+                                      ? null
+                                      : _dragUpdate,
+                                  onVerticalDragEnd: desktop
+                                      ? null
+                                      : (details) => _endDrag(
+                                          details.primaryVelocity ?? 0,
+                                        ),
+                                  onVerticalDragCancel: desktop
+                                      ? null
+                                      : _cancelDrag,
+                                  child: buildFooter(progress),
+                                ),
                               ),
-                          ],
+                              if (!desktop)
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  top: 0,
+                                  height: handleHeight,
+                                  child: ComposerToolsHandle(
+                                    label: _anchor.expanded
+                                        ? context
+                                              .l10n
+                                              .readerEditorUx_composerCollapseTools
+                                        : context
+                                              .l10n
+                                              .readerEditorUx_composerExpandTools,
+                                    expanded: _anchor.expanded,
+                                    onActivate: toggleTools,
+                                    onDragStart: _startDrag,
+                                    onDragUpdate: _dragUpdate,
+                                    onDragEnd: (details) => _endDrag(
+                                      details.primaryVelocity ?? 0,
+                                    ),
+                                    onDragCancel: _cancelDrag,
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  // 展开/收起全部工具网格
-                  IconButton(
-                    icon: Icon(
-                      _toolsExpanded
-                          ? Symbols.keyboard_arrow_down_rounded
-                          : Symbols.apps_rounded,
-                      size: 20,
-                      color: _toolsExpanded ? cs.primary : cs.onSurfaceVariant,
-                    ),
-                    tooltip: _toolsExpanded
-                        ? context.l10n.readerEditorUx_composerCollapseTools
-                        : context.l10n.readerEditorUx_composerExpandTools,
-                    onPressed: () {
-                      setState(() {
-                        _toolsExpanded = !_toolsExpanded;
-                        if (!_toolsExpanded) {
-                          _toolQuery = '';
-                          _toolSearchController.clear();
-                        }
-                      });
-                    },
-                  ),
-                  if (widget.showPreviewButton)
-                    IconButton(
-                      icon: Icon(
-                        widget.isPreview
-                            ? Symbols.visibility_off_rounded
-                            : Symbols.visibility_rounded,
-                        size: 20,
-                        color: widget.isPreview
-                            ? cs.primary
-                            : cs.onSurfaceVariant,
-                      ),
-                      onPressed: widget.onTogglePreview,
-                      tooltip: widget.isPreview
-                          ? S.current.common_edit
-                          : S.current.common_preview,
-                    ),
-                ],
+                  );
+
+                  final banner = widget.topBanner;
+                  if (banner == null) return island;
+
+                  final bannerVisibility = (1 - progress * 2.2).clamp(0.0, 1.0);
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (bannerVisibility > 0)
+                        ClipRect(
+                          child: Align(
+                            alignment: Alignment.bottomCenter,
+                            heightFactor: bannerVisibility,
+                            child: IgnorePointer(
+                              ignoring: progress > 0.1,
+                              child: Opacity(
+                                opacity: bannerVisibility,
+                                child: Padding(
+                                  padding: EdgeInsets.fromLTRB(
+                                    desktop ? 0 : kComposerIslandInset,
+                                    0,
+                                    desktop ? 0 : kComposerIslandInset,
+                                    8,
+                                  ),
+                                  child: banner,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      island,
+                    ],
+                  );
+                },
               ),
             ),
-          ],
+          ),
         ),
       ),
     );
   }
 }
 
-class _ToolbarButton extends StatelessWidget {
-  final FaIconData icon;
-  final VoidCallback? onPressed;
-  final String? tooltip;
+class _ToolsRevealClipper extends CustomClipper<Rect> {
+  const _ToolsRevealClipper(this.height);
 
-  const _ToolbarButton({
-    required this.icon,
-    this.onPressed,
-    this.tooltip,
-  });
+  final double height;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+  Rect getClip(Size size) =>
+      Rect.fromLTWH(0, 0, size.width, height.clamp(0.0, size.height));
 
-    return IconButton(
-      icon: FaIcon(icon, size: 16),
-      onPressed: onPressed,
-      tooltip: tooltip,
-      style: IconButton.styleFrom(
-        foregroundColor: theme.colorScheme.onSurfaceVariant,
-      ),
-    );
-  }
+  @override
+  bool shouldReclip(_ToolsRevealClipper oldClipper) =>
+      oldClipper.height != height;
 }
