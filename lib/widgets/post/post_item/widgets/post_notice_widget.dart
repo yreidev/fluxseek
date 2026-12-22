@@ -1,7 +1,9 @@
+import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import '../../../../l10n/s.dart';
 import '../../../../models/topic.dart';
+import '../../../../theme/app_colors.dart';
 import '../../../../utils/time_utils.dart';
 import '../../../content/html_content/chunked/chunked_html_content.dart';
 
@@ -20,31 +22,34 @@ class PostNoticeWidget extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final colors = context.appColors;
 
     final isCustom = notice.type == 'custom';
 
     // custom 类型用浅红色，其他用浅蓝色
     final bgColor = isCustom
         ? (isDark
-              ? Colors.red.withValues(alpha: 0.1)
-              : Colors.red.withValues(alpha: 0.06))
+              ? colors.red.withValues(alpha: 0.1)
+              : colors.red.withValues(alpha: 0.06))
         : (isDark
-              ? Colors.blue.withValues(alpha: 0.1)
-              : Colors.blue.withValues(alpha: 0.06));
+              ? colors.blue.withValues(alpha: 0.1)
+              : colors.blue.withValues(alpha: 0.06));
     final borderColor = isCustom
-        ? Colors.red.withValues(alpha: 0.2)
-        : Colors.blue.withValues(alpha: 0.2);
+        ? colors.red.withValues(alpha: 0.2)
+        : colors.blue.withValues(alpha: 0.2);
     final iconColor = isCustom
-        ? (isDark ? Colors.red.shade300 : Colors.red.shade600)
-        : (isDark ? Colors.blue.shade300 : Colors.blue.shade600);
+        ? (isDark ? colors.red.shade300 : colors.red.shade600)
+        : (isDark ? colors.blue.shade300 : colors.blue.shade600);
 
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: bgColor,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: borderColor, width: 0.5),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: context.shapes.borderRadius(8),
+          side: BorderSide(color: borderColor, width: 0.5),
+        ),
       ),
       child: _buildContent(theme, iconColor),
     );

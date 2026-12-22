@@ -1,10 +1,11 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../../../l10n/s.dart';
+import 'package:material_ui/material_ui.dart';
+
 import '../../../../models/topic.dart';
 import '../../../../providers/nodeseek_providers.dart';
 import '../../../../providers/preferences_provider.dart';
-import 'package:dio/dio.dart';
 import '../../../../services/app_error_handler.dart';
 import '../../../../services/nodeseek/node_seek_client.dart';
 import '../../../common/relative_time_text.dart';
@@ -55,6 +56,8 @@ class _PostHeaderSectionState extends ConsumerState<PostHeaderSection> {
   );
   Widget? _cachedAvatarWidget;
   int? _cachedPostId;
+  ThemeData? _cachedAvatarThemeRaw;
+  Object? _cachedAvatarThemeKey;
 
   @override
   void dispose() {
@@ -66,8 +69,33 @@ class _PostHeaderSectionState extends ConsumerState<PostHeaderSection> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_cachedAvatarWidget == null || _cachedPostId != widget.post.id) {
-      final theme = Theme.of(context);
+    _rebuildAvatarIfNeeded();
+  }
+
+  @override
+  void didUpdateWidget(PostHeaderSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _rebuildAvatarIfNeeded();
+  }
+
+  void _rebuildAvatarIfNeeded() {
+    final theme = Theme.of(context);
+    var themeChanged = false;
+    if (!identical(_cachedAvatarThemeRaw, theme)) {
+      final nextKey = (
+        theme.brightness,
+        theme.colorScheme,
+        theme.textTheme.labelSmall,
+      );
+      _cachedAvatarThemeRaw = theme;
+      if (_cachedAvatarThemeKey != nextKey) {
+        _cachedAvatarThemeKey = nextKey;
+        themeChanged = true;
+      }
+    }
+    if (_cachedAvatarWidget == null ||
+        _cachedPostId != widget.post.id ||
+        themeChanged) {
       _cachedAvatarWidget = PostAvatar(
         key: ValueKey('avatar-${widget.post.id}'),
         post: widget.post,
@@ -118,16 +146,18 @@ class _PostHeaderSectionState extends ConsumerState<PostHeaderSection> {
   ) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: backgroundColor,
-        borderRadius: BorderRadius.circular(4),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: context.shapes.borderRadius(4),
+        ),
       ),
       child: Text(
         text,
         style: TextStyle(
           color: textColor,
           fontSize: 10,
-          fontWeight: FontWeight.bold,
+          fontWeight: FontWeight.w600,
           height: 1.1,
         ),
       ),
@@ -149,57 +179,7 @@ class _PostHeaderSectionState extends ConsumerState<PostHeaderSection> {
           Positioned(
             right: 20,
             top: 10,
-            child: IgnorePointer(
-              child: Opacity(
-                opacity: widget.showStamp ? 0.12 : 0.05,
-                child: Transform.rotate(
-                  angle: -0.15,
-                  child: CustomPaint(
-                    painter: PostStampPainter(
-                      color: widget.showStamp
-                          ? Colors.green
-                          : theme.colorScheme.outline,
-                    ),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            widget.showStamp
-                                ? Icons.verified
-                                : Icons.help_outline,
-                            color: widget.showStamp
-                                ? Colors.green
-                                : theme.colorScheme.outline,
-                            size: 28,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            widget.showStamp
-                                ? context.l10n.post_solved
-                                : context.l10n.post_unsolved,
-                            style: TextStyle(
-                              color: widget.showStamp
-                                  ? Colors.green
-                                  : theme.colorScheme.outline,
-                              fontSize: 22,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 2,
-                              fontFamily:
-                                  theme.textTheme.titleLarge?.fontFamily,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+            child: PostSolutionStamp(accepted: widget.showStamp),
           ),
         Padding(
           padding: widget.padding,
@@ -250,14 +230,15 @@ class _PostHeaderSectionState extends ConsumerState<PostHeaderSection> {
                           top: -2,
                           child: Consumer(
                             builder: (context, ref, _) {
-                              final sessionState = ref.watch(
-                                topicSessionProvider(widget.topicId),
+                              final isReadInSession = ref.watch(
+                                topicSessionProvider(widget.topicId).select(
+                                  (s) => s.readPostNumbers.contains(
+                                    widget.post.postNumber,
+                                  ),
+                                ),
                               );
-                              final isNew = !widget.post.read;
-                              final isReadInSession = sessionState
-                                  .readPostNumbers
-                                  .contains(widget.post.postNumber);
-                              final show = isNew && !isReadInSession;
+                              final show =
+                                  !widget.post.read && !isReadInSession;
 
                               return AnimatedOpacity(
                                 opacity: show ? 1.0 : 0.0,

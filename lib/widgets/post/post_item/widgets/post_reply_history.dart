@@ -1,7 +1,9 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../../../l10n/s.dart';
 import '../../../../models/topic.dart';
-import '../../../../services/app_cache_manager.dart';
+import '../../../common/smart_avatar.dart';
 import '../../../content/html_content/html_content.dart';
 
 /// 回复历史预览组件
@@ -22,6 +24,7 @@ class PostReplyHistory extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final accent = context.emphasis.accent;
 
     if (replyHistory == null || replyHistory!.isEmpty) {
       return const SizedBox.shrink();
@@ -29,13 +32,16 @@ class PostReplyHistory extends StatelessWidget {
 
     return Container(
       margin: const EdgeInsets.only(top: 12),
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: theme.colorScheme.surfaceContainerLow.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: context.shapes.borderRadius(12),
+          side: BorderSide(
+            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
+          ),
         ),
       ),
+      clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -44,17 +50,13 @@ class PostReplyHistory extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
             child: Row(
               children: [
-                Icon(
-                  Icons.format_quote_rounded,
-                  size: 16,
-                  color: theme.colorScheme.primary,
-                ),
+                Icon(Symbols.format_quote_rounded, size: 16, color: accent),
                 const SizedBox(width: 8),
                 Text(
                   context.l10n.post_replyTo,
                   style: theme.textTheme.labelMedium?.copyWith(
-                    color: theme.colorScheme.primary,
-                    fontWeight: FontWeight.bold,
+                    color: accent,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
                 const Spacer(),
@@ -62,11 +64,13 @@ class PostReplyHistory extends StatelessWidget {
                   onTap: () {
                     showReplyHistoryNotifier.value = false;
                   },
-                  borderRadius: BorderRadius.circular(12),
+                  customBorder: RoundedSuperellipseBorder(
+                    borderRadius: context.shapes.borderRadius(12),
+                  ),
                   child: Padding(
                     padding: const EdgeInsets.all(4),
                     child: Icon(
-                      Icons.close,
+                      Symbols.close_rounded,
                       size: 16,
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -90,18 +94,11 @@ class PostReplyHistory extends StatelessWidget {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    CircleAvatar(
+                    SmartAvatar(
+                      imageUrl: avatarUrl.isNotEmpty ? avatarUrl : null,
                       radius: 14,
+                      fallbackText: replyPost.username,
                       backgroundColor: theme.colorScheme.primaryContainer,
-                      backgroundImage: avatarUrl.isNotEmpty
-                          ? appImageProvider(avatarUrl)
-                          : null,
-                      child: avatarUrl.isEmpty
-                          ? Text(
-                              replyPost.username[0].toUpperCase(),
-                              style: const TextStyle(fontSize: 10),
-                            )
-                          : null,
                     ),
                     const SizedBox(width: 10),
                     Expanded(
@@ -116,7 +113,7 @@ class PostReplyHistory extends StatelessWidget {
                                     ? replyPost.name!
                                     : replyPost.username,
                                 style: theme.textTheme.labelMedium?.copyWith(
-                                  fontWeight: FontWeight.bold,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                               const SizedBox(width: 6),
@@ -128,7 +125,7 @@ class PostReplyHistory extends StatelessWidget {
                               ),
                               const Spacer(),
                               Icon(
-                                Icons.arrow_outward,
+                                Symbols.arrow_outward_rounded,
                                 size: 12,
                                 color: theme.colorScheme.onSurfaceVariant,
                               ),

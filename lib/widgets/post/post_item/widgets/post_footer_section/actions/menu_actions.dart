@@ -42,16 +42,13 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (ctx) => Container(
-        margin: const EdgeInsets.all(16),
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.7,
-        ),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surface,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: SafeArea(
+      builder: (ctx) {
+        final green = ctx.appColors.green;
+        final accent = ctx.emphasis.accent;
+        return AppSheetScaffold(
+          showCloseButton: false,
+          maxHeightFactor: 0.7,
+          contentPadding: EdgeInsets.zero,
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -60,8 +57,8 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                   ListTile(
                     leading: Icon(
                       widget.postDetailLabel != null
-                          ? Icons.open_in_new
-                          : Icons.article_outlined,
+                          ? Symbols.open_in_new_rounded
+                          : Symbols.article_rounded,
                       color: theme.colorScheme.onSurface,
                     ),
                     title: Text(
@@ -75,7 +72,7 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                 if (widget.onReply != null)
                   ListTile(
                     leading: Icon(
-                      Icons.reply,
+                      Symbols.reply_rounded,
                       color: theme.colorScheme.onSurface,
                     ),
                     title: Text(context.l10n.common_reply),
@@ -86,13 +83,10 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                   ),
                 if (widget.post.canEdit && widget.onEdit != null)
                   ListTile(
-                    leading: Icon(
-                      Icons.edit_outlined,
-                      color: theme.colorScheme.primary,
-                    ),
+                    leading: Icon(Symbols.edit_rounded, color: accent),
                     title: Text(
                       context.l10n.common_edit,
-                      style: TextStyle(color: theme.colorScheme.primary),
+                      style: TextStyle(color: accent),
                     ),
                     onTap: () {
                       Navigator.pop(ctx);
@@ -101,7 +95,7 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                   ),
                 ListTile(
                   leading: Icon(
-                    Icons.share_outlined,
+                    Symbols.share_rounded,
                     color: theme.colorScheme.onSurface,
                   ),
                   title: Text(context.l10n.common_shareLink),
@@ -113,7 +107,7 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                 if (widget.onShareAsImage != null)
                   ListTile(
                     leading: Icon(
-                      Icons.image_outlined,
+                      Symbols.image_rounded,
                       color: theme.colorScheme.onSurface,
                     ),
                     title: Text(context.l10n.post_generateShareImage),
@@ -128,10 +122,11 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                   ListTile(
                     leading: Icon(
                       _isAcceptedAnswer
-                          ? Icons.check_box
-                          : Icons.check_box_outline_blank,
+                          ? Symbols.check_box_rounded
+                          : Symbols.check_box_outline_blank_rounded,
+                      fill: _isAcceptedAnswer ? 1 : 0,
                       color: _isAcceptedAnswer
-                          ? Colors.green
+                          ? green
                           : theme.colorScheme.onSurface,
                     ),
                     title: Text(
@@ -140,7 +135,7 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                           : context.l10n.post_acceptSolution,
                       style: TextStyle(
                         color: _isAcceptedAnswer
-                            ? Colors.green
+                            ? green
                             : theme.colorScheme.onSurface,
                       ),
                     ),
@@ -154,9 +149,10 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                 if (!isGuest)
                   ListTile(
                     leading: Icon(
-                      _isBookmarked ? Icons.bookmark : Icons.bookmark_border,
+                      Symbols.bookmark_rounded,
+                      fill: _isBookmarked ? 1 : 0,
                       color: _isBookmarked
-                          ? theme.colorScheme.primary
+                          ? accent
                           : theme.colorScheme.onSurface,
                     ),
                     title: Text(
@@ -175,13 +171,10 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                   ),
                 if (!isGuest && widget.post.canRecover)
                   ListTile(
-                    leading: Icon(
-                      Icons.restore,
-                      color: theme.colorScheme.primary,
-                    ),
+                    leading: Icon(Symbols.restore_rounded, color: accent),
                     title: Text(
                       context.l10n.common_restore,
-                      style: TextStyle(color: theme.colorScheme.primary),
+                      style: TextStyle(color: accent),
                     ),
                     onTap: _isDeleting
                         ? null
@@ -193,7 +186,7 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                 if (!isGuest && widget.post.canDelete && !widget.post.isDeleted)
                   ListTile(
                     leading: Icon(
-                      Icons.delete_outline,
+                      Symbols.delete_rounded,
                       color: theme.colorScheme.error,
                     ),
                     title: Text(
@@ -219,8 +212,8 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
               ],
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

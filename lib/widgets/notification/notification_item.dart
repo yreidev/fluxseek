@@ -1,3 +1,5 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:jovial_svg/jovial_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -26,20 +28,23 @@ const _followNewReplySvg =
 
 /// 通知列表项 widget，快捷面板与通知中心共用。
 ///
-/// 层级规范：
-/// - 头像顶部对齐
-/// - 单色语义角标挂在头像右下角（未读 primary / 已读 surfaceContainerHighest）
+/// 通知条目排版层级规范：
+/// - 头像顶部对齐，未读行柔和 tint + 单色语义角标 + 右上角 7px 未读圆点
 /// - 话题类通知首行弱化动作描述（13sp），主行突出话题标题
 class NotificationItem extends StatelessWidget {
   final NodeSeekNotification notification;
   final String? systemAvatarTemplate;
   final VoidCallback onTap;
+  final bool showTopDivider;
+  final bool selected;
 
   const NotificationItem({
     super.key,
     required this.notification,
     this.systemAvatarTemplate,
     required this.onTap,
+    this.showTopDivider = false,
+    this.selected = false,
   });
 
   bool get _isTopicCentered {
@@ -65,70 +70,70 @@ class NotificationItem extends StatelessWidget {
     switch (notification.notificationType) {
       case NotificationType.mentioned:
       case NotificationType.chatMention:
-        return Icons.alternate_email_rounded;
+        return Symbols.alternate_email_rounded;
       case NotificationType.replied:
       case NotificationType.followingReplied:
-        return Icons.reply_rounded;
+        return Symbols.reply_rounded;
       case NotificationType.quoted:
       case NotificationType.chatQuotedPost:
-        return Icons.format_quote_rounded;
+        return Symbols.format_quote_rounded;
       case NotificationType.liked:
       case NotificationType.likedConsolidated:
-        return Icons.favorite_rounded;
+        return Symbols.favorite_rounded;
       case NotificationType.reaction:
-        return Icons.thumb_up_rounded;
+        return Symbols.thumb_up_rounded;
       case NotificationType.privateMessage:
       case NotificationType.invitedToPrivateMessage:
-        return Icons.mail_rounded;
+        return Symbols.mail_rounded;
       case NotificationType.posted:
       case NotificationType.followingCreatedTopic:
-        return Icons.post_add_rounded;
+        return Symbols.post_add_rounded;
       case NotificationType.grantedBadge:
-        return Icons.military_tech_rounded;
+        return Symbols.military_tech_rounded;
       case NotificationType.linked:
       case NotificationType.linkedConsolidated:
-        return Icons.link_rounded;
+        return Symbols.link_rounded;
       case NotificationType.bookmarkReminder:
-        return Icons.bookmark_rounded;
+        return Symbols.bookmark_rounded;
       case NotificationType.groupMentioned:
       case NotificationType.chatGroupMention:
-        return Icons.groups_rounded;
+        return Symbols.groups_rounded;
       case NotificationType.watchingFirstPost:
-        return Icons.visibility_rounded;
+        return Symbols.visibility_rounded;
       case NotificationType.following:
-        return Icons.person_add_rounded;
+        return Symbols.person_add_rounded;
       case NotificationType.watchingCategoryOrTag:
-        return Icons.label_rounded;
+        return Symbols.label_rounded;
       case NotificationType.newFeatures:
-        return Icons.new_releases_rounded;
+        return Symbols.new_releases_rounded;
       case NotificationType.adminProblems:
-        return Icons.warning_rounded;
+        return Symbols.warning_rounded;
       case NotificationType.invitedToTopic:
-        return Icons.mail_outline_rounded;
+        return Symbols.mail_rounded;
       case NotificationType.inviteeAccepted:
-        return Icons.check_circle_rounded;
+        return Symbols.check_circle_rounded;
       case NotificationType.movedPost:
-        return Icons.drive_file_move_rounded;
+        return Symbols.drive_file_move_rounded;
       case NotificationType.topicReminder:
-        return Icons.alarm_rounded;
+        return Symbols.alarm_rounded;
       case NotificationType.eventReminder:
       case NotificationType.eventInvitation:
-        return Icons.event_rounded;
+        return Symbols.event_rounded;
       case NotificationType.chatWatchedThread:
-        return Icons.chat_bubble_rounded;
+        return Symbols.chat_bubble_rounded;
       case NotificationType.chatMessage:
       case NotificationType.chatInvitation:
-        return Icons.chat_rounded;
+        return Symbols.chat_rounded;
       case NotificationType.boost:
-        return Icons.rocket_launch_rounded;
+        return Symbols.rocket_launch_rounded;
       case NotificationType.assignedTopic:
-        return Icons.assignment_rounded;
+        return Symbols.assignment_rounded;
       case NotificationType.questionAnswerUserCommented:
-        return Icons.question_answer_rounded;
+        return Symbols.question_answer_rounded;
       case NotificationType.circlesActivity:
-        return Icons.groups_rounded;
+        return Symbols.groups_rounded;
       default:
-        return Icons.notifications_rounded;
+        return Symbols.notifications_rounded;
     }
   }
 
@@ -167,18 +172,32 @@ class NotificationItem extends StatelessWidget {
         child: ScalableImageWidget(si: si),
       );
     }
-    return Icon(_getNotificationIcon(), size: 11, color: color);
+    return Icon(_getNotificationIcon(), size: 12, color: color);
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final selectedAccent = context.emphasis.selected;
     final isRead = notification.read;
+    final unread = !isRead;
 
-    // 统一单色语义角标
-    final badgeBg = isRead ? cs.surfaceContainerHighest : cs.primary;
-    final badgeFg = isRead ? cs.onSurfaceVariant : cs.onPrimary;
+    final rowBg = selected
+        ? selectedAccent.withValues(alpha: 0.12)
+        : unread
+        ? selectedAccent.withValues(alpha: 0.055)
+        : Colors.transparent;
+
+    // 统一走主题单色体系（未读用柔和强调底，已读退回中性容器色）
+    final badgeBg = isRead
+        ? cs.surfaceContainerHigh
+        : Color.alphaBlend(
+            selectedAccent.withValues(alpha: isDark ? 0.22 : 0.14),
+            cs.surfaceContainerLow,
+          );
+    final badgeFg = isRead ? cs.onSurfaceVariant : selectedAccent;
 
     final actionStyle = theme.textTheme.bodySmall?.copyWith(
       fontSize: 13,
@@ -186,110 +205,129 @@ class NotificationItem extends StatelessWidget {
       color: isRead
           ? cs.onSurfaceVariant.withValues(alpha: 0.72)
           : cs.onSurfaceVariant,
-      height: 1.3,
+      height: 1.4,
     );
     final primaryTitleStyle = theme.textTheme.bodyMedium?.copyWith(
       fontSize: 14.5,
       fontWeight: isRead ? FontWeight.w400 : FontWeight.w600,
       color: isRead ? cs.onSurfaceVariant : cs.onSurface,
-      height: 1.35,
+      height: 1.45,
     );
-    final timeStyle = theme.textTheme.labelSmall?.copyWith(
+    final timeStyle = theme.textTheme.bodySmall?.copyWith(
       color: cs.onSurfaceVariant.withValues(alpha: 0.72),
+      height: 1.4,
     );
 
     final topicCentered = _isTopicCentered;
 
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // 顶部对齐头像 + 右下角单色语义角标
-            SizedBox(
-              width: 44,
-              height: 44,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  SmartAvatar(
-                    imageUrl: _getAvatarUrl(),
-                    radius: 20,
-                    fallbackText: notification.username,
-                    backgroundColor: cs.surfaceContainerHighest,
-                  ),
-                  Positioned(
-                    right: -1,
-                    bottom: -1,
-                    child: Container(
-                      width: 19,
-                      height: 19,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: badgeBg,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: cs.surface, width: 1.5),
-                      ),
-                      child: _buildBadgeIcon(badgeFg),
-                    ),
-                  ),
-                ],
-              ),
+    final timestampWithDot = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        RelativeTimeText(dateTime: notification.createdAt, style: timeStyle),
+        if (unread) ...[
+          const SizedBox(width: 6),
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(
+              color: selectedAccent,
+              shape: BoxShape.circle,
             ),
-            const SizedBox(width: 12),
-            // 文本主体
-            Expanded(
-              child: Column(
+          ),
+        ],
+      ],
+    );
+
+    return Ink(
+      color: rowBg,
+      child: InkWell(
+        onTap: onTap,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (showTopDivider)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 64, end: 16),
+                child: SizedBox(
+                  height: 0.6,
+                  width: double.infinity,
+                  child: ColoredBox(
+                    color: cs.outlineVariant.withValues(alpha: 0.65),
+                  ),
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (topicCentered) ...[
-                    // 辅助行：动作描述 + 时间
-                    Row(
+                  // 顶部对齐头像 + 右下角单色语义角标
+                  SizedBox(
+                    width: 38,
+                    height: 38,
+                    child: Stack(
+                      clipBehavior: Clip.none,
                       children: [
-                        Expanded(
-                          child: Text.rich(
-                            TextSpan(
-                              children: EmojiText.buildEmojiSpans(
-                                context,
-                                notification.description,
-                                actionStyle,
-                              ),
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: actionStyle,
+                        Align(
+                          alignment: Alignment.center,
+                          child: SmartAvatar(
+                            imageUrl: _getAvatarUrl(),
+                            radius: 18,
+                            fallbackText: notification.username,
+                            backgroundColor: cs.surfaceContainerHighest,
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        RelativeTimeText(
-                          dateTime: notification.createdAt,
-                          style: timeStyle,
+                        Positioned(
+                          right: -3,
+                          bottom: -3,
+                          child: Container(
+                            padding: const EdgeInsets.all(2.5),
+                            decoration: BoxDecoration(
+                              color: badgeBg,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: cs.surface,
+                                width: 1.5,
+                              ),
+                            ),
+                            child: _buildBadgeIcon(badgeFg),
+                          ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 3),
-                    // 主行：突出话题标题
-                    Text.rich(
-                      TextSpan(
-                        children: EmojiText.buildEmojiSpans(
-                          context,
-                          notification.title,
-                          primaryTitleStyle,
-                        ),
-                      ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: primaryTitleStyle,
-                    ),
-                  ] else ...[
-                    Row(
+                  ),
+                  const SizedBox(width: 12),
+                  // 文本主体
+                  Expanded(
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Expanded(
-                          child: Text.rich(
+                        if (topicCentered) ...[
+                          // 辅助行：动作描述 + 时间 + 未读圆点
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text.rich(
+                                  TextSpan(
+                                    children: EmojiText.buildEmojiSpans(
+                                      context,
+                                      notification.description,
+                                      actionStyle,
+                                    ),
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: actionStyle,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              timestampWithDot,
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          // 主行：突出话题标题
+                          Text.rich(
                             TextSpan(
                               children: EmojiText.buildEmojiSpans(
                                 context,
@@ -301,48 +339,53 @@ class NotificationItem extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: primaryTitleStyle,
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: RelativeTimeText(
-                            dateTime: notification.createdAt,
-                            style: timeStyle,
+                        ] else ...[
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Text.rich(
+                                  TextSpan(
+                                    children: EmojiText.buildEmojiSpans(
+                                      context,
+                                      notification.title,
+                                      primaryTitleStyle,
+                                    ),
+                                  ),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: primaryTitleStyle,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: timestampWithDot,
+                              ),
+                            ],
                           ),
-                        ),
+                          if (notification.description.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text.rich(
+                              TextSpan(
+                                children: EmojiText.buildEmojiSpans(
+                                  context,
+                                  notification.description,
+                                  actionStyle,
+                                ),
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: actionStyle,
+                            ),
+                          ],
+                        ],
                       ],
                     ),
-                    if (notification.description.isNotEmpty) ...[
-                      const SizedBox(height: 3),
-                      Text.rich(
-                        TextSpan(
-                          children: EmojiText.buildEmojiSpans(
-                            context,
-                            notification.description,
-                            actionStyle,
-                          ),
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: actionStyle,
-                      ),
-                    ],
-                  ],
+                  ),
                 ],
               ),
             ),
-            if (!isRead)
-              Padding(
-                padding: const EdgeInsets.only(left: 8, top: 6),
-                child: Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: cs.primary,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ),
           ],
         ),
       ),

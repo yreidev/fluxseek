@@ -1,3 +1,5 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -24,21 +26,23 @@ List<NodeSeekNotification> filterNotificationsByTab(
   NotificationCategoryTab tab, {
   bool unreadOnly = false,
 }) {
-  return items.where((item) {
-    if (unreadOnly && item.read) return false;
-    switch (tab) {
-      case NotificationCategoryTab.all:
-        return true;
-      case NotificationCategoryTab.replies:
-        return item.notificationType == NotificationType.replied ||
-            item.notificationType == NotificationType.quoted ||
-            item.notificationType == NotificationType.followingReplied;
-      case NotificationCategoryTab.mentions:
-        return item.notificationType == NotificationType.mentioned ||
-            item.notificationType == NotificationType.groupMentioned ||
-            item.notificationType == NotificationType.chatMention;
-    }
-  }).toList(growable: false);
+  return items
+      .where((item) {
+        if (unreadOnly && item.read) return false;
+        switch (tab) {
+          case NotificationCategoryTab.all:
+            return true;
+          case NotificationCategoryTab.replies:
+            return item.notificationType == NotificationType.replied ||
+                item.notificationType == NotificationType.quoted ||
+                item.notificationType == NotificationType.followingReplied;
+          case NotificationCategoryTab.mentions:
+            return item.notificationType == NotificationType.mentioned ||
+                item.notificationType == NotificationType.groupMentioned ||
+                item.notificationType == NotificationType.chatMention;
+        }
+      })
+      .toList(growable: false);
 }
 
 /// 统计各分类未读数量。
@@ -152,15 +156,14 @@ class _AnchoredNotificationSheetRoute extends PopupRoute<void> {
   _AnchoredNotificationSheetRoute({
     required this.builder,
     required this.enableBlur,
-    required this._barrierColor,
+    required this.barrierColor,
   });
 
   final WidgetBuilder builder;
   final bool enableBlur;
-  final Color _barrierColor;
 
   @override
-  Color? get barrierColor => _barrierColor;
+  final Color? barrierColor;
 
   @override
   bool get barrierDismissible => true;
@@ -241,14 +244,7 @@ class _MobileNotificationSheet extends StatefulWidget {
 }
 
 class _MobileNotificationSheetState extends State<_MobileNotificationSheet> {
-  final ScrollController _scrollController = ScrollController();
   double _dragOffset = 0;
-
-  @override
-  void dispose() {
-    _scrollController.dispose();
-    super.dispose();
-  }
 
   void _onDragUpdate(DragUpdateDetails details) {
     final next = (_dragOffset + details.delta.dy).clamp(0.0, double.infinity);
@@ -275,30 +271,30 @@ class _MobileNotificationSheetState extends State<_MobileNotificationSheet> {
       child: SizedBox(
         width: double.infinity,
         height: panelHeight,
-        child: Material(
-          color: Theme.of(context).colorScheme.surface,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-          clipBehavior: Clip.antiAlias,
-          elevation: 10,
-          child: Column(
-            children: [
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onVerticalDragUpdate: _onDragUpdate,
-                onVerticalDragEnd: (d) => _onDragEnd(d, panelHeight),
-                child: const SizedBox(
-                  width: double.infinity,
-                  height: 28,
-                  child: _DragHandle(),
+        child: GlassSurfaceFrame(
+          radius: 24,
+          recipe: GlassRecipe.sheet,
+          bottomFlat: true,
+          child: Material(
+            type: MaterialType.transparency,
+            child: Column(
+              children: [
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onVerticalDragUpdate: _onDragUpdate,
+                  onVerticalDragEnd: (d) => _onDragEnd(d, panelHeight),
+                  child: const SizedBox(
+                    width: double.infinity,
+                    child: _DragHandle(),
+                  ),
                 ),
-              ),
-              Expanded(
-                child: _NotificationPanelContent(
-                  padding: const EdgeInsets.fromLTRB(20, 6, 12, 6),
-                  scrollController: _scrollController,
+                const Expanded(
+                  child: _NotificationPanelContent(
+                    padding: EdgeInsets.fromLTRB(16, 0, 8, 4),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -306,7 +302,7 @@ class _MobileNotificationSheetState extends State<_MobileNotificationSheet> {
   }
 }
 
-/// 侧栏模式通知面板（嵌入 widget 树，低于路由层）。
+/// 侧栏模式通知面板（嵌入 widget 树，低于路由层，GlassSurface 悬浮玻璃卡片）。
 class SidebarNotificationPanel extends ConsumerStatefulWidget {
   const SidebarNotificationPanel({super.key});
 
@@ -327,7 +323,6 @@ class _SidebarNotificationPanelState
         triggerAction: ShortcutAction.toggleNotifications,
         repeatBehavior: ShortcutSurfaceRepeatBehavior.toggle,
       );
-  final ScrollController _scrollController = ScrollController();
   bool _wasVisible = false;
 
   @override
@@ -358,7 +353,6 @@ class _SidebarNotificationPanelState
     NotificationQuickPanel._visible.removeListener(_onVisibilityChanged);
     _shortcutSurfaceBinding.disposeDeferred();
     _animController.dispose();
-    _scrollController.dispose();
     super.dispose();
   }
 
@@ -400,67 +394,76 @@ class _SidebarNotificationPanelState
 
         final screenSize = MediaQuery.sizeOf(context);
         const panelWidth = 420.0;
-        final panelHeight = (screenSize.height * 0.9).clamp(0.0, 900.0);
-        final actualPanelWidth = panelWidth.clamp(0.0, screenSize.width);
-        final visiblePanelWidth = actualPanelWidth * _animation.value;
-        final panelRRect = RRect.fromRectAndCorners(
+        const inset = 12.0;
+        final panelHeight = (screenSize.height - inset * 2).clamp(0.0, 900.0);
+        final actualPanelWidth = panelWidth.clamp(
+          0.0,
+          (screenSize.width - inset * 2).clamp(0.0, panelWidth),
+        );
+        final visibleLeft = inset + (_animation.value - 1) * (actualPanelWidth + inset);
+        final radius = context.shapes.radius(24);
+        final panelRRect = RSuperellipse.fromRectAndCorners(
           Rect.fromLTWH(
-            0,
-            screenSize.height - panelHeight,
-            visiblePanelWidth,
+            visibleLeft,
+            screenSize.height - panelHeight - inset,
+            actualPanelWidth,
             panelHeight,
           ),
-          topRight: const Radius.circular(20),
+          topLeft: radius,
+          topRight: radius,
+          bottomLeft: radius,
+          bottomRight: radius,
         );
 
-        final panel = Material(
-          color: Theme.of(context).colorScheme.surface,
-          clipBehavior: Clip.antiAlias,
-          elevation: 8,
-          borderRadius: const BorderRadius.only(topRight: Radius.circular(20)),
-          child: _NotificationPanelContent(
-            padding: const EdgeInsets.fromLTRB(20, 16, 12, 6),
-            scrollController: _scrollController,
+        final panel = GlassSurfaceFrame(
+          radius: 24,
+          recipe: GlassRecipe.sheet,
+          child: const Material(
+            type: MaterialType.transparency,
+            child: _NotificationPanelContent(
+              padding: EdgeInsets.fromLTRB(16, 14, 8, 4),
+            ),
           ),
         );
 
-        return Stack(
-          children: [
-            if (dialogBlur)
-              Positioned.fill(
-                child: ClipPath(
-                  clipper: _ExcludeRRectClipper(panelRRect),
-                  child: BackdropFilter(
-                    filter: createBlurFilter(
-                      (blurSigma * _animation.value).clamp(0.01, blurSigma),
+        return InteractionGate(
+          enabled: NotificationQuickPanel.visible,
+          child: Stack(
+            children: [
+              if (dialogBlur)
+                Positioned.fill(
+                  child: ClipPath(
+                    clipper: _ExcludeRRectClipper(panelRRect),
+                    child: BackdropFilter(
+                      filter: createBlurFilter(
+                        (blurSigma * _animation.value).clamp(0.01, blurSigma),
+                      ),
+                      child: const SizedBox.expand(),
                     ),
-                    child: const SizedBox.expand(),
+                  ),
+                ),
+              Positioned.fill(
+                child: GestureDetector(
+                  onTap: NotificationQuickPanel.dismiss,
+                  child: ColoredBox(
+                    color: barrierColor.withValues(
+                      alpha: barrierColor.a * _animation.value,
+                    ),
                   ),
                 ),
               ),
-            Positioned.fill(
-              child: GestureDetector(
-                onTap: NotificationQuickPanel.dismiss,
-                child: ColoredBox(
-                  color: barrierColor.withValues(
-                    alpha: barrierColor.a * _animation.value,
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              left: 0,
-              bottom: 0,
-              width: actualPanelWidth,
-              height: panelHeight,
-              child: ClipRect(
+              Positioned(
+                left: inset,
+                bottom: inset,
+                width: actualPanelWidth,
+                height: panelHeight,
                 child: FractionalTranslation(
                   translation: Offset(_animation.value - 1, 0),
                   child: panel,
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         );
       },
     );
@@ -468,14 +471,14 @@ class _SidebarNotificationPanelState
 }
 
 class _ExcludeRRectClipper extends CustomClipper<Path> {
-  final RRect excludeRRect;
+  final RSuperellipse excludeRRect;
   const _ExcludeRRectClipper(this.excludeRRect);
 
   @override
   Path getClip(Size size) {
     return Path()
       ..addRect(Rect.fromLTWH(0, 0, size.width, size.height))
-      ..addRRect(excludeRRect)
+      ..addRSuperellipse(excludeRRect)
       ..fillType = PathFillType.evenOdd;
   }
 
@@ -490,29 +493,29 @@ class _DragHandle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    return Center(
-      child: Container(
-        margin: const EdgeInsets.only(top: 12),
-        width: 32,
-        height: 4,
-        decoration: BoxDecoration(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.5),
-          borderRadius: BorderRadius.circular(2),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Center(
+        child: Container(
+          width: 32,
+          height: 4,
+          decoration: ShapeDecoration(
+            color: colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
+            shape: RoundedSuperellipseBorder(
+              borderRadius: context.shapes.borderRadius(2),
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-/// 面板共用内容：标题栏 + 3 个分类 Tab（全部/回复我/@我）+ 列表。
+/// 面板共用内容：标题栏 + MenuTabBar（全部/回复我/@我）+ DirectionalTabBarView。
 class _NotificationPanelContent extends ConsumerStatefulWidget {
-  const _NotificationPanelContent({
-    required this.padding,
-    this.scrollController,
-  });
+  const _NotificationPanelContent({required this.padding});
 
   final EdgeInsets padding;
-  final ScrollController? scrollController;
 
   @override
   ConsumerState<_NotificationPanelContent> createState() =>
@@ -533,11 +536,9 @@ class _NotificationPanelContentState
       vsync: this,
     );
     _tabController.addListener(() {
-      if (!_tabController.indexIsChanging) {
-        final next = NotificationCategoryTab.values[_tabController.index];
-        if (next != _currentTab) {
-          setState(() => _currentTab = next);
-        }
+      final next = NotificationCategoryTab.values[_tabController.index];
+      if (next != _currentTab) {
+        setState(() => _currentTab = next);
       }
     });
     Future.microtask(() {
@@ -549,6 +550,24 @@ class _NotificationPanelContentState
   void dispose() {
     _tabController.dispose();
     super.dispose();
+  }
+
+  String _tabLabel(BuildContext context, NotificationCategoryTab tab) {
+    return switch (tab) {
+      NotificationCategoryTab.all => context.l10n.feedSocialUx_notifTabAll,
+      NotificationCategoryTab.replies =>
+        context.l10n.feedSocialUx_notifTabReplies,
+      NotificationCategoryTab.mentions =>
+        context.l10n.feedSocialUx_notifTabMentions,
+    };
+  }
+
+  static IconData _tabIcon(NotificationCategoryTab tab) {
+    return switch (tab) {
+      NotificationCategoryTab.all => Symbols.notifications_rounded,
+      NotificationCategoryTab.replies => Symbols.reply_rounded,
+      NotificationCategoryTab.mentions => Symbols.alternate_email_rounded,
+    };
   }
 
   Future<void> _markCurrentTabRead(List<NodeSeekNotification> items) async {
@@ -595,12 +614,14 @@ class _NotificationPanelContentState
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final selectedColor = context.emphasis.selected;
     final notificationsAsync = ref.watch(recentNotificationsProvider);
     final systemAvatarTemplate = ref
         .watch(systemUserAvatarTemplateProvider)
         .value;
     final allItems = notificationsAsync.value ?? const <NodeSeekNotification>[];
     final counts = countUnreadByTab(allItems);
+    final currentUnread = counts[_currentTab] ?? 0;
 
     return Column(
       children: [
@@ -610,12 +631,39 @@ class _NotificationPanelContentState
             children: [
               Text(
                 context.l10n.common_notification,
-                style: theme.textTheme.titleLarge,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
+              if (currentUnread > 0) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: ShapeDecoration(
+                    color: selectedColor.withValues(alpha: 0.12),
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: context.shapes.borderRadius(9999),
+                    ),
+                  ),
+                  child: Text(
+                    currentUnread > 99 ? '99+' : '$currentUnread',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: selectedColor,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
               const Spacer(),
               IconButton(
-                onPressed: () => _markCurrentTabRead(allItems),
-                icon: const Icon(Icons.done_all, size: 20),
+                onPressed: currentUnread > 0
+                    ? () => _markCurrentTabRead(allItems)
+                    : null,
+                icon: const Icon(Symbols.done_all_rounded, size: 20),
                 tooltip: _currentTab == NotificationCategoryTab.all
                     ? context.l10n.notification_markAllRead
                     : context.l10n.feedSocialUx_notifMarkTabRead,
@@ -623,183 +671,138 @@ class _NotificationPanelContentState
                   foregroundColor: cs.onSurfaceVariant,
                 ),
               ),
-              TextButton(
+              IconButton(
                 onPressed: () {
                   NotificationQuickPanel.dismiss();
                   Navigator.of(context, rootNavigator: true).push(
-                    MaterialPageRoute(
+                    InteractionPageRoute(
                       builder: (_) => const NotificationsPage(),
                     ),
                   );
                 },
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      context.l10n.common_viewAll,
-                      style: TextStyle(color: cs.onSurfaceVariant),
-                    ),
-                    const SizedBox(width: 2),
-                    Icon(
-                      Icons.chevron_right,
-                      size: 18,
-                      color: cs.onSurfaceVariant,
-                    ),
-                  ],
+                icon: const Icon(Symbols.open_in_full_rounded, size: 20),
+                tooltip: context.l10n.common_viewAll,
+                style: IconButton.styleFrom(
+                  foregroundColor: cs.onSurfaceVariant,
                 ),
               ),
             ],
           ),
         ),
-        // 3 个分类 Tab + 分项未读角标
-        Container(
-          decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(
-                color: cs.outlineVariant.withValues(alpha: 0.35),
+        // 3 个 NodeSeek 原生分类 Tab（全部 / 回复我 / @我）+ 分项未读角标
+        MenuTabBar<Never>(
+          controller: _tabController,
+          mode: MenuTabMode.label,
+          items: [
+            for (final tab in NotificationCategoryTab.values)
+              MenuTabItem(
+                label: _tabLabel(context, tab),
+                icon: _tabIcon(tab),
+                badgeCount: counts[tab],
               ),
-            ),
-          ),
-          child: TabBar(
-            controller: _tabController,
-            indicatorSize: TabBarIndicatorSize.label,
-            dividerColor: Colors.transparent,
-            tabs: [
-              _BadgeTab(
-                label: context.l10n.feedSocialUx_notifTabAll,
-                count: counts[NotificationCategoryTab.all] ?? 0,
-              ),
-              _BadgeTab(
-                label: context.l10n.feedSocialUx_notifTabReplies,
-                count: counts[NotificationCategoryTab.replies] ?? 0,
-              ),
-              _BadgeTab(
-                label: context.l10n.feedSocialUx_notifTabMentions,
-                count: counts[NotificationCategoryTab.mentions] ?? 0,
-              ),
-            ],
-          ),
+          ],
         ),
         Expanded(
-          child: notificationsAsync.when(
-            data: (notifications) {
-              final filtered = filterNotificationsByTab(
-                notifications,
-                _currentTab,
-              );
-              if (filtered.isEmpty) {
-                return Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(
-                        Icons.notifications_none,
-                        size: 48,
-                        color: Colors.grey,
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        _emptyLabel(context, _currentTab),
-                        style: const TextStyle(color: Colors.grey),
-                      ),
-                    ],
-                  ),
-                );
-              }
-              return ListView.separated(
-                controller: widget.scrollController,
-                padding: EdgeInsets.only(
-                  bottom: MediaQuery.of(context).padding.bottom,
+          child: DirectionalTabBarView(
+            controller: _tabController,
+            children: [
+              for (final tab in NotificationCategoryTab.values)
+                _PanelNotificationTabView(
+                  tab: tab,
+                  notificationsAsync: notificationsAsync,
+                  systemAvatarTemplate: systemAvatarTemplate,
                 ),
-                itemCount: filtered.length,
-                separatorBuilder: (_, _) => Divider(
-                  height: 0.5,
-                  indent: 72,
-                  color: cs.outlineVariant.withValues(alpha: 0.28),
-                ),
-                itemBuilder: (context, index) {
-                  final notification = filtered[index];
-                  return NotificationItem(
-                    notification: notification,
-                    systemAvatarTemplate: systemAvatarTemplate,
-                    onTap: () =>
-                        handleNotificationTap(context, ref, notification),
-                  );
-                },
-              );
-            },
-            loading: () => const NotificationListSkeleton(),
-            error: (error, _) => Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.error_outline, size: 48, color: Colors.grey),
-                  const SizedBox(height: 12),
-                  Text(
-                    context.l10n.common_loadFailed,
-                    style: TextStyle(color: cs.error),
-                  ),
-                  const SizedBox(height: 8),
-                  TextButton(
-                    onPressed: () =>
-                        ref.invalidate(recentNotificationsProvider),
-                    child: Text(context.l10n.common_retry),
-                  ),
-                ],
-              ),
-            ),
+            ],
           ),
         ),
       ],
     );
   }
-
-  String _emptyLabel(BuildContext context, NotificationCategoryTab tab) {
-    switch (tab) {
-      case NotificationCategoryTab.replies:
-        return context.l10n.feedSocialUx_notifEmptyReplies;
-      case NotificationCategoryTab.mentions:
-        return context.l10n.feedSocialUx_notifEmptyMentions;
-      case NotificationCategoryTab.all:
-        return context.l10n.notification_empty;
-    }
-  }
 }
 
-class _BadgeTab extends StatelessWidget {
-  const _BadgeTab({required this.label, required this.count});
+class _PanelNotificationTabView extends ConsumerStatefulWidget {
+  const _PanelNotificationTabView({
+    required this.tab,
+    required this.notificationsAsync,
+    required this.systemAvatarTemplate,
+  });
 
-  final String label;
-  final int count;
+  final NotificationCategoryTab tab;
+  final AsyncValue<List<NodeSeekNotification>> notificationsAsync;
+  final String? systemAvatarTemplate;
+
+  @override
+  ConsumerState<_PanelNotificationTabView> createState() =>
+      _PanelNotificationTabViewState();
+}
+
+class _PanelNotificationTabViewState
+    extends ConsumerState<_PanelNotificationTabView>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  String _emptyLabel(BuildContext context, NotificationCategoryTab tab) {
+    return switch (tab) {
+      NotificationCategoryTab.replies =>
+        context.l10n.feedSocialUx_notifEmptyReplies,
+      NotificationCategoryTab.mentions =>
+        context.l10n.feedSocialUx_notifEmptyMentions,
+      NotificationCategoryTab.all => context.l10n.notification_empty,
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final cs = Theme.of(context).colorScheme;
-    return Tab(
-      height: 38,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(label),
-          if (count > 0) ...[
-            const SizedBox(width: 5),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-              decoration: BoxDecoration(
-                color: cs.primary,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                count > 99 ? '99+' : '$count',
-                style: TextStyle(
-                  color: cs.onPrimary,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+    return widget.notificationsAsync.when(
+      data: (notifications) {
+        final filtered = filterNotificationsByTab(notifications, widget.tab);
+        if (filtered.isEmpty) {
+          return AppEmptyState(
+            icon: const Icon(Symbols.notifications_rounded),
+            title: _emptyLabel(context, widget.tab),
+          );
+        }
+        return ListView.builder(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(context).padding.bottom + 8,
+          ),
+          itemCount: filtered.length,
+          itemBuilder: (context, index) {
+            final notification = filtered[index];
+            return NotificationItem(
+              notification: notification,
+              systemAvatarTemplate: widget.systemAvatarTemplate,
+              showTopDivider: index > 0,
+              onTap: () => handleNotificationTap(context, ref, notification),
+            );
+          },
+        );
+      },
+      loading: () => const NotificationListSkeleton(),
+      error: (error, _) => Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              Symbols.error_rounded,
+              size: 48,
+              color: cs.onSurfaceVariant.withValues(alpha: 0.6),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              context.l10n.common_loadFailed,
+              style: TextStyle(color: cs.error),
+            ),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: () => ref.invalidate(recentNotificationsProvider),
+              child: Text(context.l10n.common_retry),
             ),
           ],
-        ],
+        ),
       ),
     );
   }

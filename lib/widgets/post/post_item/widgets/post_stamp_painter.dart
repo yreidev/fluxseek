@@ -1,4 +1,58 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../../../../l10n/s.dart';
+import '../../../../theme/app_colors.dart';
+
+/// 解决方案水印章：已解决 = 绿色「已解决」+ verified；可采纳但未解决 = 灰色「未解决」。
+class PostSolutionStamp extends StatelessWidget {
+  final bool accepted;
+
+  const PostSolutionStamp({super.key, required this.accepted});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = accepted ? context.appColors.green : theme.colorScheme.outline;
+    return IgnorePointer(
+      child: Opacity(
+        opacity: accepted ? 0.12 : 0.05,
+        child: Transform.rotate(
+          angle: -0.15,
+          child: CustomPaint(
+            painter: PostStampPainter(color: color),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    accepted ? Symbols.verified_rounded : Symbols.help_rounded,
+                    color: color,
+                    size: 28,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    accepted
+                        ? context.l10n.post_solved
+                        : context.l10n.post_unsolved,
+                    style: TextStyle(
+                      color: color,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 2,
+                      fontFamily: theme.textTheme.titleLarge?.fontFamily,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// 模拟印章残缺边框的绘制器
 class PostStampPainter extends CustomPainter {
@@ -16,7 +70,6 @@ class PostStampPainter extends CustomPainter {
     final path = Path();
     const double radius = 8;
 
-    // 绘制残缺的矩形边框
     // 顶部边（部分）
     path.moveTo(size.width * 0.1, 0);
     path.lineTo(size.width - radius, 0);

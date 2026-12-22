@@ -1,14 +1,17 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import '../../../../l10n/s.dart';
+import 'package:material_ui/material_ui.dart';
+
 import '../../../../constants.dart';
+import '../../../../l10n/s.dart';
 import '../../../../models/topic.dart';
 import '../../../../pages/user_profile_page.dart';
 import '../../../../services/app_cache_manager.dart';
 import '../../../../services/emoji_handler.dart';
 import '../../../../utils/url_helper.dart';
-import '../../../common/smart_avatar.dart';
 import '../../../common/avatar_glow.dart';
+import '../../../common/smart_avatar.dart';
 
 /// 获取 emoji 图片 URL（未加载完成时返回空字符串，由 errorBuilder 处理）
 String _getEmojiUrl(String emojiName) {
@@ -57,7 +60,7 @@ class _PostAvatarState extends State<PostAvatar> {
     return GestureDetector(
       onTap: () => Navigator.push(
         context,
-        MaterialPageRoute(
+        InteractionPageRoute(
           builder: (_) => UserProfilePage(
             username: widget.post.username,
             uid: widget.post.userId,
@@ -130,10 +133,10 @@ class PostHeader extends StatelessWidget {
                           ? post.name!
                           : post.username,
                       style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.bold,
+                        fontWeight: FontWeight.w600,
                         fontSize: 14,
                         color: (post.moderator || post.admin)
-                            ? theme.colorScheme.primary
+                            ? context.emphasis.accent
                             : theme.colorScheme.onSurface,
                       ),
                       overflow: TextOverflow.ellipsis,
@@ -146,7 +149,7 @@ class PostHeader extends StatelessWidget {
                     FaIcon(
                       FontAwesomeIcons.shieldHalved,
                       size: 12,
-                      color: theme.colorScheme.primary,
+                      color: context.emphasis.accent,
                     ),
                   ],
                   // 用户状态 emoji
@@ -277,11 +280,13 @@ class PostHeader extends StatelessWidget {
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: theme.colorScheme.primary.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: theme.colorScheme.primary.withValues(alpha: 0.1),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: UiShapes.current.borderRadius(20),
+          side: BorderSide(
+            color: theme.colorScheme.primary.withValues(alpha: 0.1),
+          ),
         ),
       ),
       child: Row(
@@ -294,27 +299,21 @@ class PostHeader extends StatelessWidget {
               child: CircularProgressIndicator(strokeWidth: 2),
             )
           else
-            Icon(Icons.reply, size: 14, color: theme.colorScheme.primary),
+            Icon(
+              Symbols.reply_rounded,
+              size: 14,
+              color: UiEmphasis.of(theme).accent,
+            ),
           const SizedBox(width: 6),
-          CircleAvatar(
+          SmartAvatar(
+            imageUrl: replyToUser.avatarTemplate.isNotEmpty
+                ? UrlHelper.resolveUrlWithCdn(
+                    replyToUser.avatarTemplate.replaceAll('{size}', '40'),
+                  )
+                : null,
             radius: 10,
             backgroundColor: theme.colorScheme.primaryContainer,
-            backgroundImage: replyToUser.avatarTemplate.isNotEmpty
-                ? appImageProvider(
-                    UrlHelper.resolveUrlWithCdn(
-                      replyToUser.avatarTemplate.replaceAll('{size}', '40'),
-                    ),
-                  )
-                : null,
-            child: replyToUser.avatarTemplate.isEmpty
-                ? Text(
-                    replyToUser.username[0].toUpperCase(),
-                    style: const TextStyle(
-                      fontSize: 8,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  )
-                : null,
+            fallbackText: replyToUser.username,
           ),
           if (showUsername) ...[
             const SizedBox(width: 4),

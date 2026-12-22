@@ -1,13 +1,16 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/rendering.dart' show SelectedContent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import '../../../l10n/s.dart';
 import '../../../models/topic.dart';
 import '../../../pages/topic_detail_page/topic_detail_page.dart';
-import '../../../l10n/s.dart';
 import '../../../providers/preferences_provider.dart';
 import '../../../utils/code_selection_context.dart';
 import '../../content/collapsed_html_content.dart';
 import '../../content/html_content/chunked/chunked_html_content.dart';
+import 'post_typography_scope.dart';
 import 'quote_selection_helper.dart';
 import 'widgets/post_footer_section/post_footer_section.dart';
 import 'widgets/post_header_section.dart';
@@ -91,6 +94,13 @@ class _PostItemState extends ConsumerState<PostItem> {
   Widget build(BuildContext context) {
     final post = widget.post;
     final theme = Theme.of(context);
+    final contentFontScale = ref.watch(
+      preferencesProvider.select((p) => p.contentFontScale),
+    );
+    final typography = PostTypographyScope.of(
+      context,
+      fontScale: contentFontScale,
+    );
 
     final isModeratorAction = post.postType == 2;
     return PostSegmentFrame(
@@ -104,7 +114,10 @@ class _PostItemState extends ConsumerState<PostItem> {
       bottomDateSeparatorLabel: widget.bottomDateSeparatorLabel,
       showBottomBorder: true,
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.symmetric(
+          horizontal: typography.contentHorizontalPadding,
+          vertical: 16,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -131,11 +144,13 @@ class _PostItemState extends ConsumerState<PostItem> {
               ),
             Container(
               decoration: isModeratorAction
-                  ? BoxDecoration(
+                  ? ShapeDecoration(
                       color: theme.colorScheme.tertiaryContainer.withValues(
                         alpha: 0.2,
                       ),
-                      borderRadius: BorderRadius.circular(8),
+                      shape: RoundedSuperellipseBorder(
+                        borderRadius: context.shapes.borderRadius(8),
+                      ),
                     )
                   : null,
               padding: isModeratorAction
@@ -147,11 +162,8 @@ class _PostItemState extends ConsumerState<PostItem> {
                     CodeSelectionContextTracker.instance.clear(),
                 child: ChunkedHtmlContent(
                   html: post.cooked,
-                  textStyle: theme.textTheme.bodyMedium?.copyWith(
-                    height: 1.5,
-                    fontSize:
-                        (theme.textTheme.bodyMedium?.fontSize ?? 14) *
-                        ref.watch(preferencesProvider).contentFontScale,
+                  textStyle: typography.applyBodyStyle(
+                    theme.textTheme.bodyMedium,
                   ),
                   linkCounts: post.linkCounts,
                   mentionedUsers: post.mentionedUsers,
@@ -160,7 +172,7 @@ class _PostItemState extends ConsumerState<PostItem> {
                   onQuoteImage: widget.onQuoteImage,
                   onInternalLinkTap: (topicId, topicSlug, postNumber) {
                     Navigator.of(context).push(
-                      MaterialPageRoute(
+                      InteractionPageRoute(
                         builder: (_) => TopicDetailPage(
                           topicId: topicId,
                           initialTitle: topicSlug,
@@ -219,12 +231,11 @@ class _PostItemState extends ConsumerState<PostItem> {
                     ),
                     child: CollapsedHtmlContent(
                       html: post.signatureCooked!,
-                      textStyle: theme.textTheme.bodySmall?.copyWith(
+                      textStyle: typography.applySignatureStyle(
+                        theme.textTheme.bodySmall,
                         color: theme.colorScheme.onSurfaceVariant.withValues(
                           alpha: 0.6,
                         ),
-                        fontSize: 12,
-                        height: 1.4,
                       ),
                       maxLines: 2,
                     ),
@@ -240,7 +251,9 @@ class _PostItemState extends ConsumerState<PostItem> {
                   padding: const EdgeInsets.only(top: 8),
                   child: InkWell(
                     onTap: () => widget.onExpandHiddenPost!(post.id),
-                    borderRadius: BorderRadius.circular(6),
+                    customBorder: RoundedSuperellipseBorder(
+                      borderRadius: context.shapes.borderRadius(6),
+                    ),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         vertical: 4,
@@ -250,15 +263,15 @@ class _PostItemState extends ConsumerState<PostItem> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            Icons.visibility_outlined,
+                            Symbols.visibility_rounded,
                             size: 15,
-                            color: theme.colorScheme.primary,
+                            color: context.emphasis.accent,
                           ),
                           const SizedBox(width: 4),
                           Text(
                             context.l10n.post_viewHiddenInfo,
                             style: theme.textTheme.labelSmall?.copyWith(
-                              color: theme.colorScheme.primary,
+                              color: context.emphasis.accent,
                             ),
                           ),
                         ],

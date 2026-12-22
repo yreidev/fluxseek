@@ -1,11 +1,14 @@
 import 'dart:math' as math;
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:html/parser.dart' as html_parser;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../l10n/s.dart';
 import '../../../models/topic.dart';
+import '../../../theme/theme_style.dart';
 import '../../../utils/share_utils.dart';
 
 /// 垂直时间线拖动的精细调速档位
@@ -769,141 +772,159 @@ class _TopicSideTimelineState extends State<TopicSideTimeline> {
     );
     final activePage = TopicTimelineMath.pageForFloor(activeFloor);
 
-    return Container(
-      width: 112,
-      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface.withValues(alpha: 0.92),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.06),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // 当前楼层与页码
-          InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: widget.onOpenFullTimeline,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              child: Column(
-                children: [
-                  Text.rich(
-                    TextSpan(
-                      children: [
-                        TextSpan(
-                          text: '$activeFloor',
-                          style: theme.textTheme.titleSmall?.copyWith(
-                            color: theme.colorScheme.primary,
-                            fontWeight: FontWeight.w700,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                        TextSpan(
-                          text: ' / $safeTotal',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ],
-                    ),
-                    maxLines: 1,
+    final panelShape = RoundedSuperellipseBorder(
+      borderRadius: context.shapes.borderRadius(20),
+    );
+
+    return Material(
+      type: MaterialType.transparency,
+      shape: panelShape,
+      elevation: context.themeStyle.shadows ? 3 : 0,
+      shadowColor: Colors.black26,
+      clipBehavior: Clip.antiAlias,
+      child: GlassSurface(
+        recipe: GlassRecipe.toolbar,
+        shape: panelShape,
+        child: Container(
+          width: 112,
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // 当前楼层与页码
+              InkWell(
+                customBorder: RoundedSuperellipseBorder(
+                  borderRadius: context.shapes.borderRadius(10),
+                ),
+                onTap: widget.onOpenFullTimeline,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 4,
                   ),
-                  Text(
-                    context.l10n.topicReader_pageLabel(activePage),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      fontSize: 10,
-                      color: theme.colorScheme.onSurfaceVariant.withValues(
-                        alpha: 0.78,
+                  child: Column(
+                    children: [
+                      Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: '$activeFloor',
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                color: context.emphasis.selected,
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            TextSpan(
+                              text: ' / $safeTotal',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        maxLines: 1,
                       ),
-                    ),
+                      Text(
+                        context.l10n.topicReader_pageLabel(activePage),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontSize: 10,
+                          color: theme.colorScheme.onSurfaceVariant.withValues(
+                            alpha: 0.78,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            ),
-          ),
-          // 精细变速 HUD
-          if (_draggingFloor != null) ...[
-            const SizedBox(height: 4),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: _speed == TopicTimelineSpeed.normal
-                    ? theme.colorScheme.surfaceContainerHighest
-                    : theme.colorScheme.primaryContainer,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                _speed.label,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  color: _speed == TopicTimelineSpeed.normal
-                      ? theme.colorScheme.onSurfaceVariant
-                      : theme.colorScheme.onPrimaryContainer,
                 ),
               ),
-            ),
-          ],
-          const SizedBox(height: 4),
-          // 回到首楼按钮
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            iconSize: 18,
-            tooltip: context.l10n.topicReader_jumpToTop,
-            onPressed: () => widget.onJumpToFloor(1),
-            icon: const Icon(Icons.keyboard_arrow_up_rounded),
-          ),
-          // 垂直轨道
-          Flexible(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 140, maxHeight: 300),
-              child: TopicTimelineTrack(
-                currentFloor: widget.currentFloor,
-                totalFloors: safeTotal,
-                lastReadFloor: widget.lastReadFloor,
-                startDate: widget.startDate,
-                endDate: widget.endDate,
-                loadedPosts: widget.loadedPosts,
-                onChanged: (floor) {
-                  setState(() => _draggingFloor = floor);
-                },
-                onSpeedChanged: (speed) {
-                  if (_speed != speed) {
-                    setState(() => _speed = speed);
-                  }
-                },
-                onChangeEnd: (floor) {
-                  setState(() => _draggingFloor = null);
-                  widget.onJumpToFloor(floor);
-                },
-                onChangeCancel: () {
-                  setState(() => _draggingFloor = null);
-                },
-                dragPreviewBuilder: (context, preview) =>
-                    TopicFloorPreviewCard(preview: preview),
+              // 精细变速 HUD
+              if (_draggingFloor != null) ...[
+                const SizedBox(height: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: ShapeDecoration(
+                    color: _speed == TopicTimelineSpeed.normal
+                        ? theme.colorScheme.surfaceContainerHighest
+                        : theme.colorScheme.primaryContainer,
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: context.shapes.borderRadius(8),
+                    ),
+                  ),
+                  child: Text(
+                    _speed.label,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: _speed == TopicTimelineSpeed.normal
+                          ? theme.colorScheme.onSurfaceVariant
+                          : theme.colorScheme.onPrimaryContainer,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 4),
+              // 回到首楼按钮
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                iconSize: 18,
+                tooltip: context.l10n.topicReader_jumpToTop,
+                onPressed: () => widget.onJumpToFloor(1),
+                icon: const Icon(Symbols.keyboard_arrow_up_rounded),
               ),
-            ),
+              // 垂直轨道
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minHeight: 140,
+                    maxHeight: 300,
+                  ),
+                  child: TopicTimelineTrack(
+                    currentFloor: widget.currentFloor,
+                    totalFloors: safeTotal,
+                    lastReadFloor: widget.lastReadFloor,
+                    startDate: widget.startDate,
+                    endDate: widget.endDate,
+                    loadedPosts: widget.loadedPosts,
+                    onChanged: (floor) {
+                      setState(() => _draggingFloor = floor);
+                    },
+                    onSpeedChanged: (speed) {
+                      if (_speed != speed) {
+                        setState(() => _speed = speed);
+                      }
+                    },
+                    onChangeEnd: (floor) {
+                      setState(() => _draggingFloor = null);
+                      widget.onJumpToFloor(floor);
+                    },
+                    onChangeCancel: () {
+                      setState(() => _draggingFloor = null);
+                    },
+                    dragPreviewBuilder: (context, preview) =>
+                        TopicFloorPreviewCard(preview: preview),
+                  ),
+                ),
+              ),
+              // 跳到末尾按钮
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                iconSize: 18,
+                tooltip: context.l10n.topicReader_jumpToBottom,
+                onPressed: () => widget.onJumpToFloor(safeTotal),
+                icon: const Icon(Symbols.keyboard_arrow_down_rounded),
+              ),
+            ],
           ),
-          // 跳到末尾按钮
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            iconSize: 18,
-            tooltip: context.l10n.topicReader_jumpToBottom,
-            onPressed: () => widget.onJumpToFloor(safeTotal),
-            icon: const Icon(Icons.keyboard_arrow_down_rounded),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -918,71 +939,72 @@ class TopicFloorPreviewCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Container(
-      constraints: const BoxConstraints(maxWidth: 220),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.inverseSurface,
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.2),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    final shape = RoundedSuperellipseBorder(
+      borderRadius: context.shapes.borderRadius(14),
+    );
+    return Material(
+      type: MaterialType.transparency,
+      shape: shape,
+      elevation: context.themeStyle.shadows ? 6 : 0,
+      shadowColor: Colors.black26,
+      clipBehavior: Clip.antiAlias,
+      child: GlassSurface(
+        recipe: GlassRecipe.menu,
+        shape: shape,
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 224),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                S.current.topicReader_floorPageLabel(
-                  preview.floor,
-                  preview.page,
-                ),
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: theme.colorScheme.onInverseSurface,
-                  fontWeight: FontWeight.w700,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-              if (preview.username != null) ...[
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    '@${preview.username}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onInverseSurface.withValues(
-                        alpha: 0.78,
-                      ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    S.current.topicReader_floorPageLabel(
+                      preview.floor,
+                      preview.page,
+                    ),
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: context.emphasis.selected,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
+                  if (preview.username != null) ...[
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        '@${preview.username}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 3),
+              Text(
+                preview.isLoaded
+                    ? (preview.snippet?.isNotEmpty == true
+                          ? preview.snippet!
+                          : '…')
+                    : S.current.topicReader_floorNotLoaded,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.86),
+                  fontSize: 11.5,
+                  height: 1.38,
                 ),
-              ],
+              ),
             ],
           ),
-          const SizedBox(height: 3),
-          Text(
-            preview.isLoaded
-                ? (preview.snippet?.isNotEmpty == true
-                      ? preview.snippet!
-                      : '…')
-                : S.current.topicReader_floorNotLoaded,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onInverseSurface.withValues(alpha: 0.88),
-              fontSize: 11,
-              height: 1.35,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

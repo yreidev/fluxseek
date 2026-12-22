@@ -1,15 +1,19 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
 import '../../../l10n/s.dart';
 import '../../../models/topic.dart';
 import '../../../providers/nodeseek_providers.dart';
+import '../../../theme/app_colors.dart';
 import '../../../utils/font_awesome_helper.dart';
-import '../../../widgets/topic/topic_summary_widget.dart';
-import '../../../widgets/common/emoji_text.dart';
-import '../../../utils/time_utils.dart';
-import '../../../widgets/common/relative_time_text.dart';
 import '../../../utils/number_utils.dart';
+import '../../../utils/time_utils.dart';
+import '../../../widgets/common/emoji_text.dart';
+import '../../../widgets/common/relative_time_text.dart';
 import '../../../widgets/common/topic_badges.dart';
+import '../../../widgets/topic/topic_summary_widget.dart';
 import '../../category_topics_page.dart';
 import '../../tag_topics_page.dart';
 
@@ -59,7 +63,10 @@ class TopicDetailHeader extends ConsumerWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
       decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
+        color: PageBackgroundScope.contentColor(
+          context,
+          theme.colorScheme.surface,
+        ),
         border: Border(
           bottom: BorderSide(
             color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
@@ -74,7 +81,7 @@ class TopicDetailHeader extends ConsumerWidget {
           SelectableText.rich(
             TextSpan(
               style: theme.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.bold,
+                fontWeight: FontWeight.w600,
                 height: 1.4,
                 letterSpacing: 0.2,
               ),
@@ -85,9 +92,9 @@ class TopicDetailHeader extends ConsumerWidget {
                     child: Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: Icon(
-                        Icons.mail_outline,
+                        Symbols.mail_rounded,
                         size: 20,
-                        color: theme.colorScheme.primary,
+                        color: context.emphasis.accent,
                       ),
                     ),
                   ),
@@ -97,7 +104,7 @@ class TopicDetailHeader extends ConsumerWidget {
                     child: Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: Icon(
-                        Icons.lock_rounded,
+                        Symbols.lock_rounded,
                         size: 20,
                         color: theme.colorScheme.outline,
                       ),
@@ -109,9 +116,9 @@ class TopicDetailHeader extends ConsumerWidget {
                     child: Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: Icon(
-                        Icons.check_box,
+                        Symbols.check_box_rounded,
                         size: 20,
-                        color: Colors.green,
+                        color: context.appColors.green,
                       ),
                     ),
                   ),
@@ -119,7 +126,7 @@ class TopicDetailHeader extends ConsumerWidget {
                   context,
                   detail.title,
                   theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.bold,
+                    fontWeight: FontWeight.w600,
                     height: 1.4,
                   ),
                 ),
@@ -147,7 +154,7 @@ class TopicDetailHeader extends ConsumerWidget {
                     logoUrl: logoUrl,
                     onTap: () => Navigator.push(
                       context,
-                      MaterialPageRoute(
+                      InteractionPageRoute(
                         builder: (_) => CategoryTopicsPage(category: category),
                       ),
                     ),
@@ -160,7 +167,7 @@ class TopicDetailHeader extends ConsumerWidget {
                       name: tag.name,
                       onTap: () => Navigator.push(
                         context,
-                        MaterialPageRoute(
+                        InteractionPageRoute(
                           builder: (_) => TagTopicsPage(tagName: tag.name),
                         ),
                       ),
@@ -171,7 +178,7 @@ class TopicDetailHeader extends ConsumerWidget {
             const SizedBox(height: 16),
           ],
 
-          // Metadata Row (Replies, Views, Date, Vote Button)
+          // Metadata Row (Replies, Views, Date)
           Row(
             children: [
               Expanded(
@@ -181,13 +188,13 @@ class TopicDetailHeader extends ConsumerWidget {
                   children: [
                     _buildMetadataItem(
                       context,
-                      Icons.chat_bubble_outline_rounded,
-                      '${detail.postsCount - 1}',
+                      Symbols.chat_bubble_rounded,
+                      '${detail.postsCount > 0 ? detail.postsCount - 1 : 0}',
                       label: context.l10n.topicDetail_replyLabel,
                     ),
                     _buildMetadataItem(
                       context,
-                      Icons.visibility_outlined,
+                      Symbols.visibility_rounded,
                       NumberUtils.formatCount(detail.views),
                       label: context.l10n.topicDetail_viewsLabel,
                     ),
@@ -197,7 +204,7 @@ class TopicDetailHeader extends ConsumerWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            Icons.schedule_rounded,
+                            Symbols.schedule_rounded,
                             size: 14,
                             color: Theme.of(context)
                                 .colorScheme
@@ -225,10 +232,13 @@ class TopicDetailHeader extends ConsumerWidget {
               if (onOpenPureReading != null)
                 TextButton.icon(
                   onPressed: onOpenPureReading,
-                  icon: const Icon(Icons.auto_stories_outlined, size: 15),
+                  icon: const Icon(Symbols.auto_stories_rounded, size: 15),
                   label: Text(context.l10n.topicReader_pureMode),
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: context.shapes.borderRadius(10),
+                    ),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 8,
                       vertical: 4,

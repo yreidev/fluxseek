@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxseek/l10n/s.dart';
@@ -117,11 +118,11 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byIcon(Icons.chat_bubble_outline_rounded), findsOneWidget);
+        expect(find.byIcon(Symbols.chat_bubble_rounded), findsOneWidget);
         expect(find.text('6'), findsOneWidget);
-        expect(find.byIcon(Icons.keyboard_arrow_down), findsNothing);
-        expect(find.byIcon(Icons.keyboard_arrow_up), findsNothing);
-        expect(find.byIcon(Icons.expand_more), findsNothing);
+        expect(find.byIcon(Symbols.keyboard_arrow_down_rounded), findsNothing);
+        expect(find.byIcon(Symbols.keyboard_arrow_up_rounded), findsNothing);
+        expect(find.byIcon(Symbols.expand_more_rounded), findsNothing);
 
         await tester.tap(find.text('6'));
         await tester.pumpAndSettle();
@@ -146,9 +147,9 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byIcon(Icons.chat_bubble_outline_rounded), findsOneWidget);
+        expect(find.byIcon(Symbols.chat_bubble_rounded), findsOneWidget);
         expect(find.text('6'), findsOneWidget);
-        expect(find.byIcon(Icons.keyboard_arrow_down), findsNothing);
+        expect(find.byIcon(Symbols.keyboard_arrow_down_rounded), findsNothing);
 
         final chipTapDetector = find.ancestor(
           of: find.text('6'),
@@ -180,9 +181,9 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byIcon(Icons.chat_bubble_outline_rounded), findsNothing);
+        expect(find.byIcon(Symbols.chat_bubble_rounded), findsNothing);
         expect(find.text('3'), findsNothing);
-        expect(find.byIcon(Icons.keyboard_arrow_down), findsNothing);
+        expect(find.byIcon(Symbols.keyboard_arrow_down_rounded), findsNothing);
         expect(client.invocations, isEmpty);
       },
     );
@@ -203,7 +204,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byIcon(Icons.chat_bubble_outline_rounded), findsNothing);
+        expect(find.byIcon(Symbols.chat_bubble_rounded), findsNothing);
         expect(find.text('6'), findsNothing);
         expect(client.invocations, isEmpty);
       },

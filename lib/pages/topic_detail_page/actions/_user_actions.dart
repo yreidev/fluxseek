@@ -40,6 +40,11 @@ extension _UserActions on _TopicDetailPageState {
   }
 
   Future<void> _handleReply(Post? replyToPost) async {
+    if (_dockedComposerEnabled) {
+      await _dockedComposer.open(target: replyToPost);
+      return;
+    }
+
     final params = _params;
     final notifier = ref.read(topicDetailProvider(params).notifier);
     final detail = ref.read(topicDetailProvider(params)).value;
@@ -136,7 +141,7 @@ extension _UserActions on _TopicDetailPageState {
         : null;
 
     final result = await Navigator.of(context).push<EditTopicResult>(
-      MaterialPageRoute(
+      InteractionPageRoute(
         builder: (context) => EditTopicPage(
           topicDetail: detail,
           firstPost: firstPost,
@@ -353,6 +358,11 @@ extension _UserActions on _TopicDetailPageState {
       postNumber: post.postNumber,
       topicId: widget.topicId,
     );
+
+    if (_dockedComposerEnabled) {
+      await _dockedComposer.open(target: post, quote: quote);
+      return;
+    }
 
     final draftKey = Draft.replyKey(
       widget.topicId,
@@ -639,6 +649,11 @@ extension _UserActions on _TopicDetailPageState {
       topicId: widget.topicId,
     );
 
+    if (_dockedComposerEnabled) {
+      await _dockedComposer.open(target: post, quote: quote);
+      return;
+    }
+
     // 预加载草稿
     final draftKey = Draft.replyKey(
       widget.topicId,
@@ -684,6 +699,11 @@ extension _UserActions on _TopicDetailPageState {
 
   /// 处理图片引用（quote 已在 ImageContextMenu 中构建好）
   Future<void> _handleImageQuote(String quote, Post post) async {
+    if (_dockedComposerEnabled) {
+      await _dockedComposer.open(target: post, quote: quote);
+      return;
+    }
+
     final params = _params;
     final notifier = ref.read(topicDetailProvider(params).notifier);
     final detail = ref.read(topicDetailProvider(params)).value;

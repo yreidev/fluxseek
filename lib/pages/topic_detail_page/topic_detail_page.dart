@@ -1,4 +1,6 @@
 import 'package:ai_model_manager/ai_model_manager.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
@@ -9,6 +11,7 @@ import 'package:scroll_to_index/scroll_to_index.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../l10n/s.dart';
 import '../../constants.dart';
+import '../../theme/app_colors.dart';
 import '../../utils/html_text_mapper.dart';
 import '../../utils/html_to_markdown.dart';
 import '../../utils/code_selection_context.dart';
@@ -34,11 +37,11 @@ import '../../services/toast_service.dart';
 import '../../services/log/log_writer.dart';
 import '../../services/navigation/app_route_observer.dart';
 import '../../widgets/content/lazy_load_scope.dart';
+import '../../widgets/post/post_item/segmented_long_post.dart';
 import '../../widgets/post/post_item_skeleton.dart';
 import '../../widgets/post/post_replies_sheet.dart';
 import '../../widgets/post/reply_sheet.dart';
 import '../../widgets/topic/topic_progress.dart';
-import '../../widgets/common/dismissible_popup_menu.dart';
 import '../../widgets/common/emoji_text.dart';
 import '../../widgets/common/error_view.dart';
 import '../../widgets/content/html_content/chunked/chunked_html_content.dart';
@@ -48,9 +51,12 @@ import 'widgets/inline_quick_reply_sheet.dart';
 import 'widgets/pure_reading_page.dart';
 import 'widgets/topic_bottom_bar.dart';
 import 'widgets/topic_detail_overlay.dart';
+import 'widgets/topic_docked_composer.dart';
 import 'widgets/topic_jump_history.dart';
 import 'widgets/topic_post_list.dart';
 import 'widgets/topic_detail_header.dart';
+import 'widgets/topic_reading_rail.dart';
+import 'widgets/topic_toc_panel.dart';
 import '../../widgets/layout/master_detail_layout.dart';
 import '../../widgets/share/share_image_preview.dart';
 import '../../widgets/share/export_sheet.dart';
@@ -123,6 +129,69 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   late final TopicDetailController _controller;
   late final ScreenTrack _screenTrack;
   final TopicJumpHistory _jumpHistory = TopicJumpHistory();
+  final TopicTocController _tocController = TopicTocController();
+  bool _tocSideExpanded = true;
+  bool _railMode = false;
+  double _pageHeight = 0;
+  final ValueNotifier<double> _dockedInset = ValueNotifier<double>(0);
+  late final TopicDockedComposerController _dockedComposer =
+      TopicDockedComposerController(confirmSwitch: _confirmReplyTargetSwitch)
+        ..addListener(_syncDockedInset);
+
+  void _syncDockedInset() {
+    final c = _dockedComposer;
+    final maxH = math.max(
+      TopicDockedComposerController.minHeight,
+      _pageHeight * TopicDockedComposerController.maxHeightFactor,
+    );
+    _dockedInset.value = !c.isOpen
+        ? 0
+        : c.minimized
+        ? TopicDockedComposerController.minimizedHeight
+        : (c.height ??
+                  _pageHeight *
+                      TopicDockedComposerController.defaultHeightFactor)
+              .clamp(TopicDockedComposerController.minHeight, maxH);
+  }
+
+  /// 宽屏阅读栏形态下回复走停靠编辑器（帖子列表照常可滚动）
+  bool get _dockedComposerEnabled {
+    if (!_railMode) return false;
+    if (ref.read(currentUserProvider).value == null) return false;
+    final detail = ref.read(topicDetailProvider(_params)).value;
+    return detail != null && !detail.closed;
+  }
+
+  Future<ReplyTargetSwitch?> _confirmReplyTargetSwitch(
+    Post? from,
+    Post? to,
+  ) async {
+    final targetLabel = to == null
+        ? context.l10n.post_replyToTopic
+        : context.l10n.post_replyToUser(to.username);
+    return showAppDialog<ReplyTargetSwitch>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(targetLabel),
+        content: Text(context.l10n.post_discardConfirm),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(context.l10n.common_cancel),
+          ),
+          TextButton(
+            onPressed: () =>
+                Navigator.pop(ctx, ReplyTargetSwitch.saveAndStartNew),
+            child: Text(context.l10n.common_discard),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ReplyTargetSwitch.keepContent),
+            child: Text(context.l10n.common_confirm),
+          ),
+        ],
+      ),
+    );
+  }
 
   // UI State
   final GlobalKey _headerKey = GlobalKey();
@@ -427,6 +496,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     _currentPageNotifier.dispose();
     _quickReplySession.dispose();
     _jumpHistory.dispose();
+    _tocController.dispose();
+    _dockedComposer.removeListener(_syncDockedInset);
+    _dockedComposer.dispose();
+    _dockedInset.dispose();
     _controller.scrollController.removeListener(_onScroll);
     _screenTrack.stop();
     _controller.dispose();
@@ -669,7 +742,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.close),
+            icon: const Icon(Symbols.close_rounded),
             onPressed: () {
               _searchController.clear();
               ref
@@ -753,7 +826,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                   child: Padding(
                     padding: const EdgeInsets.only(right: 4),
                     child: Icon(
-                      Icons.mail_outline,
+                      Symbols.mail_rounded,
                       size: 18,
                       color: theme.colorScheme.primary,
                     ),
@@ -765,7 +838,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                   child: Padding(
                     padding: const EdgeInsets.only(right: 4),
                     child: Icon(
-                      Icons.lock_outline,
+                      Symbols.lock_rounded,
                       size: 18,
                       color:
                           theme.textTheme.titleMedium?.color ??
@@ -778,7 +851,11 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                   alignment: PlaceholderAlignment.middle,
                   child: Padding(
                     padding: const EdgeInsets.only(right: 4),
-                    child: Icon(Icons.check_box, size: 18, color: Colors.green),
+                    child: Icon(
+                      Symbols.check_box_rounded,
+                      size: 18,
+                      color: context.appColors.green,
+                    ),
                   ),
                 ),
               ...EmojiText.buildEmojiSpans(
@@ -819,13 +896,13 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       // AI 助手按钮（滑动入口模式下隐藏）
       if (!useSwipeEntry && ref.watch(hasAvailableAiModelProvider))
         IconButton(
-          icon: const Icon(Icons.auto_awesome),
+          icon: const Icon(Symbols.auto_awesome_rounded),
           tooltip: context.l10n.topicDetail_aiAssistant,
           onPressed: () => _showAiAssistantSheet(detail),
         ),
       // 搜索按钮
       IconButton(
-        icon: const Icon(Icons.search),
+        icon: const Icon(Symbols.search_rounded),
         tooltip: context.l10n.topicDetail_searchTopic,
         onPressed: () {
           ref
@@ -835,7 +912,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       ),
       // 更多选项
       SwipeDismissiblePopupMenuButton<String>(
-        icon: const Icon(Icons.more_vert),
+        icon: const Icon(Symbols.more_vert_rounded),
         tooltip: context.l10n.topicDetail_moreOptions,
         onSelected: (value) {
           switch (value) {
@@ -862,7 +939,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
             case 'reading_settings':
               Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => const ReadingSettingsPage()),
+                InteractionPageRoute(
+                  builder: (_) => const ReadingSettingsPage(),
+                ),
               );
           }
         },
@@ -874,7 +953,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    Icons.edit_outlined,
+                    Symbols.edit_rounded,
                     size: 20,
                     color: Theme.of(context).colorScheme.onSurface,
                   ),
@@ -889,10 +968,11 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  detail.bookmarked ? Icons.bookmark : Icons.bookmark_border,
+                  Symbols.bookmark_rounded,
+                  fill: detail.bookmarked ? 1 : 0,
                   size: 20,
                   color: detail.bookmarked
-                      ? Theme.of(context).colorScheme.primary
+                      ? context.emphasis.selected
                       : Theme.of(context).colorScheme.onSurface,
                 ),
                 const SizedBox(width: 12),
@@ -915,10 +995,11 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      isInReadLater ? Icons.layers : Icons.layers_outlined,
+                      Symbols.layers_rounded,
+                      fill: isInReadLater ? 1 : 0,
                       size: 20,
                       color: isInReadLater
-                          ? Theme.of(context).colorScheme.primary
+                          ? context.emphasis.selected
                           : Theme.of(context).colorScheme.onSurface,
                     ),
                     const SizedBox(width: 12),
@@ -940,7 +1021,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    Icons.link,
+                    Symbols.link_rounded,
                     size: 20,
                     color: Theme.of(context).colorScheme.onSurface,
                   ),
@@ -956,7 +1037,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    Icons.image_outlined,
+                    Symbols.image_rounded,
                     size: 20,
                     color: Theme.of(context).colorScheme.onSurface,
                   ),
@@ -972,7 +1053,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    Icons.collections_outlined,
+                    Symbols.collections_rounded,
                     size: 20,
                     color: Theme.of(context).colorScheme.onSurface,
                   ),
@@ -987,7 +1068,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  Icons.auto_stories_outlined,
+                  Symbols.auto_stories_rounded,
                   size: 20,
                   color: Theme.of(context).colorScheme.onSurface,
                 ),
@@ -1002,7 +1083,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  Icons.download_outlined,
+                  Symbols.download_rounded,
                   size: 20,
                   color: Theme.of(context).colorScheme.onSurface,
                 ),
@@ -1017,7 +1098,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  Icons.language,
+                  Symbols.language_rounded,
                   size: 20,
                   color: Theme.of(context).colorScheme.onSurface,
                 ),
@@ -1039,19 +1120,17 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      Icons.filter_list,
+                      Symbols.filter_list_rounded,
                       size: 20,
                       color: hasFilter
-                          ? Theme.of(context).colorScheme.primary
+                          ? context.emphasis.selected
                           : Theme.of(context).colorScheme.onSurface,
                     ),
                     const SizedBox(width: 12),
                     Text(
                       context.l10n.topicDetail_filter,
                       style: hasFilter
-                          ? TextStyle(
-                              color: Theme.of(context).colorScheme.primary,
-                            )
+                          ? TextStyle(color: context.emphasis.selected)
                           : null,
                     ),
                   ],
@@ -1066,7 +1145,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  Icons.auto_stories_rounded,
+                  Symbols.menu_book_rounded,
                   size: 20,
                   color: Theme.of(context).colorScheme.onSurface,
                 ),
@@ -1105,7 +1184,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
 
   void _openPureReading(TopicDetail detail) {
     Navigator.of(context).push(
-      MaterialPageRoute(
+      InteractionPageRoute(
         builder: (_) => PureReadingPage(detail: detail),
       ),
     );
@@ -1121,7 +1200,71 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       return;
     }
     if (detail.closed) return;
+    if (_dockedComposerEnabled) {
+      unawaited(_dockedComposer.open());
+      return;
+    }
     _quickReplySession.open();
+  }
+
+  void _handleDockedReplyPosted(Post newPost) {
+    final params = _params;
+    final notifier = ref.read(topicDetailProvider(params).notifier);
+    final wasAtBottom = !notifier.hasMoreAfter;
+    final addedToView = notifier.addPost(newPost, wasAtBottom: wasAtBottom);
+    if (addedToView) {
+      _scrollAfterKeyboardDismiss(newPost.postNumber);
+    } else {
+      ToastService.show(
+        S.current.post_replySent,
+        type: ToastType.success,
+        actionLabel: S.current.post_replySentAction,
+        onAction: () => _scrollToPost(newPost.postNumber),
+      );
+    }
+  }
+
+  Future<void> _handleTocEntryTap(TopicTocEntry entry) async {
+    _tocController.setActiveEntry(entry);
+    final detail = ref.read(topicDetailProvider(_params)).value;
+    if (detail == null) return;
+    final posts = detail.postStream.posts;
+    final firstIndex = posts.indexWhere((p) => p.postNumber == 1);
+    if (firstIndex == -1) {
+      _jumpToPostWithHistory(1);
+      return;
+    }
+    final firstPost = posts[firstIndex];
+    final longData = LongPostRenderData.fromHtml(firstPost.cooked);
+    if (longData.chunks.isNotEmpty) {
+      final needle = entry.text.toLowerCase();
+      var targetChunk = -1;
+      for (var i = 0; i < longData.chunks.length; i++) {
+        final chunkHtml = longData.chunks[i].html;
+        if (chunkHtml.contains(entry.id) ||
+            chunkHtml.toLowerCase().contains(needle)) {
+          targetChunk = i;
+          break;
+        }
+      }
+      if (targetChunk >= 0) {
+        final baseScrollIndex = _controller.scrollIndexForPostIndex(firstIndex);
+        // baseScrollIndex 是 longHeader，紧随其后是 0-based chunks
+        await _controller.scrollController.scrollToIndex(
+          baseScrollIndex + 1 + targetChunk,
+          preferPosition: AutoScrollPosition.begin,
+          duration: const Duration(milliseconds: 220),
+        );
+        return;
+      }
+    }
+    final origin =
+        _resolvedViewportPostNumber ?? _controller.currentVisibleStreamIndex;
+    if (origin != 1) {
+      _jumpToPostWithHistory(1);
+    } else {
+      await _scrollToTop();
+    }
   }
 
   Future<Post?> _handleQuickReplySubmit(
@@ -1260,6 +1403,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
 
     if (detail != null) {
       _recordBrowsingHistory(detail.title);
+      // 同步首帖目录（内部按签名缓存，帧后通知避免 build 期间触发通知）
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _tocController.updateTopic(detail);
+      });
     }
 
     _maybeSwitchToMasterDetail(canShowDetailPane, detail);
@@ -1270,6 +1417,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       final detail = next.value;
       final posts = detail?.postStream.posts;
       if (posts != null && posts.isNotEmpty) {
+        if (detail != null) {
+          _tocController.updateTopic(detail);
+        }
         final newHtmlList = <String>[];
         for (final post in posts) {
           final key = (post.id, post.cooked.hashCode);
@@ -1362,24 +1512,34 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
 
     final Widget topicScaffold = Scaffold(
       appBar: _buildAppBar(theme: theme, detail: detail, notifier: notifier),
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          _buildBody(context, detailAsync, detail, notifier, isLoggedIn),
-          // 隔离 AI 聊天 provider 保活，避免流式输出 token 触发整页 TopicDetailPage 重建
-          if (hasAiModel)
-            Positioned(
-              left: 0,
-              top: 0,
-              width: 0,
-              height: 0,
-              child: IgnorePointer(
-                child: ExcludeSemantics(
-                  child: _TopicAiChatKeepAlive(topicId: widget.topicId),
+      body: LayoutBuilder(
+        builder: (context, constraints) => Stack(
+          fit: StackFit.expand,
+          children: [
+            _buildBody(
+              context,
+              detailAsync,
+              detail,
+              notifier,
+              isLoggedIn,
+              pageWidth: constraints.maxWidth,
+              pageHeight: constraints.maxHeight,
+            ),
+            // 隔离 AI 聊天 provider 保活，避免流式输出 token 触发整页 TopicDetailPage 重建
+            if (hasAiModel)
+              Positioned(
+                left: 0,
+                top: 0,
+                width: 0,
+                height: 0,
+                child: IgnorePointer(
+                  child: ExcludeSemantics(
+                    child: _TopicAiChatKeepAlive(topicId: widget.topicId),
+                  ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
 
@@ -1507,11 +1667,30 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     AsyncValue<TopicDetail> detailAsync,
     TopicDetail? detail,
     TopicDetailNotifier notifier,
-    bool isLoggedIn,
-  ) {
+    bool isLoggedIn, {
+    required double pageWidth,
+    required double pageHeight,
+  }) {
     final params = _params;
     final searchState = ref.watch(topicSearchProvider(widget.topicId));
     final isSearchMode = searchState.isSearchMode;
+
+    // 宽屏阅读栏布局：>= 900dp 且非手机端时右侧展示常驻阅读栏，底部停靠编辑器可展开
+    final railMode = !Responsive.isMobile(context) && pageWidth >= 900;
+    _railMode = railMode;
+    _pageHeight = pageHeight;
+    final railWidth = pageWidth >= 1120
+        ? TopicReadingRail.defaultWidth
+        : TopicReadingRail.compactWidth;
+    final symmetricRoom =
+        Breakpoints.maxContentWidth + 2 * (railWidth + TopicReadingRail.gap + 12);
+    final needsRailRightPadding = railMode && pageWidth < symmetricRoom;
+    final railRightReserve = railWidth + TopicReadingRail.gap + 16;
+    final showLeftTocPanel =
+        railMode &&
+        pageWidth >=
+            Breakpoints.maxContentWidth +
+                2 * (TopicTocSidePanel.expandedWidth + 16 + 12);
 
     // 初始加载或切换模式时显示骨架屏
     // 注意：当 hasError 为 true 时，即使 isLoading 也为 true（AsyncLoading.copyWithPrevious 语义），
@@ -1559,9 +1738,38 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
         ],
       );
     } else if (detail != null) {
-      // 正常内容构建 (保持原有逻辑，但简化提取)
-      content = _buildPostListContent(context, detail, notifier, isLoggedIn);
+      // 正常内容构建
+      content = _buildPostListContent(
+        context,
+        detail,
+        notifier,
+        isLoggedIn,
+        contentHorizontalPadding: needsRailRightPadding
+            ? EdgeInsets.only(left: 12, right: railRightReserve)
+            : null,
+      );
     }
+
+    // 计算停靠编辑器与帖子列对齐的水平范围
+    final availableForColumn = needsRailRightPadding
+        ? math.max(320.0, pageWidth - railRightReserve - 12)
+        : pageWidth;
+    final columnWidth = math.min(
+      availableForColumn,
+      Breakpoints.maxContentWidth,
+    );
+    final columnLeft = needsRailRightPadding
+        ? 12 + (availableForColumn - columnWidth) / 2
+        : (pageWidth - columnWidth) / 2;
+    final columnRight = columnLeft + columnWidth;
+
+    final activeFilterLabel = notifier.isSummaryMode
+        ? context.l10n.topicDetail_hotOnly
+        : notifier.isAuthorOnlyMode
+        ? context.l10n.topicDetail_authorOnly
+        : notifier.isTopLevelMode
+        ? context.l10n.topicDetail_topLevelOnly
+        : null;
 
     // Stack 组装
     return Stack(
@@ -1601,14 +1809,124 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
             },
           ),
 
-        // TopicDetailOverlay (Bottom Bar + wide-screen side timeline + inline quick reply)
+        // 宽屏左侧常驻首帖目录大纲（空间足够且首帖含多级标题时展示）
+        if (detail != null && !isSearchMode && showLeftTocPanel)
+          ListenableBuilder(
+            listenable: _tocController,
+            builder: (context, _) {
+              if (!_tocController.hasToc) return const SizedBox.shrink();
+              final availHeight = math.max(
+                120.0,
+                pageHeight - MediaQuery.paddingOf(context).bottom - 40,
+              );
+              return Positioned(
+                right: pageWidth - columnLeft + 16,
+                top: 20,
+                child: TopicTocSidePanel(
+                  controller: _tocController,
+                  visible: _tocSideExpanded,
+                  maxHeight: availHeight,
+                  onToggleVisible: () =>
+                      setState(() => _tocSideExpanded = !_tocSideExpanded),
+                  onEntryTap: (entry) => unawaited(_handleTocEntryTap(entry)),
+                ),
+              );
+            },
+          ),
+
+        // 宽屏右侧常驻阅读栏（>= 900dp 取代底栏）
+        if (detail != null && !isSearchMode && railMode)
+          Positioned(
+            left: needsRailRightPadding
+                ? pageWidth - railWidth - 16
+                : columnRight + TopicReadingRail.gap,
+            top: 20,
+            bottom: MediaQuery.paddingOf(context).bottom + 20,
+            width: railWidth,
+            child: ListenableBuilder(
+              listenable: _tocController,
+              builder: (context, _) {
+                final replyState = !isLoggedIn
+                    ? TopicReplyEntryState.login
+                    : detail.closed
+                    ? TopicReplyEntryState.closed
+                    : TopicReplyEntryState.reply;
+                final showTocInRail =
+                    !showLeftTocPanel && _tocController.hasToc;
+                return TopicReadingRail(
+                  railWidth: railWidth,
+                  currentFloorListenable: _controller.streamIndexNotifier,
+                  totalFloors: detail.postStream.stream.length,
+                  lastReadFloor: detail.lastReadPostNumber,
+                  startDate: detail.createdAt,
+                  endDate: detail.postStream.posts.lastOrNull?.createdAt,
+                  loadedPosts: detail.postStream.posts,
+                  onJumpToFloor: _jumpToPostWithHistory,
+                  replyEntryState: replyState,
+                  draftTextListenable: _quickReplySession.draftNotifier,
+                  onReplyEntryTap: () => _handleQuickReplyTap(detail, isLoggedIn),
+                  onOpenTimeline: () => _showTimelineSheet(detail),
+                  onShowFilter: _showFilterSheet,
+                  bookmarked: detail.bookmarked,
+                  onBookmark: () => _handleBookmark(notifier),
+                  onShare: _shareTopic,
+                  onOpenInBrowser: _openInBrowser,
+                  jumpHistory: _jumpHistory,
+                  onReturnFromJump: _handleReturnFromJump,
+                  onClearJumpHistory: _jumpHistory.clear,
+                  hasToc: showTocInRail,
+                  tocCount: _tocController.tocData?.flat.length ?? 0,
+                  onOpenToc: showTocInRail
+                      ? () => showTopicTocBottomSheet(
+                          context: context,
+                          controller: _tocController,
+                          onEntryTap: (entry) =>
+                              unawaited(_handleTocEntryTap(entry)),
+                          onOpenPureReading: () => _openPureReading(detail),
+                        )
+                      : null,
+                  onOpenPureReading: () => _openPureReading(detail),
+                  onScrollToTop: () => unawaited(_scrollToTop()),
+                  hasActiveFilter: activeFilterLabel != null,
+                  activeFilterLabel: activeFilterLabel,
+                  onCancelFilter: _handleCancelFilter,
+                  isPrivateMessage: detail.isPrivateMessage,
+                );
+              },
+            ),
+          ),
+
+        // 宽屏停靠回复编辑器（贴帖子列底部，后方帖子照常滚动）
+        if (detail != null && !isSearchMode && railMode)
+          Positioned(
+            left: columnLeft,
+            width: columnWidth,
+            top: 0,
+            bottom: MediaQuery.paddingOf(context).bottom,
+            child: ListenableBuilder(
+              listenable: _dockedComposer,
+              builder: (context, _) {
+                if (!_dockedComposer.isOpen) return const SizedBox.shrink();
+                return TopicDockedComposer(
+                  controller: _dockedComposer,
+                  topicId: widget.topicId,
+                  categoryId: detail.categoryId,
+                  isPrivateMessageTopic: detail.isPrivateMessage,
+                  onPosted: _handleDockedReplyPosted,
+                );
+              },
+            ),
+          ),
+
+        // 窄屏/普通布局浮层：柔光玻璃悬浮底栏 + 弯曲进度线 + 跳回胶囊 + 目录入口 + 内联快捷回复
         // 使用 ListenableBuilder 隔离状态变化，避免整页重建
-        if (detail != null && !isSearchMode)
+        if (detail != null && !isSearchMode && !railMode)
           AnimatedBuilder(
             animation: Listenable.merge([
               _controller.showBottomBarNotifier,
               _controller.streamIndexNotifier,
               _autoHideBottomBarNotifier,
+              _tocController,
               _controller,
             ]),
             builder: (context, _) {
@@ -1635,6 +1953,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                 jumpHistory: _jumpHistory,
                 onReturnFromJump: _handleReturnFromJump,
                 onClearJumpHistory: _jumpHistory.clear,
+                tocController: _tocController,
+                onTocEntryTap: (entry) => unawaited(_handleTocEntryTap(entry)),
+                showSideTimeline: false,
                 quickReplySession: _quickReplySession,
                 onQuickReplySubmit: _handleQuickReplySubmit,
                 onQuickReplyExpand: (payload) =>
@@ -1687,8 +2008,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                           child: Material(
                             color: Theme.of(context).colorScheme.surface,
                             elevation: 0,
-                            borderRadius: const BorderRadius.vertical(
-                              bottom: Radius.circular(16),
+                            shape: RoundedSuperellipseBorder(
+                              borderRadius: BorderRadius.vertical(
+                                bottom: context.shapes.radius(18),
+                              ),
                             ),
                             clipBehavior: Clip.antiAlias,
                             child: SingleChildScrollView(
@@ -1716,8 +2039,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     BuildContext context,
     TopicDetail detail,
     TopicDetailNotifier notifier,
-    bool isLoggedIn,
-  ) {
+    bool isLoggedIn, {
+    EdgeInsetsGeometry? contentHorizontalPadding,
+  }) {
     final posts = detail.postStream.posts;
     final hasFirstPost = posts.isNotEmpty && posts.first.postNumber == 1;
 
@@ -1803,6 +2127,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
         topicId: widget.topicId,
         onJumpToPost: _jumpToPostWithHistory,
       ),
+      onOpenPureReading: () => _openPureReading(detail),
+      extraBottomPaddingListenable: _dockedInset,
+      contentHorizontalPadding: contentHorizontalPadding,
     );
 
     scrollView = DesktopRefreshIndicator(

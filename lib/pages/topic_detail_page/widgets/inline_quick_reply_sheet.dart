@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -7,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../l10n/s.dart';
 import '../../../models/topic.dart';
 import '../../../services/toast_service.dart';
+import '../../../theme/theme_style.dart';
 import '../../../utils/platform_utils.dart';
 
 /// 快捷回复草稿本地存储（兼容 NodeSeek 官网无服务端草稿 API 的场景）
@@ -362,196 +365,212 @@ class _InlineQuickReplySheetState extends State<InlineQuickReplySheet>
     final effectiveBottom = bottomInset > 0 ? bottomInset : bottomPadding;
     final replyTo = widget.session.replyToPost;
 
+    final panelShape = RoundedSuperellipseBorder(
+      borderRadius: widget.floating
+          ? context.shapes.borderRadius(24)
+          : BorderRadius.vertical(top: context.shapes.radius(24)),
+    );
+
     final panel = Material(
-      color: theme.colorScheme.surfaceContainerLow,
-      elevation: 10,
+      type: MaterialType.transparency,
+      elevation: context.themeStyle.shadows ? 10 : 0,
       shadowColor: Colors.black26,
-      shape: RoundedRectangleBorder(
-        borderRadius: widget.floating
-            ? BorderRadius.circular(24)
-            : const BorderRadius.vertical(top: Radius.circular(24)),
-        side: BorderSide(
-          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
-        ),
-      ),
+      shape: panelShape,
       clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          12,
-          16,
-          widget.floating ? 12 : 12 + (bottomInset > 0 ? 0 : bottomPadding),
-        ),
-        child: CallbackShortcuts(
-          bindings: {
-            const SingleActivator(LogicalKeyboardKey.enter, control: true):
-                _handleSubmit,
-            const SingleActivator(LogicalKeyboardKey.enter, meta: true):
-                _handleSubmit,
-            const SingleActivator(LogicalKeyboardKey.escape): () =>
-                widget.session.close(),
-          },
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // 顶部栏：回复对象 + 展开完整编辑器 + 关闭
-              Row(
-                children: [
-                  if (replyTo != null)
-                    Flexible(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
+      child: GlassSurface(
+        recipe: GlassRecipe.sheet,
+        shape: panelShape,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            12,
+            16,
+            widget.floating ? 12 : 12 + (bottomInset > 0 ? 0 : bottomPadding),
+          ),
+          child: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.enter, control: true):
+                  _handleSubmit,
+              const SingleActivator(LogicalKeyboardKey.enter, meta: true):
+                  _handleSubmit,
+              const SingleActivator(LogicalKeyboardKey.escape): () =>
+                  widget.session.close(),
+            },
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // 顶部栏：回复对象 + 展开完整编辑器 + 关闭
+                Row(
+                  children: [
+                    if (replyTo != null)
+                      Flexible(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: ShapeDecoration(
+                            color: theme.colorScheme.primaryContainer
+                                .withValues(alpha: 0.65),
+                            shape: RoundedSuperellipseBorder(
+                              borderRadius: context.shapes.borderRadius(8),
+                            ),
+                          ),
+                          child: Text(
+                            context.l10n.topicReader_quickReplyToFloor(
+                              replyTo.postNumber,
+                              replyTo.username,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.onPrimaryContainer,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ),
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.primaryContainer.withValues(
-                            alpha: 0.65,
-                          ),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          context.l10n.topicReader_quickReplyToFloor(
-                            replyTo.postNumber,
-                            replyTo.username,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.onPrimaryContainer,
-                            fontWeight: FontWeight.w600,
-                          ),
+                      )
+                    else
+                      Text(
+                        context.l10n.common_reply,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                    )
-                  else
-                    Text(
-                      context.l10n.common_reply,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+                    const Spacer(),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: context.l10n.topicReader_quickReplyExpand,
+                      onPressed: _handleExpand,
+                      icon: const Icon(Symbols.open_in_full_rounded, size: 18),
                     ),
-                  const Spacer(),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    tooltip: context.l10n.topicReader_quickReplyExpand,
-                    onPressed: _handleExpand,
-                    icon: const Icon(Icons.open_in_full_rounded, size: 18),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: context.l10n.common_close,
+                      onPressed: () => widget.session.close(),
+                      icon: const Icon(Symbols.keyboard_arrow_down_rounded),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                // 输入框
+                ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minHeight: 84,
+                    maxHeight: 180,
                   ),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    tooltip: context.l10n.common_close,
-                    onPressed: () => widget.session.close(),
-                    icon: const Icon(Icons.keyboard_arrow_down_rounded),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              // 输入框
-              ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 84, maxHeight: 180),
-                child: TextField(
-                  controller: widget.session.textController,
-                  focusNode: widget.session.focusNode,
-                  enabled: !_submitting,
-                  maxLines: null,
-                  minLines: 3,
-                  keyboardType: TextInputType.multiline,
-                  textInputAction: TextInputAction.newline,
-                  decoration: InputDecoration(
-                    hintText: context.l10n.topicReader_quickReplyHint,
-                    filled: true,
-                    fillColor: theme.colorScheme.surface,
-                    contentPadding: const EdgeInsets.all(12),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(
-                        color: theme.colorScheme.outlineVariant.withValues(
-                          alpha: 0.5,
+                  child: TextField(
+                    controller: widget.session.textController,
+                    focusNode: widget.session.focusNode,
+                    enabled: !_submitting,
+                    maxLines: null,
+                    minLines: 3,
+                    keyboardType: TextInputType.multiline,
+                    textInputAction: TextInputAction.newline,
+                    decoration: InputDecoration(
+                      hintText: context.l10n.topicReader_quickReplyHint,
+                      filled: true,
+                      fillColor: theme.colorScheme.surface.withValues(
+                        alpha: 0.85,
+                      ),
+                      contentPadding: const EdgeInsets.all(12),
+                      border: OutlineInputBorder(
+                        borderRadius: context.shapes.borderRadius(14),
+                        borderSide: BorderSide(
+                          color: theme.colorScheme.outlineVariant.withValues(
+                            alpha: 0.5,
+                          ),
                         ),
                       ),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(
-                        color: theme.colorScheme.outlineVariant.withValues(
-                          alpha: 0.5,
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: context.shapes.borderRadius(14),
+                        borderSide: BorderSide(
+                          color: theme.colorScheme.outlineVariant.withValues(
+                            alpha: 0.5,
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              // 底栏：字数统计 + 快捷键提示 + 清空 + 发送
-              ValueListenableBuilder<String>(
-                valueListenable: widget.session.draftNotifier,
-                builder: (context, text, _) {
-                  final count = text.trim().length;
-                  final canSend = !_submitting && count >= widget.minLength;
-                  return Row(
-                    children: [
-                      Text(
-                        context.l10n.topicReader_quickReplyCharCount(count),
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: count > 0 && count < widget.minLength
-                              ? theme.colorScheme.error
-                              : theme.colorScheme.onSurfaceVariant,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                const SizedBox(height: 10),
+                // 底栏：字数统计 + 快捷键提示 + 清空 + 发送
+                ValueListenableBuilder<String>(
+                  valueListenable: widget.session.draftNotifier,
+                  builder: (context, text, _) {
+                    final count = text.trim().length;
+                    final canSend = !_submitting && count >= widget.minLength;
+                    return Row(
+                      children: [
+                        Text(
+                          context.l10n.topicReader_quickReplyCharCount(count),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: count > 0 && count < widget.minLength
+                                ? theme.colorScheme.error
+                                : theme.colorScheme.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
-                      ),
-                      if (PlatformUtils.isDesktop) ...[
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            context.l10n.topicReader_quickReplyShortcut,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant
-                                  .withValues(alpha: 0.65),
+                        if (PlatformUtils.isDesktop) ...[
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              context.l10n.topicReader_quickReplyShortcut,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant
+                                    .withValues(alpha: 0.65),
+                              ),
+                            ),
+                          ),
+                        ] else
+                          const Spacer(),
+                        if (PlatformUtils.isDesktop) const Spacer(),
+                        if (count > 0 && !_submitting)
+                          TextButton(
+                            onPressed: () => widget.session.clearDraft(),
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                            ),
+                            child: Text(
+                              context.l10n.topicReader_quickReplyDiscard,
+                            ),
+                          ),
+                        const SizedBox(width: 6),
+                        FilledButton.icon(
+                          onPressed: canSend ? _handleSubmit : null,
+                          icon: _submitting
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Symbols.send_rounded, size: 16),
+                          label: Text(context.l10n.topicReader_quickReplySend),
+                          style: FilledButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            shape: RoundedSuperellipseBorder(
+                              borderRadius: context.shapes.borderRadius(9999),
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
                             ),
                           ),
                         ),
-                      ] else
-                        const Spacer(),
-                      if (PlatformUtils.isDesktop) const Spacer(),
-                      if (count > 0 && !_submitting)
-                        TextButton(
-                          onPressed: () => widget.session.clearDraft(),
-                          style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                          ),
-                          child: Text(context.l10n.topicReader_quickReplyDiscard),
-                        ),
-                      const SizedBox(width: 6),
-                      FilledButton.icon(
-                        onPressed: canSend ? _handleSubmit : null,
-                        icon: _submitting
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.send_rounded, size: 16),
-                        label: Text(context.l10n.topicReader_quickReplySend),
-                        style: FilledButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
-                          ),
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ],
+                      ],
+                    );
+                  },
+                ),
+              ],
+            ),
           ),
         ),
       ),

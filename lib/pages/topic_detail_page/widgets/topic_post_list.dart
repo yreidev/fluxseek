@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
@@ -83,6 +84,15 @@ class TopicPostList extends StatefulWidget {
   /// 查看帖子详情回调
   final void Function(Post post)? onShowPostDetail;
 
+  /// 打开纯净阅读模式回调（透传给 TopicDetailHeader）
+  final VoidCallback? onOpenPureReading;
+
+  /// 宽屏停靠编辑器占用的底部高度（动态补齐列表末尾留白）
+  final ValueListenable<double>? extraBottomPaddingListenable;
+
+  /// 宽屏右侧阅读栏避让内边距（避免中等宽屏 900–1120dp 帖子列与阅读栏重叠）
+  final EdgeInsetsGeometry? contentHorizontalPadding;
+
   const TopicPostList({
     super.key,
     required this.detail,
@@ -125,6 +135,9 @@ class TopicPostList extends StatefulWidget {
     this.onExpandHiddenPost,
     this.useReplyDialog = false,
     this.onShowPostDetail,
+    this.onOpenPureReading,
+    this.extraBottomPaddingListenable,
+    this.contentHorizontalPadding,
   });
 
   @override
@@ -428,7 +441,7 @@ class _TopicPostListState extends State<TopicPostList> {
   /// 在大屏上为内容添加宽度约束
   Widget _wrapContent(BuildContext context, Widget child) {
     if (Responsive.isMobile(context)) return child;
-    return Center(
+    final constrained = Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(
           maxWidth: Breakpoints.maxContentWidth,
@@ -436,6 +449,9 @@ class _TopicPostListState extends State<TopicPostList> {
         child: child,
       ),
     );
+    final pad = widget.contentHorizontalPadding;
+    if (pad == null) return constrained;
+    return Padding(padding: pad, child: constrained);
   }
 
   void _buildRenderSegments(List<Post> posts) {
@@ -641,6 +657,7 @@ class _TopicPostListState extends State<TopicPostList> {
                         detail: detail,
                         headerKey: headerKey,
                         onJumpToPost: onJumpToPost,
+                        onOpenPureReading: widget.onOpenPureReading,
                       ),
                     ),
                   ),
@@ -677,6 +694,7 @@ class _TopicPostListState extends State<TopicPostList> {
                             detail: detail,
                             headerKey: headerKey,
                             onJumpToPost: onJumpToPost,
+                            onOpenPureReading: widget.onOpenPureReading,
                           ),
                         ),
                       ),
@@ -711,11 +729,21 @@ class _TopicPostListState extends State<TopicPostList> {
                   itemCount: loadMoreSkeletonCount,
                   wrapContent: _wrapContent,
                 ),
-              SliverPadding(
-                padding: EdgeInsets.only(
-                  bottom: 80 + MediaQuery.paddingOf(context).bottom,
+              if (widget.extraBottomPaddingListenable != null)
+                ValueListenableBuilder<double>(
+                  valueListenable: widget.extraBottomPaddingListenable!,
+                  builder: (context, extra, _) => SliverPadding(
+                    padding: EdgeInsets.only(
+                      bottom: 88 + MediaQuery.paddingOf(context).bottom + extra,
+                    ),
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: EdgeInsets.only(
+                    bottom: 88 + MediaQuery.paddingOf(context).bottom,
+                  ),
                 ),
-              ),
             ],
           ),
         ),
@@ -1077,7 +1105,7 @@ class _GapIndicatorState extends State<_GapIndicator> {
               Padding(
                 padding: const EdgeInsets.only(right: 6),
                 child: Icon(
-                  Icons.unfold_more,
+                  Symbols.unfold_more_rounded,
                   size: 16,
                   color: theme.colorScheme.primary,
                 ),
@@ -1205,7 +1233,11 @@ class _LoadFailedRetry extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.refresh, size: 16, color: theme.colorScheme.primary),
+              Icon(
+                Symbols.refresh_rounded,
+                size: 16,
+                color: theme.colorScheme.primary,
+              ),
               const SizedBox(width: 6),
               Text(
                 S.current.topicDetail_loadFailedTapRetry,

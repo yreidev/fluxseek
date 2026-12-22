@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:material_ui/material_ui.dart';
@@ -881,7 +883,7 @@ class _PureReadingPageState extends State<PureReadingPage> {
                   child: Row(
                     children: [
                       IconButton(
-                        icon: Icon(Icons.arrow_back, color: inkColor),
+                        icon: Icon(Symbols.arrow_back_rounded, color: inkColor),
                         tooltip: context.l10n.common_back,
                         onPressed: () => Navigator.of(context).pop(),
                       ),
@@ -898,12 +900,15 @@ class _PureReadingPageState extends State<PureReadingPage> {
                       ),
                       if (!showSidebar && _headings.isNotEmpty)
                         IconButton(
-                          icon: Icon(Icons.toc_rounded, color: inkColor),
+                          icon: Icon(Symbols.toc_rounded, color: inkColor),
                           tooltip: context.l10n.topicReader_toc,
                           onPressed: _showTocSheet,
                         ),
                       IconButton(
-                        icon: Icon(Icons.text_fields_rounded, color: inkColor),
+                        icon: Icon(
+                          Symbols.text_fields_rounded,
+                          color: inkColor,
+                        ),
                         tooltip: context.l10n.topicReader_typesetting,
                         onPressed: _showTypesettingSheet,
                       ),
@@ -947,13 +952,17 @@ class _PureReadingPageState extends State<PureReadingPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.error_outline, size: 42, color: baseTheme.colorScheme.error),
+            Icon(
+              Symbols.error_rounded,
+              size: 42,
+              color: baseTheme.colorScheme.error,
+            ),
             const SizedBox(height: 12),
             Text(_error ?? context.l10n.common_noContent, style: TextStyle(color: inkColor)),
             const SizedBox(height: 12),
             FilledButton.icon(
               onPressed: _fetchFirstPost,
-              icon: const Icon(Icons.refresh),
+              icon: const Icon(Symbols.refresh_rounded),
               label: Text(context.l10n.common_retry),
             ),
           ],
@@ -999,12 +1008,13 @@ class _PureReadingPageState extends State<PureReadingPage> {
                       horizontal: 8,
                       vertical: 2,
                     ),
-                    decoration: BoxDecoration(
-                      color: baseTheme.colorScheme.primaryContainer.withValues(
-                        alpha: 0.55,
+                      decoration: ShapeDecoration(
+                        color: baseTheme.colorScheme.primaryContainer
+                            .withValues(alpha: 0.55),
+                        shape: RoundedSuperellipseBorder(
+                          borderRadius: context.shapes.borderRadius(6),
+                        ),
                       ),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
                     child: Text(
                       context.l10n.topicReader_originalPost,
                       style: baseTheme.textTheme.labelSmall?.copyWith(
@@ -1031,7 +1041,7 @@ class _PureReadingPageState extends State<PureReadingPage> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          Icons.schedule_rounded,
+                          Symbols.schedule_rounded,
                           size: 13,
                           color: mutedColor,
                         ),

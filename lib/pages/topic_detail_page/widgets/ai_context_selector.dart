@@ -1,6 +1,7 @@
 import 'package:ai_model_manager/ai_model_manager.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
-import '../../../widgets/common/dismissible_popup_menu.dart';
 import '../../../l10n/s.dart';
 
 /// 上下文范围选择器
@@ -28,7 +29,7 @@ class AiContextSelector extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              Icons.article_outlined,
+              Symbols.article_rounded,
               size: 16,
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -40,7 +41,7 @@ class AiContextSelector extends StatelessWidget {
               ),
             ),
             Icon(
-              Icons.arrow_drop_down,
+              Symbols.arrow_drop_down_rounded,
               size: 18,
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -53,7 +54,11 @@ class AiContextSelector extends StatelessWidget {
           child: Row(
             children: [
               if (scope == currentScope)
-                Icon(Icons.check, size: 18, color: theme.colorScheme.primary)
+                Icon(
+                  Symbols.check_rounded,
+                  size: 18,
+                  color: context.emphasis.selected,
+                )
               else
                 const SizedBox(width: 18),
               const SizedBox(width: 8),

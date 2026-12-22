@@ -1,3 +1,5 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../l10n/s.dart';
 import '../../models/topic.dart';
@@ -21,8 +23,7 @@ class PostLinks extends StatefulWidget {
   State<PostLinks> createState() => _PostLinksState();
 }
 
-class _PostLinksState extends State<PostLinks>
-    with SingleTickerProviderStateMixin {
+class _PostLinksState extends State<PostLinks> {
   late bool _expanded = widget.defaultExpanded;
   bool _showAll = false; // 链接列表内部的"查看更多"
 
@@ -75,7 +76,7 @@ class _PostLinksState extends State<PostLinks>
     final topicInfo = NodeSeekUrlParser.parseTopic(link.url);
     if (topicInfo != null) {
       Navigator.of(context).push(
-        MaterialPageRoute(
+        InteractionPageRoute(
           builder: (_) => TopicDetailPage(
             topicId: topicInfo.topicId,
             initialTitle: link.title,
@@ -91,39 +92,46 @@ class _PostLinksState extends State<PostLinks>
     if (links.isEmpty) return const SizedBox.shrink();
 
     final theme = Theme.of(context);
+    final accent = context.emphasis.accent;
+    final outerRadius = context.shapes.radius(12);
 
     return Container(
       margin: const EdgeInsets.only(top: 16),
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: theme.colorScheme.surfaceContainerLow.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.all(outerRadius),
+          side: BorderSide(
+            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
+          ),
         ),
       ),
+      clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // 可点击的标题栏
           InkWell(
             onTap: () => setState(() => _expanded = !_expanded),
-            borderRadius: _expanded
-                ? const BorderRadius.only(
-                    topLeft: Radius.circular(12),
-                    topRight: Radius.circular(12),
-                  )
-                : BorderRadius.circular(12),
+            customBorder: RoundedSuperellipseBorder(
+              borderRadius: _expanded
+                  ? BorderRadius.only(
+                      topLeft: outerRadius,
+                      topRight: outerRadius,
+                    )
+                  : BorderRadius.all(outerRadius),
+            ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               child: Row(
                 children: [
-                  Icon(Icons.link, size: 16, color: theme.colorScheme.primary),
+                  Icon(Symbols.link_rounded, size: 16, color: accent),
                   const SizedBox(width: 8),
                   Text(
                     context.l10n.post_relatedLinks,
                     style: theme.textTheme.labelMedium?.copyWith(
-                      color: theme.colorScheme.primary,
-                      fontWeight: FontWeight.bold,
+                      color: accent,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                   const SizedBox(width: 6),
@@ -132,17 +140,19 @@ class _PostLinksState extends State<PostLinks>
                       horizontal: 6,
                       vertical: 1,
                     ),
-                    decoration: BoxDecoration(
+                    decoration: ShapeDecoration(
                       color: theme.colorScheme.primaryContainer.withValues(
                         alpha: 0.5,
                       ),
-                      borderRadius: BorderRadius.circular(8),
+                      shape: RoundedSuperellipseBorder(
+                        borderRadius: context.shapes.borderRadius(8),
+                      ),
                     ),
                     child: Text(
                       '${links.length}',
                       style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.primary,
-                        fontWeight: FontWeight.bold,
+                        color: accent,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
@@ -151,7 +161,7 @@ class _PostLinksState extends State<PostLinks>
                     turns: _expanded ? 0.5 : 0,
                     duration: const Duration(milliseconds: 200),
                     child: Icon(
-                      Icons.expand_more,
+                      Symbols.expand_more_rounded,
                       size: 20,
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -161,62 +171,65 @@ class _PostLinksState extends State<PostLinks>
             ),
           ),
           // 展开的链接列表
-          AnimatedCrossFade(
-            firstChild: const SizedBox(width: double.infinity, height: 0),
-            secondChild: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Divider(
-                  height: 1,
-                  thickness: 0.5,
-                  color: theme.colorScheme.outlineVariant.withValues(
-                    alpha: 0.3,
-                  ),
-                ),
-                ..._displayedLinks.map((link) => _buildLinkItem(link, theme)),
-                if (_canShowMore)
-                  InkWell(
-                    onTap: () => setState(() => _showAll = true),
-                    borderRadius: const BorderRadius.only(
-                      bottomLeft: Radius.circular(12),
-                      bottomRight: Radius.circular(12),
-                    ),
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.more_horiz,
-                            size: 16,
-                            color: theme.colorScheme.primary,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            context.l10n.post_moreLinks(_remainingCount),
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: theme.colorScheme.primary,
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeInOut,
+            alignment: Alignment.topCenter,
+            child: _expanded
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Divider(
+                        height: 1,
+                        thickness: 0.5,
+                        color: theme.colorScheme.outlineVariant.withValues(
+                          alpha: 0.3,
+                        ),
+                      ),
+                      ..._displayedLinks.map(
+                        (link) => _buildLinkItem(context, link, theme),
+                      ),
+                      if (_canShowMore)
+                        InkWell(
+                          onTap: () => setState(() => _showAll = true),
+                          customBorder: RoundedSuperellipseBorder(
+                            borderRadius: BorderRadius.only(
+                              bottomLeft: outerRadius,
+                              bottomRight: outerRadius,
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            crossFadeState: _expanded
-                ? CrossFadeState.showSecond
-                : CrossFadeState.showFirst,
-            duration: const Duration(milliseconds: 200),
-            sizeCurve: Curves.easeInOut,
+                          child: Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Symbols.more_horiz_rounded,
+                                  size: 16,
+                                  color: accent,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  context.l10n.post_moreLinks(_remainingCount),
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    color: accent,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  )
+                : const SizedBox(width: double.infinity, height: 0),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildLinkItem(LinkCount link, ThemeData theme) {
+  Widget _buildLinkItem(BuildContext context, LinkCount link, ThemeData theme) {
     return InkWell(
       onTap: () => _onLinkTap(link),
       child: Padding(
@@ -224,7 +237,7 @@ class _PostLinksState extends State<PostLinks>
         child: Row(
           children: [
             Icon(
-              Icons.subdirectory_arrow_right,
+              Symbols.subdirectory_arrow_right_rounded,
               size: 16,
               color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
             ),
@@ -233,7 +246,7 @@ class _PostLinksState extends State<PostLinks>
               child: Text(
                 link.title ?? link.url,
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.primary,
+                  color: context.emphasis.accent,
                 ),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
@@ -243,9 +256,11 @@ class _PostLinksState extends State<PostLinks>
               const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
+                decoration: ShapeDecoration(
                   color: theme.colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(8),
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: context.shapes.borderRadius(8),
+                  ),
                 ),
                 child: Text(
                   _formatClicks(link.clicks),
@@ -258,7 +273,7 @@ class _PostLinksState extends State<PostLinks>
             ],
             const SizedBox(width: 4),
             Icon(
-              Icons.arrow_outward,
+              Symbols.arrow_outward_rounded,
               size: 14,
               color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
             ),

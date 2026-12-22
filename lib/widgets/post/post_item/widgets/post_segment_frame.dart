@@ -1,4 +1,6 @@
+import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
+
 import '../../../../l10n/s.dart';
 import '../../../../models/topic.dart';
 
@@ -33,121 +35,133 @@ class PostSegmentFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final targetColor = buildPostTargetColor(theme, post, highlight);
+    final targetColor = buildPostTargetColor(
+      theme,
+      post,
+      highlight,
+      backgroundColor: PageBackgroundScope.contentColor(
+        context,
+        theme.colorScheme.surface,
+      ),
+    );
     final borderColor = theme.colorScheme.outlineVariant.withValues(alpha: 0.5);
+    // 正文透明时，日期标签仍需遮住穿过标签区域的楼层分隔线。
+    final separatorColor = PageBackgroundScope.isActive(context)
+        ? Color.alphaBlend(targetColor, theme.colorScheme.surface)
+        : targetColor;
+    final dimmed = post.isDeleted || post.hidden;
 
-    return RepaintBoundary(
-      child: Opacity(
-        opacity: post.isDeleted || post.hidden ? 0.6 : 1.0,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            Container(
-              constraints: constraints,
-              decoration: BoxDecoration(
-                color: targetColor,
-                border: Border(
-                  bottom: showBottomBorder
-                      ? BorderSide(color: borderColor, width: 0.5)
-                      : BorderSide.none,
-                ),
-              ),
-              child: Stack(
-                clipBehavior: Clip.none,
+    final Widget body = Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Container(
+          constraints: constraints,
+          decoration: BoxDecoration(
+            color: targetColor,
+            border: Border(
+              bottom: showBottomBorder
+                  ? BorderSide(color: borderColor, width: 0.5)
+                  : BorderSide.none,
+            ),
+          ),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (showDivider)
-                        SelectionContainer.disabled(
-                          child: Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.symmetric(
-                              vertical: 6,
-                              horizontal: 12,
-                            ),
-                            color: theme.colorScheme.primaryContainer
-                                .withValues(alpha: 0.3),
-                            child: Text(
-                              context.l10n.post_lastReadHere,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.primary,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ),
+                  if (showDivider)
+                    SelectionContainer.disabled(
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 6,
+                          horizontal: 12,
                         ),
-                      child,
-                    ],
-                  ),
-                  if (showTopDateSeparator && topDateSeparatorLabel != null)
-                    Positioned(
-                      top: 0,
-                      left: 0,
-                      right: 0,
-                      child: FractionalTranslation(
-                        translation: const Offset(0, -0.5),
-                        child: Center(
-                          child: SelectionContainer.disabled(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 1,
-                              ),
-                              color: targetColor,
-                              child: Text(
-                                topDateSeparatorLabel!,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant
-                                      .withValues(alpha: 0.6),
-                                  fontSize: 11,
-                                ),
-                              ),
-                            ),
+                        color: theme.colorScheme.primaryContainer.withValues(
+                          alpha: 0.3,
+                        ),
+                        child: Text(
+                          context.l10n.post_lastReadHere,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.primary,
+                            fontWeight: FontWeight.w500,
                           ),
                         ),
                       ),
                     ),
-                  if (showBottomDateSeparator &&
-                      bottomDateSeparatorLabel != null)
-                    Positioned(
-                      bottom: 0,
-                      left: 0,
-                      right: 0,
-                      child: FractionalTranslation(
-                        translation: const Offset(0, 0.5),
-                        child: Center(
-                          child: SelectionContainer.disabled(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 1,
-                              ),
-                              color: targetColor,
-                              child: Text(
-                                bottomDateSeparatorLabel!,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant
-                                      .withValues(alpha: 0.6),
-                                  fontSize: 11,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                  child,
                 ],
               ),
-            ),
-            if (selected)
-              _PostSelectionIndicator(
-                color: buildPostSelectionIndicatorColor(theme),
-              ),
-          ],
+              if (showTopDateSeparator && topDateSeparatorLabel != null)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: FractionalTranslation(
+                    translation: const Offset(0, -0.5),
+                    child: Center(
+                      child: SelectionContainer.disabled(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 1,
+                          ),
+                          color: separatorColor,
+                          child: Text(
+                            topDateSeparatorLabel!,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant
+                                  .withValues(alpha: 0.6),
+                              fontSize: 11,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (showBottomDateSeparator && bottomDateSeparatorLabel != null)
+                Positioned(
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
+                  child: FractionalTranslation(
+                    translation: const Offset(0, 0.5),
+                    child: Center(
+                      child: SelectionContainer.disabled(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 1,
+                          ),
+                          color: separatorColor,
+                          child: Text(
+                            bottomDateSeparatorLabel!,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant
+                                  .withValues(alpha: 0.6),
+                              fontSize: 11,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
-      ),
+        if (selected)
+          _PostSelectionIndicator(
+            color: buildPostSelectionIndicatorColor(theme),
+          ),
+      ],
+    );
+
+    return RepaintBoundary(
+      child: dimmed ? Opacity(opacity: 0.6, child: body) : body,
     );
   }
 }
@@ -173,18 +187,23 @@ class _PostSelectionIndicator extends StatelessWidget {
   }
 }
 
-Color buildPostTargetColor(ThemeData theme, Post post, bool highlight) {
-  final backgroundColor = theme.colorScheme.surface;
+Color buildPostTargetColor(
+  ThemeData theme,
+  Post post,
+  bool highlight, {
+  Color? backgroundColor,
+}) {
+  final baseColor = backgroundColor ?? theme.colorScheme.surface;
   final highlightColor = theme.colorScheme.primaryContainer.withValues(
     alpha: 0.3,
   );
   return highlight
-      ? Color.alphaBlend(highlightColor, backgroundColor)
+      ? Color.alphaBlend(highlightColor, baseColor)
       : post.isDeleted
       ? theme.colorScheme.errorContainer.withValues(alpha: 0.15)
       : post.hidden
       ? theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3)
-      : backgroundColor;
+      : baseColor;
 }
 
 Color buildPostSelectionIndicatorColor(ThemeData theme) {

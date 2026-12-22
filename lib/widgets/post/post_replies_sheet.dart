@@ -1,3 +1,5 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show SelectedContent;
@@ -32,8 +34,8 @@ void showPostRepliesSheet({
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+    shape: RoundedSuperellipseBorder(
+      borderRadius: BorderRadius.vertical(top: context.shapes.radius(20)),
     ),
     builder: (context) => _PostRepliesSheetContent(
       post: post,
@@ -308,9 +310,11 @@ class _PostRepliesSheetContentState
       child: Container(
         width: 36,
         height: 4,
-        decoration: BoxDecoration(
+        decoration: ShapeDecoration(
           color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
-          borderRadius: BorderRadius.circular(2),
+          shape: RoundedSuperellipseBorder(
+            borderRadius: context.shapes.borderRadius(2),
+          ),
         ),
       ),
     );
@@ -324,12 +328,12 @@ class _PostRepliesSheetContentState
           Text(
             '#${widget.post.postNumber} ${context.l10n.post_detail}',
             style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.bold,
+              fontWeight: FontWeight.w600,
             ),
           ),
           const Spacer(),
           IconButton(
-            icon: const Icon(Icons.close, size: 20),
+            icon: const Icon(Symbols.close_rounded, size: 20),
             onPressed: () => Navigator.of(context).pop(),
             visualDensity: VisualDensity.compact,
           ),
@@ -437,11 +441,13 @@ class _PostRepliesSheetContentState
       duration: const Duration(milliseconds: 300),
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(vertical: 8),
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: isHighlighted
             ? theme.colorScheme.primaryContainer.withValues(alpha: 0.3)
             : theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(12),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: context.shapes.borderRadius(12),
+        ),
       ),
       child: _buildPostContent(post),
     );
@@ -560,7 +566,7 @@ class _PostRepliesSheetContentState
                   height: 12,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Icon(Icons.expand_more, size: 16),
+              : const Icon(Symbols.expand_more_rounded, size: 16),
           label: Text(S.current.post_loadMoreReplies),
           style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
         ),

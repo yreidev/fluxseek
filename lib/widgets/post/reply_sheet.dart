@@ -1,22 +1,24 @@
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-
-import '../markdown_editor/markdown_editor.dart';
-import '../../models/topic.dart';
-import '../../models/draft.dart';
-import '../../services/nodeseek/node_seek_client.dart';
-import '../../services/emoji_handler.dart';
-import '../../services/draft_controller.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:dio/dio.dart';
-import '../../services/app_error_handler.dart';
-import '../../services/network/exceptions/api_exception.dart';
-import '../../services/toast_service.dart';
-import '../../services/preloaded_data_service.dart';
-import '../common/smart_avatar.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
 import '../../l10n/s.dart';
-import '../../utils/dialog_utils.dart';
+import '../../models/draft.dart';
+import '../../models/topic.dart';
 import '../../providers/shortcut_provider.dart';
+import '../../services/app_error_handler.dart';
+import '../../services/draft_controller.dart';
+import '../../services/emoji_handler.dart';
+import '../../services/network/exceptions/api_exception.dart';
+import '../../services/nodeseek/node_seek_client.dart';
+import '../../services/preloaded_data_service.dart';
+import '../../services/toast_service.dart';
+import '../../utils/dialog_utils.dart';
 import '../common/loading_spinner.dart';
+import '../common/smart_avatar.dart';
+import '../markdown_editor/markdown_editor.dart';
 
 /// 显示回复底部弹框
 /// [topicId] 话题 ID (回复话题/帖子时必需)
@@ -83,6 +85,15 @@ Future<Post?> showEditSheet({
   return result;
 }
 
+/// 停靠形态下宿主对编辑器的操作（经 GlobalKey 取 state）
+abstract interface class ReplyComposerHandle {
+  /// 正文是否有内容
+  bool get hasContent;
+
+  /// 取出当前完整正文并让出草稿；[deleteDraft] 为 true 时删除当前回复对象草稿。
+  Future<String?> detachContent({required bool deleteDraft});
+}
+
 class ReplySheet extends ConsumerStatefulWidget {
   final int? topicId;
   final int? categoryId;
@@ -91,8 +102,14 @@ class ReplySheet extends ConsumerStatefulWidget {
   final Post? editPost; // 编辑模式：要编辑的帖子
   final Future<Draft?>? preloadedDraftFuture; // 预加载的草稿
   final String? initialContent; // 预填内容（划词引用时使用）
+
+  /// [initialContent] 是否为完整正文（不与已存草稿拼接）
+  final bool initialContentIsComplete;
   final String? initialTitle; // 预填标题（私信模式时使用）
   final bool isPrivateMessageTopic; // 当前话题是否为私信话题
+
+  /// 停靠形态（宽屏帖子列底部的非模态编辑器）：非 null 时关闭/发送通过它交还宿主
+  final ValueChanged<Post?>? onDockedClose;
 
   const ReplySheet({
     super.key,
@@ -103,15 +120,18 @@ class ReplySheet extends ConsumerStatefulWidget {
     this.editPost,
     this.preloadedDraftFuture,
     this.initialContent,
+    this.initialContentIsComplete = false,
     this.initialTitle,
     this.isPrivateMessageTopic = false,
+    this.onDockedClose,
   });
 
   @override
   ConsumerState<ReplySheet> createState() => _ReplySheetState();
 }
 
-class _ReplySheetState extends ConsumerState<ReplySheet> {
+class _ReplySheetState extends ConsumerState<ReplySheet>
+    implements ReplyComposerHandle {
   final _titleController = TextEditingController();
   final _contentController = TextEditingController();
   final _contentFocusNode = FocusNode();
@@ -119,6 +139,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet> {
 
   bool _isSubmitting = false;
   bool _submitted = false; // 提交成功标志，防止 dispose 重新保存草稿
+  bool _detached = false; // 停靠编辑器迁出正文后跳过 dispose 草稿回写
   bool _showEmojiPanel = false;
   bool _isLoadingRaw = false; // 编辑模式：加载原始内容中
   bool _isLoadingDraft = false; // 加载草稿中
@@ -129,12 +150,35 @@ class _ReplySheetState extends ConsumerState<ReplySheet> {
   // 草稿控制器（仅在回复话题或创建私信时使用，编辑模式不使用）
   DraftController? _draftController;
 
+  bool get _docked => widget.onDockedClose != null;
   bool get _isPrivateMessage => widget.targetUsername != null;
 
   /// 是否在私信话题中（创建新私信 或 回复已有私信话题）
   bool get _isInPrivateMessageContext =>
       _isPrivateMessage || widget.isPrivateMessageTopic;
   bool get _isEditMode => widget.editPost != null;
+
+  void _finish([Post? result]) {
+    final onDockedClose = widget.onDockedClose;
+    if (onDockedClose != null) {
+      onDockedClose(result);
+    } else {
+      Navigator.of(context).pop(result);
+    }
+  }
+
+  @override
+  bool get hasContent => _contentController.text.trim().isNotEmpty;
+
+  @override
+  Future<String?> detachContent({required bool deleteDraft}) async {
+    _detached = true;
+    final text = _contentController.text;
+    if (deleteDraft) {
+      await _draftController?.deleteDraft();
+    }
+    return text;
+  }
 
   @override
   void initState() {
@@ -191,7 +235,9 @@ class _ReplySheetState extends ConsumerState<ReplySheet> {
     }
 
     _draftController = DraftController(draftKey: draftKey);
-    _loadExistingDraft();
+    if (!widget.initialContentIsComplete) {
+      _loadExistingDraft();
+    }
   }
 
   /// 加载现有草稿
@@ -246,7 +292,8 @@ class _ReplySheetState extends ConsumerState<ReplySheet> {
 
     if (confirm == true && mounted) {
       await _draftController?.deleteDraft();
-      if (mounted) Navigator.of(context).pop();
+      _submitted = true;
+      if (mounted) _finish();
     }
   }
 
@@ -317,8 +364,8 @@ class _ReplySheetState extends ConsumerState<ReplySheet> {
     _contentController.removeListener(_onContentChanged);
     _titleController.removeListener(_onContentChanged);
 
-    // 关闭时处理草稿：已提交则跳过，有内容则保存，无内容则删除
-    if (_draftController != null && !_submitted) {
+    // 关闭时处理草稿：已提交或已迁出则跳过，有内容则保存，无内容则删除
+    if (_draftController != null && !_submitted && !_detached) {
       final hasContent =
           _contentController.text.trim().isNotEmpty ||
           (_isPrivateMessage && _titleController.text.trim().isNotEmpty);
@@ -396,7 +443,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet> {
           raw: content,
         );
         if (!mounted) return;
-        Navigator.of(context).pop(updatedPost);
+        _finish(updatedPost);
       } else if (_isPrivateMessage) {
         await NodeSeekClient().createPrivateMessage(
           targetUsernames: [widget.targetUsername!],
@@ -407,7 +454,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet> {
         await _draftController?.deleteDraft();
         _submitted = true;
         if (!mounted) return;
-        Navigator.of(context).pop(null); // 私信模式不返回 Post
+        _finish(); // 私信模式不返回 Post
       } else {
         // 回复模式：返回创建的 Post 对象
         final newPost = await NodeSeekClient().createReply(
@@ -419,7 +466,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet> {
         await _draftController?.deleteDraft();
         _submitted = true;
         if (!mounted) return;
-        Navigator.of(context).pop(newPost);
+        _finish(newPost);
       }
     } on PostEnqueuedException {
       // 审核场景：删除草稿，提示用户，关闭编辑器
@@ -427,7 +474,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet> {
       _submitted = true;
       if (!mounted) return;
       ToastService.showInfo(S.current.post_pendingReview);
-      Navigator.of(context).pop();
+      _finish();
     } on DioException catch (_) {
       // 网络错误已由 ErrorInterceptor 处理
     } catch (e, s) {
@@ -455,19 +502,19 @@ class _ReplySheetState extends ConsumerState<ReplySheet> {
         );
       case DraftSaveStatus.saved:
         return Icon(
-          Icons.cloud_done_outlined,
+          Symbols.cloud_done_rounded,
           size: 16,
           color: theme.colorScheme.outline,
         );
       case DraftSaveStatus.localOnly:
         return Icon(
-          Icons.phone_android_outlined,
+          Symbols.phone_android_rounded,
           size: 16,
           color: theme.colorScheme.outline,
         );
       case DraftSaveStatus.error:
         return Icon(
-          Icons.cloud_off_outlined,
+          Symbols.cloud_off_rounded,
           size: 16,
           color: theme.colorScheme.error,
         );
@@ -477,8 +524,251 @@ class _ReplySheetState extends ConsumerState<ReplySheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final topShape = RoundedSuperellipseBorder(
+      borderRadius: BorderRadius.vertical(top: context.shapes.radius(18)),
+    );
 
-    // 使用 FractionallySizedBox 固定 0.95 高度
+    final body = Stack(
+      children: [
+        Container(
+          decoration: _docked
+              ? null
+              : ShapeDecoration(
+                  color: theme.colorScheme.surface,
+                  shape: topShape,
+                ),
+          child: Column(
+            children: [
+              // 1. 顶部 Header (固定)
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (!_docked)
+                    // 拖拽手柄
+                    Container(
+                      width: 32,
+                      height: 4,
+                      margin: const EdgeInsets.only(top: 12, bottom: 8),
+                      decoration: ShapeDecoration(
+                        color: theme.colorScheme.outlineVariant,
+                        shape: RoundedSuperellipseBorder(
+                          borderRadius: context.shapes.borderRadius(2),
+                        ),
+                      ),
+                    ),
+
+                  // 标题行
+                  Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: _docked ? 12 : 16,
+                      vertical: _docked ? 4 : 8,
+                    ),
+                    child: Row(
+                      children: [
+                        if (_docked) ...[
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            tooltip: context.l10n.common_close,
+                            onPressed: _isSubmitting ? null : () => _finish(),
+                            icon: const Icon(Symbols.close_rounded, size: 18),
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        // 标题信息
+                        if (_isEditMode) ...[
+                          Icon(
+                            Symbols.edit_rounded,
+                            size: 18,
+                            color: context.emphasis.accent,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              context.l10n.post_editPostTitle(
+                                widget.editPost!.postNumber,
+                              ),
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ] else if (_isPrivateMessage)
+                          Expanded(
+                            child: Text(
+                              context.l10n.post_sendPmTitle(
+                                widget.targetUsername!,
+                              ),
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          )
+                        else if (widget.replyToPost != null) ...[
+                          SmartAvatar(
+                            imageUrl:
+                                widget.replyToPost!.getAvatarUrl().isNotEmpty
+                                ? widget.replyToPost!.getAvatarUrl()
+                                : null,
+                            radius: 14,
+                            fallbackText: widget.replyToPost!.username,
+                            backgroundColor: theme.colorScheme.primaryContainer,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              context.l10n.post_replyToUser(
+                                widget.replyToPost!.username,
+                              ),
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ] else
+                          Text(
+                            context.l10n.post_replyToTopic,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+
+                        if (!_isPrivateMessage &&
+                            !_isEditMode &&
+                            widget.replyToPost == null)
+                          const Spacer(),
+
+                        // 草稿保存状态指示器
+                        if (_draftController != null) ...[
+                          ValueListenableBuilder<DraftSaveStatus>(
+                            valueListenable: _draftController!.statusNotifier,
+                            builder: (context, status, _) {
+                              return _buildDraftStatusIndicator(status, theme);
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          // 舍弃按钮
+                          TextButton(
+                            onPressed: _isSubmitting ? null : _discardDraft,
+                            child: Text(context.l10n.common_discard),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+
+                        // 发送/保存按钮
+                        FilledButton(
+                          onPressed: (_isSubmitting || _isLoadingRaw)
+                              ? null
+                              : _submit,
+                          style: FilledButton.styleFrom(
+                            shape: RoundedSuperellipseBorder(
+                              borderRadius: context.shapes.borderRadius(9999),
+                            ),
+                          ),
+                          child: _isSubmitting
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : Text(
+                                  _isEditMode
+                                      ? context.l10n.common_save
+                                      : context.l10n.common_send,
+                                ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  Divider(
+                    height: 1,
+                    color: theme.colorScheme.outlineVariant.withValues(
+                      alpha: 0.5,
+                    ),
+                  ),
+                ],
+              ),
+
+              // 私信标题输入框（仅私信模式）
+              if (_isPrivateMessage) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: TextField(
+                    controller: _titleController,
+                    decoration: InputDecoration(
+                      hintText: context.l10n.common_title,
+                      border: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                    textInputAction: TextInputAction.next,
+                    onTap: () {
+                      if (_showEmojiPanel) {
+                        _editorKey.currentState?.closeEmojiPanel();
+                        setState(() => _showEmojiPanel = false);
+                      }
+                    },
+                  ),
+                ),
+                Divider(
+                  height: 1,
+                  color: theme.colorScheme.outlineVariant.withValues(
+                    alpha: 0.2,
+                  ),
+                ),
+              ],
+
+              // 2. 编辑器区域 (使用 MarkdownEditor)
+              Expanded(
+                child: MarkdownEditor(
+                  key: _editorKey,
+                  controller: _contentController,
+                  focusNode: _contentFocusNode,
+                  hintText: context.l10n.editor_hintText,
+                  expands: true,
+                  emojiPanelHeight: _emojiPanelHeight,
+                  onEmojiPanelChanged: (show) {
+                    setState(() => _showEmojiPanel = show);
+                  },
+                  mentionDataSource: (term) => NodeSeekClient().searchUsers(
+                    term: term,
+                    topicId: widget.topicId,
+                    categoryId: widget.categoryId,
+                    includeGroups: !_isInPrivateMessageContext,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        // 草稿加载遮罩
+        if (_isLoadingDraft)
+          Positioned.fill(
+            child: Container(
+              decoration: ShapeDecoration(
+                color: theme.colorScheme.surface.withValues(alpha: 0.7),
+                shape: topShape,
+              ),
+              child: const Center(child: LoadingSpinner()),
+            ),
+          ),
+      ],
+    );
+
+    if (_docked) {
+      return Material(
+        type: MaterialType.transparency,
+        child: body,
+      );
+    }
+
+    // 弹层形态：使用 FractionallySizedBox 固定 0.95 高度
     // SafeArea(bottom: false)：顶部安全区域由 SafeArea 处理，
     // 底部安全区域由 ChatBottomPanelContainer 内部管理，避免双重底部间距
     return SafeArea(
@@ -499,228 +789,7 @@ class _ReplySheetState extends ConsumerState<ReplySheet> {
                 setState(() => _showEmojiPanel = false);
               }
             },
-            child: Stack(
-              children: [
-                Container(
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.surface,
-                    borderRadius: const BorderRadius.vertical(
-                      top: Radius.circular(16),
-                    ),
-                  ),
-                  child: Column(
-                    children: [
-                      // 1. 顶部 Header (固定)
-                      Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          // 拖拽手柄
-                          Container(
-                            width: 32,
-                            height: 4,
-                            margin: const EdgeInsets.only(top: 12, bottom: 8),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.outlineVariant,
-                              borderRadius: BorderRadius.circular(2),
-                            ),
-                          ),
-
-                          // 标题行
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 8,
-                            ),
-                            child: Row(
-                              children: [
-                                // 标题信息
-                                if (_isEditMode) ...[
-                                  Icon(
-                                    Icons.edit_outlined,
-                                    size: 18,
-                                    color: theme.colorScheme.primary,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      context.l10n.post_editPostTitle(
-                                        widget.editPost!.postNumber,
-                                      ),
-                                      style: theme.textTheme.titleSmall,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ] else if (_isPrivateMessage)
-                                  Expanded(
-                                    child: Text(
-                                      context.l10n.post_sendPmTitle(
-                                        widget.targetUsername!,
-                                      ),
-                                      style: theme.textTheme.titleSmall,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  )
-                                else if (widget.replyToPost != null) ...[
-                                  SmartAvatar(
-                                    imageUrl:
-                                        widget.replyToPost!
-                                            .getAvatarUrl()
-                                            .isNotEmpty
-                                        ? widget.replyToPost!.getAvatarUrl()
-                                        : null,
-                                    radius: 14,
-                                    fallbackText: widget.replyToPost!.username,
-                                    backgroundColor:
-                                        theme.colorScheme.primaryContainer,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      context.l10n.post_replyToUser(
-                                        widget.replyToPost!.username,
-                                      ),
-                                      style: theme.textTheme.titleSmall,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ] else
-                                  Text(
-                                    context.l10n.post_replyToTopic,
-                                    style: theme.textTheme.titleSmall,
-                                  ),
-
-                                if (!_isPrivateMessage &&
-                                    !_isEditMode &&
-                                    widget.replyToPost == null)
-                                  const Spacer(),
-
-                                // 草稿保存状态指示器
-                                if (_draftController != null) ...[
-                                  ValueListenableBuilder<DraftSaveStatus>(
-                                    valueListenable:
-                                        _draftController!.statusNotifier,
-                                    builder: (context, status, _) {
-                                      return _buildDraftStatusIndicator(
-                                        status,
-                                        theme,
-                                      );
-                                    },
-                                  ),
-                                  const SizedBox(width: 8),
-                                  // 舍弃按钮
-                                  TextButton(
-                                    onPressed: _isSubmitting
-                                        ? null
-                                        : _discardDraft,
-                                    child: Text(context.l10n.common_discard),
-                                  ),
-                                  const SizedBox(width: 8),
-                                ],
-
-                                // 发送/保存按钮
-                                FilledButton(
-                                  onPressed: (_isSubmitting || _isLoadingRaw)
-                                      ? null
-                                      : _submit,
-                                  child: _isSubmitting
-                                      ? const SizedBox(
-                                          width: 20,
-                                          height: 20,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            color: Colors.white,
-                                          ),
-                                        )
-                                      : Text(
-                                          _isEditMode
-                                              ? context.l10n.common_save
-                                              : context.l10n.common_send,
-                                        ),
-                                ),
-                              ],
-                            ),
-                          ),
-
-                          Divider(
-                            height: 1,
-                            color: theme.colorScheme.outlineVariant.withValues(
-                              alpha: 0.5,
-                            ),
-                          ),
-                        ],
-                      ),
-
-                      // 私信标题输入框（仅私信模式）
-                      if (_isPrivateMessage) ...[
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: TextField(
-                            controller: _titleController,
-                            decoration: InputDecoration(
-                              hintText: context.l10n.common_title,
-                              border: InputBorder.none,
-                              contentPadding: const EdgeInsets.symmetric(
-                                vertical: 12,
-                              ),
-                            ),
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                            textInputAction: TextInputAction.next,
-                            onTap: () {
-                              if (_showEmojiPanel) {
-                                _editorKey.currentState?.closeEmojiPanel();
-                                setState(() => _showEmojiPanel = false);
-                              }
-                            },
-                          ),
-                        ),
-                        Divider(
-                          height: 1,
-                          color: theme.colorScheme.outlineVariant.withValues(
-                            alpha: 0.2,
-                          ),
-                        ),
-                      ],
-
-                      // 2. 编辑器区域 (使用 MarkdownEditor)
-                      Expanded(
-                        child: MarkdownEditor(
-                          key: _editorKey,
-                          controller: _contentController,
-                          focusNode: _contentFocusNode,
-                          hintText: context.l10n.editor_hintText,
-                          expands: true,
-                          emojiPanelHeight: _emojiPanelHeight,
-                          onEmojiPanelChanged: (show) {
-                            setState(() => _showEmojiPanel = show);
-                          },
-                          mentionDataSource: (term) =>
-                              NodeSeekClient().searchUsers(
-                                term: term,
-                                topicId: widget.topicId,
-                                categoryId: widget.categoryId,
-                                includeGroups:
-                                    !_isInPrivateMessageContext, // 私信不允许提及群组
-                              ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                // 草稿加载遮罩
-                if (_isLoadingDraft)
-                  Positioned.fill(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surface.withValues(alpha: 0.7),
-                        borderRadius: const BorderRadius.vertical(
-                          top: Radius.circular(16),
-                        ),
-                      ),
-                      child: const Center(child: LoadingSpinner()),
-                    ),
-                  ),
-              ],
-            ),
+            child: body,
           ),
         ),
       ),

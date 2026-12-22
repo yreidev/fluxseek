@@ -1,3 +1,4 @@
+import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../models/topic.dart';
@@ -7,6 +8,7 @@ import '../../content/collapsed_html_content.dart';
 import '../../content/html_content/chunked/chunked_html_content.dart';
 import '../../content/html_content/chunked/html_chunk.dart';
 import '../../content/html_content/image_utils.dart';
+import 'post_typography_scope.dart';
 import 'widgets/post_footer_section/post_footer_section.dart';
 import 'widgets/post_header_section.dart';
 import 'widgets/post_segment_frame.dart';
@@ -113,11 +115,12 @@ class LongPostChunkSegment extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final isModeratorAction = post.postType == 2;
-    final contentTextStyle = theme.textTheme.bodyMedium?.copyWith(
-      height: 1.5,
-      fontSize:
-          (theme.textTheme.bodyMedium?.fontSize ?? 14) *
-          ref.watch(preferencesProvider).contentFontScale,
+    final typography = PostTypographyScope.of(
+      context,
+      fontScale: ref.watch(preferencesProvider).contentFontScale,
+    );
+    final contentTextStyle = typography.applyBodyStyle(
+      theme.textTheme.bodyMedium,
     );
 
     return PostSegmentFrame(
@@ -129,11 +132,13 @@ class LongPostChunkSegment extends ConsumerWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Container(
           decoration: isModeratorAction
-              ? BoxDecoration(
+              ? ShapeDecoration(
                   color: theme.colorScheme.tertiaryContainer.withValues(
                     alpha: 0.2,
                   ),
-                  borderRadius: BorderRadius.circular(8),
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: context.shapes.borderRadius(8),
+                  ),
                 )
               : null,
           padding: isModeratorAction
@@ -144,7 +149,7 @@ class LongPostChunkSegment extends ConsumerWidget {
             textStyle: contentTextStyle,
             onInternalLinkTap: (topicId, topicSlug, postNumber) {
               Navigator.of(context).push(
-                MaterialPageRoute(
+                InteractionPageRoute(
                   builder: (_) => TopicDetailPage(
                     topicId: topicId,
                     initialTitle: topicSlug,

@@ -1,14 +1,17 @@
 import 'dart:math' as math;
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../l10n/s.dart';
 import '../../../models/topic.dart';
+import '../../../theme/theme_style.dart';
 import '../../../utils/dialog_utils.dart';
 import '../../../utils/responsive.dart';
-import '../../../widgets/common/dismissible_popup_menu.dart';
+import 'topic_floating_bar_edge.dart';
 import 'topic_timeline.dart';
 
 /// 话题底栏尺寸契约（列表留白与悬浮定位统一从这里推导）
@@ -18,6 +21,8 @@ class TopicBottomBarMetrics {
   static const double contentHeight = 56.0;
   static const double progressLineHeight = 2.0;
   static const double floatingMargin = 16.0;
+  static const double mobileFloatingMargin = 10.0;
+  static const double mobileBottomMargin = 8.0;
   static const double floatingRadius = 24.0;
   static const double floatingMaxWidth = 760.0;
   static const double gap = 12.0;
@@ -26,12 +31,17 @@ class TopicBottomBarMetrics {
 
   static bool isFloating(BuildContext context) => !Responsive.isMobile(context);
 
+  static RoundedSuperellipseBorder floatingShape(BuildContext context) =>
+      RoundedSuperellipseBorder(
+        borderRadius: context.shapes.borderRadius(floatingRadius),
+      );
+
   static double occupiedHeight(BuildContext context) {
     final bottomPadding = MediaQuery.paddingOf(context).bottom;
     if (isFloating(context)) {
       return contentHeight + floatingMargin + bottomPadding;
     }
-    return contentHeight + bottomPadding;
+    return contentHeight + mobileBottomMargin + bottomPadding;
   }
 
   static double collapsedBase(BuildContext context) {
@@ -67,14 +77,14 @@ class TopicBottomBarPrefs {
   }
 }
 
-/// 话题详情页底部操作栏（严格适配 NodeSeek 1-based 楼层与分页模型）
+/// 话题详情页底部玻璃悬浮操作栏（严格适配 NodeSeek 1-based 楼层与分页模型）
 ///
 /// 特性：
-/// - 顶边已读/未读进度条（以及隐藏态底边细进度线）
+/// - `GlassSurface(recipe: GlassRecipe.toolbar)` + 超椭圆悬浮胶囊轮廓
+/// - `TopicFloatingBarEdge` 沿超椭圆顶肩平滑弯曲的阅读进度描边（含上次阅读标记点）
 /// - 横向拖动楼层选择器（含目标楼层预览摘要与页码）
 /// - 离开顶部时显示回到顶部按钮
-/// - 宽屏悬浮胶囊形态 / 移动端贴底栏形态
-/// - 内联快捷回复入口（含草稿指示）
+/// - 内联快捷回复入口（含草稿指示）、目录入口（有标题时展示）、筛选与更多菜单
 /// - 可选"下滑自动隐藏底栏"开关（持久化至 SharedPreferences）
 class TopicBottomBar extends StatefulWidget {
   final int currentFloor;
@@ -107,6 +117,8 @@ class TopicBottomBar extends StatefulWidget {
   final VoidCallback? onShowTopLevelReplies;
   final VoidCallback? onCancelFilter;
   final bool isPrivateMessage;
+  final bool hasToc;
+  final VoidCallback? onOpenToc;
 
   const TopicBottomBar({
     super.key,
@@ -140,6 +152,8 @@ class TopicBottomBar extends StatefulWidget {
     this.onShowAuthorOnly,
     this.onShowTopLevelReplies,
     this.onCancelFilter,
+    this.hasToc = false,
+    this.onOpenToc,
   });
 
   bool get _hasActiveFilter =>
@@ -158,8 +172,22 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
   _CounterCacheKey? _cachedCounterKey;
   double _cachedCounterWidth = 56.0;
 
+  // 悬浮胶囊顶肩弧长缓存，仅在尺寸或形状变化时重算
+  (Size, RoundedSuperellipseBorder)? _cachedEdgeKey;
+  TopicFloatingBarEdge? _cachedEdge;
+
   int get _safeTotal => math.max(1, widget.totalFloors);
-  int get _displayFloor => (_scrubFloor ?? widget.currentFloor).clamp(1, _safeTotal);
+  int get _displayFloor =>
+      (_scrubFloor ?? widget.currentFloor).clamp(1, _safeTotal);
+
+  TopicFloatingBarEdge _edgeFor(Size size, RoundedSuperellipseBorder shape) {
+    final key = (size, shape);
+    if (_cachedEdgeKey == key && _cachedEdge != null) {
+      return _cachedEdge!;
+    }
+    _cachedEdgeKey = key;
+    return _cachedEdge = TopicFloatingBarEdge(size, shape);
+  }
 
   double _measureCounterWidth(BuildContext context, ThemeData theme) {
     final scaler = MediaQuery.textScalerOf(context);
@@ -233,6 +261,13 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
     final theme = Theme.of(context);
     final floating = TopicBottomBarMetrics.isFloating(context);
     final bottomPadding = MediaQuery.paddingOf(context).bottom;
+    final pillShape = TopicBottomBarMetrics.floatingShape(context);
+    final horizontalMargin = floating
+        ? TopicBottomBarMetrics.floatingMargin
+        : TopicBottomBarMetrics.mobileFloatingMargin;
+    final bottomMargin = floating
+        ? TopicBottomBarMetrics.floatingMargin
+        : TopicBottomBarMetrics.mobileBottomMargin;
     final progress = _safeTotal > 1
         ? TopicTimelineMath.floorToFraction(_displayFloor, _safeTotal)
         : 1.0;
@@ -247,6 +282,11 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
     final preview = _scrubFloor != null
         ? TopicTimelineMath.previewForFloor(_scrubFloor!, widget.loadedPosts)
         : null;
+    final accent = _scrubFloor != null
+        ? theme.colorScheme.tertiary
+        : context.emphasis.selected;
+    final trackColor = theme.colorScheme.outlineVariant.withValues(alpha: 0.45);
+    final elevation = context.themeStyle.shadows ? (floating ? 4.0 : 3.0) : 0.0;
 
     return Stack(
       clipBehavior: Clip.none,
@@ -256,26 +296,22 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
         if (preview != null)
           Positioned(
             bottom:
-                (floating
-                    ? TopicBottomBarMetrics.contentHeight +
-                          TopicBottomBarMetrics.floatingMargin +
-                          bottomPadding
-                    : TopicBottomBarMetrics.contentHeight + bottomPadding) +
+                TopicBottomBarMetrics.contentHeight +
+                bottomMargin +
+                bottomPadding +
                 10,
             child: IgnorePointer(
               child: TopicFloorPreviewCard(preview: preview),
             ),
           ),
-        // 主底栏
+        // 主底栏：全屏统一超椭圆柔光玻璃胶囊 + 顶肩弯曲进度线
         Padding(
-          padding: floating
-              ? EdgeInsets.fromLTRB(
-                  TopicBottomBarMetrics.floatingMargin,
-                  0,
-                  TopicBottomBarMetrics.floatingMargin,
-                  TopicBottomBarMetrics.floatingMargin + bottomPadding,
-                )
-              : EdgeInsets.zero,
+          padding: EdgeInsets.fromLTRB(
+            horizontalMargin,
+            0,
+            horizontalMargin,
+            bottomMargin + bottomPadding,
+          ),
           child: ConstrainedBox(
             constraints: BoxConstraints(
               maxWidth: floating
@@ -288,6 +324,8 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
                     ? constraints.maxWidth
                     : MediaQuery.sizeOf(context).width;
                 final isCompact = barWidth < 380;
+                const barHeight = TopicBottomBarMetrics.contentHeight;
+                final edge = _edgeFor(Size(barWidth, barHeight), pillShape);
 
                 return GestureDetector(
                   behavior: HitTestBehavior.translucent,
@@ -296,116 +334,116 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
                   onHorizontalDragEnd: _onScrubEnd,
                   onHorizontalDragCancel: _onScrubCancel,
                   child: Material(
-                    color: theme.colorScheme.surface.withValues(
-                      alpha: floating ? 0.94 : 0.98,
-                    ),
-                    elevation: floating ? 6 : 2,
+                    type: MaterialType.transparency,
+                    elevation: elevation,
                     shadowColor: Colors.black26,
-                    shape: floating
-                        ? RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(
-                              TopicBottomBarMetrics.floatingRadius,
-                            ),
-                            side: BorderSide(
-                              color: theme.colorScheme.outlineVariant
-                                  .withValues(alpha: 0.45),
-                            ),
-                          )
-                        : Border(
-                            top: BorderSide(
-                              color: theme.colorScheme.outlineVariant
-                                  .withValues(alpha: 0.35),
-                              width: 0.5,
-                            ),
-                          ),
+                    shape: pillShape,
                     clipBehavior: Clip.antiAlias,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // 顶边已读/未读细进度条
-                        SizedBox(
-                          height: TopicBottomBarMetrics.progressLineHeight,
-                          width: double.infinity,
-                          child: _TopProgressHairline(
-                            progress: progress,
-                            lastReadProgress: lastReadProgress,
-                            activeColor: _scrubFloor != null
-                                ? theme.colorScheme.tertiary
-                                : theme.colorScheme.primary,
-                            trackColor: theme.colorScheme.surfaceContainerHighest,
-                            markerColor: theme.colorScheme.tertiary,
-                          ),
-                        ),
-                        // 内容行
-                        Container(
-                          height: floating
-                              ? TopicBottomBarMetrics.contentHeight
-                              : TopicBottomBarMetrics.contentHeight +
-                                    bottomPadding,
-                          padding: EdgeInsets.only(
-                            left: 6,
-                            right: 6,
-                            bottom: floating ? 0 : bottomPadding,
-                          ),
-                          child: Row(
-                            children: [
-                              // 回到顶部（仅离开顶部时展示）
-                              AnimatedSize(
-                                duration: TopicBottomBarMetrics.motionDuration,
-                                curve: TopicBottomBarMetrics.motionCurve,
-                                child: widget.showScrollToTop
-                                    ? IconButton(
-                                        visualDensity: VisualDensity.compact,
-                                        onPressed: widget.onScrollToTop,
-                                        icon: const Icon(
-                                          Icons.vertical_align_top_rounded,
-                                          size: 20,
-                                        ),
-                                        tooltip:
-                                            context.l10n.topicDetail_scrollToTop,
-                                      )
-                                    : const SizedBox.shrink(),
+                    child: GlassSurface(
+                      recipe: GlassRecipe.toolbar,
+                      shape: pillShape,
+                      child: SizedBox(
+                        height: barHeight,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            // 内容行
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
                               ),
-                              // 快捷回复胶囊（主操作）
-                              if (widget.onQuickReplyTap != null)
-                                Expanded(
-                                  child: _buildReplyCapsule(
+                              child: Row(
+                                children: [
+                                  // 回到顶部（仅离开顶部时展示）
+                                  AnimatedSize(
+                                    duration:
+                                        TopicBottomBarMetrics.motionDuration,
+                                    curve: TopicBottomBarMetrics.motionCurve,
+                                    child: widget.showScrollToTop
+                                        ? IconButton(
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            onPressed: widget.onScrollToTop,
+                                            icon: const Icon(
+                                              Symbols.vertical_align_top_rounded,
+                                              size: 20,
+                                            ),
+                                            tooltip: context
+                                                .l10n
+                                                .topicDetail_scrollToTop,
+                                          )
+                                        : const SizedBox.shrink(),
+                                  ),
+                                  // 快捷回复胶囊（主操作）
+                                  if (widget.onQuickReplyTap != null)
+                                    Expanded(
+                                      child: _buildReplyCapsule(
+                                        context,
+                                        theme,
+                                        compact: isCompact,
+                                      ),
+                                    )
+                                  else
+                                    const Spacer(),
+                                  const SizedBox(width: 6),
+                                  // 楼层与分页计数器（点击打开时间线，左右拖可切楼层）
+                                  _buildFloorPill(
                                     context,
                                     theme,
                                     compact: isCompact,
                                   ),
-                                )
-                              else
-                                const Spacer(),
-                              const SizedBox(width: 6),
-                              // 楼层与分页计数器（点击打开时间线，左右拖可切楼层）
-                              _buildFloorPill(
-                                context,
-                                theme,
-                                compact: isCompact,
+                                  // 目录按钮（首帖含多级标题时展示）
+                                  if (widget.hasToc && widget.onOpenToc != null)
+                                    IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: widget.onOpenToc,
+                                      icon: const Icon(
+                                        Symbols.toc_rounded,
+                                        size: 20,
+                                      ),
+                                      tooltip: context.l10n.topicReader_toc,
+                                    ),
+                                  // 筛选按钮/激活状态
+                                  if (widget._hasActiveFilter)
+                                    _buildActiveFilterChip(context, theme)
+                                  else
+                                    _buildFilterMenuButton(context, theme),
+                                  // 纯净阅读快捷按钮（非紧凑宽显示在底栏，窄屏在菜单中也有）
+                                  if (!isCompact &&
+                                      widget.onOpenPureReading != null)
+                                    IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: widget.onOpenPureReading,
+                                      icon: const Icon(
+                                        Symbols.auto_stories_rounded,
+                                        size: 20,
+                                      ),
+                                      tooltip:
+                                          context.l10n.topicReader_pureMode,
+                                    ),
+                                  // 更多/分享菜单
+                                  _buildActionMenu(context, theme),
+                                ],
                               ),
-                              // 筛选按钮/激活状态
-                              if (widget._hasActiveFilter)
-                                _buildActiveFilterChip(context, theme)
-                              else
-                                _buildFilterMenuButton(context, theme),
-                              // 纯净阅读快捷按钮（宽屏显示在底栏，窄屏在菜单中也有）
-                              if (!isCompact && widget.onOpenPureReading != null)
-                                IconButton(
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: widget.onOpenPureReading,
-                                  icon: const Icon(
-                                    Icons.auto_stories_outlined,
-                                    size: 20,
+                            ),
+                            // 沿超椭圆顶肩弯曲的阅读进度描边
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: CustomPaint(
+                                  painter: TopicFloatingProgressPainter(
+                                    edge: edge,
+                                    progress: progress,
+                                    activeColor: accent,
+                                    trackColor: trackColor,
+                                    lastReadProgress: lastReadProgress,
+                                    markerColor: theme.colorScheme.tertiary,
                                   ),
-                                  tooltip: context.l10n.topicReader_pureMode,
                                 ),
-                              // 更多/分享菜单
-                              _buildActionMenu(context, theme),
-                            ],
-                          ),
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 );
@@ -423,110 +461,128 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
     required bool compact,
   }) {
     final state = widget.replyEntryState;
-    final label = switch (state) {
-      TopicReplyEntryState.login => context.l10n.topicReader_quickReplyLogin,
-      TopicReplyEntryState.closed => context.l10n.topicReader_quickReplyClosed,
-      TopicReplyEntryState.noPermission =>
+    final (icon, label) = switch (state) {
+      TopicReplyEntryState.login => (
+        Symbols.login_rounded,
+        context.l10n.topicReader_quickReplyLogin,
+      ),
+      TopicReplyEntryState.closed => (
+        Symbols.lock_rounded,
+        context.l10n.topicReader_quickReplyClosed,
+      ),
+      TopicReplyEntryState.noPermission => (
+        Symbols.block_rounded,
         context.l10n.topicReader_quickReplyNoPermission,
-      TopicReplyEntryState.reply => context.l10n.topicReader_quickReplyHint,
+      ),
+      TopicReplyEntryState.reply => (
+        Symbols.edit_rounded,
+        context.l10n.topicReader_quickReplyHint,
+      ),
     };
+    final capsuleShape = RoundedSuperellipseBorder(
+      borderRadius: BorderRadius.all(context.shapes.radius(9999)),
+    );
 
     return Semantics(
       button: state.interactive,
       label: label,
-      child: InkWell(
-        key: widget.replyEntryKey,
-        borderRadius: BorderRadius.circular(18),
-        onTap: state.interactive ? widget.onQuickReplyTap : null,
-        child: Container(
-          height: 36,
-          padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 12),
-          decoration: BoxDecoration(
-            color: state.interactive
-                ? theme.colorScheme.surfaceContainerHighest.withValues(
-                    alpha: 0.72,
-                  )
-                : theme.colorScheme.surfaceContainerHighest.withValues(
-                    alpha: 0.35,
+      child: Material(
+        color: state.interactive
+            ? theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.65)
+            : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.32),
+        shape: capsuleShape,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: widget.replyEntryKey,
+          customBorder: capsuleShape,
+          onTap: state.interactive ? widget.onQuickReplyTap : null,
+          child: SizedBox(
+            height: 38,
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 12),
+              child: Row(
+                children: [
+                  Icon(
+                    icon,
+                    size: 16,
+                    color: state.interactive
+                        ? theme.colorScheme.onSurfaceVariant
+                        : theme.colorScheme.outline,
                   ),
-            borderRadius: BorderRadius.circular(18),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                state == TopicReplyEntryState.closed
-                    ? Icons.lock_outline_rounded
-                    : Icons.edit_outlined,
-                size: 16,
-                color: state.interactive
-                    ? theme.colorScheme.onSurfaceVariant
-                    : theme.colorScheme.outline,
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: widget.draftTextListenable != null &&
-                        state == TopicReplyEntryState.reply
-                    ? ValueListenableBuilder<String>(
-                        valueListenable: widget.draftTextListenable!,
-                        builder: (context, draft, _) {
-                          final trimmed = draft.trim();
-                          if (trimmed.isEmpty) {
-                            return Text(
-                              label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            );
-                          }
-                          return Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 5,
-                                  vertical: 1,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: theme.colorScheme.primaryContainer,
-                                  borderRadius: BorderRadius.circular(5),
-                                ),
-                                child: Text(
-                                  context.l10n.topicReader_quickReplyDraft,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    fontSize: 10,
-                                    color: theme.colorScheme.onPrimaryContainer,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  trimmed,
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child:
+                        widget.draftTextListenable != null &&
+                            state == TopicReplyEntryState.reply
+                        ? ValueListenableBuilder<String>(
+                            valueListenable: widget.draftTextListenable!,
+                            builder: (context, draft, _) {
+                              final trimmed = draft.trim();
+                              if (trimmed.isEmpty) {
+                                return Text(
+                                  label,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: theme.textTheme.bodySmall?.copyWith(
-                                    color: theme.colorScheme.onSurface,
+                                    color: theme.colorScheme.onSurfaceVariant,
                                   ),
-                                ),
-                              ),
-                            ],
-                          );
-                        },
-                      )
-                    : Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: state.interactive
-                              ? theme.colorScheme.onSurfaceVariant
-                              : theme.colorScheme.outline,
-                        ),
-                      ),
+                                );
+                              }
+                              return Row(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 5,
+                                      vertical: 1,
+                                    ),
+                                    decoration: ShapeDecoration(
+                                      color: context.emphasis.accent
+                                          .withValues(alpha: 0.14),
+                                      shape: RoundedSuperellipseBorder(
+                                        borderRadius: context.shapes
+                                            .borderRadius(6),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      context.l10n.topicReader_quickReplyDraft,
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            fontSize: 10,
+                                            color: context.emphasis.accent,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      trimmed,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: theme.colorScheme.onSurface,
+                                          ),
+                                    ),
+                                  ),
+                                ],
+                              );
+                            },
+                          )
+                        : Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: state.interactive
+                                  ? theme.colorScheme.onSurfaceVariant
+                                  : theme.colorScheme.outline,
+                            ),
+                          ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -543,35 +599,37 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
     final displayText = compact
         ? '#$_displayFloor'
         : '$_displayFloor/$_safeTotal';
+    final shape = RoundedSuperellipseBorder(
+      borderRadius: context.shapes.borderRadius(16),
+    );
 
     return Tooltip(
       message: context.l10n.topicReader_scrubHint,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: widget.onProgressTap,
-        child: Container(
-          height: 34,
-          constraints: BoxConstraints(
-            minWidth: compact ? 40 : counterWidth,
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            color: isScrubbing
-                ? theme.colorScheme.primaryContainer
-                : theme.colorScheme.surfaceContainerHighest.withValues(
-                    alpha: 0.5,
-                  ),
-            borderRadius: BorderRadius.circular(16),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            displayText,
-            style: theme.textTheme.labelMedium?.copyWith(
-              color: isScrubbing
-                  ? theme.colorScheme.onPrimaryContainer
-                  : theme.colorScheme.primary,
-              fontWeight: FontWeight.w700,
-              fontFeatures: const [FontFeature.tabularFigures()],
+      child: Material(
+        color: isScrubbing
+            ? theme.colorScheme.primaryContainer
+            : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        shape: shape,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          customBorder: shape,
+          onTap: widget.onProgressTap,
+          child: Container(
+            height: 34,
+            constraints: BoxConstraints(
+              minWidth: compact ? 40 : counterWidth,
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            alignment: Alignment.center,
+            child: Text(
+              displayText,
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: isScrubbing
+                    ? theme.colorScheme.onPrimaryContainer
+                    : context.emphasis.selected,
+                fontWeight: FontWeight.w700,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
           ),
         ),
@@ -584,7 +642,7 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
     return IconButton(
       visualDensity: VisualDensity.compact,
       onPressed: widget.isLoading ? null : widget.onCancelFilter,
-      icon: Icon(icon, size: 19, color: theme.colorScheme.primary),
+      icon: Icon(icon, size: 19, color: context.emphasis.selected),
       style: IconButton.styleFrom(
         backgroundColor: theme.colorScheme.primaryContainer,
       ),
@@ -593,17 +651,17 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
   }
 
   IconData _activeFilterIcon() {
-    if (widget.isSummaryMode) return Icons.local_fire_department;
-    if (widget.isAuthorOnlyMode) return Icons.person;
-    if (widget.isTopLevelMode) return Icons.account_tree;
-    return Icons.filter_list;
+    if (widget.isSummaryMode) return Symbols.local_fire_department_rounded;
+    if (widget.isAuthorOnlyMode) return Symbols.person_rounded;
+    if (widget.isTopLevelMode) return Symbols.account_tree_rounded;
+    return Symbols.filter_list_rounded;
   }
 
   Widget _buildFilterMenuButton(BuildContext context, ThemeData theme) {
     return IconButton(
       visualDensity: VisualDensity.compact,
       onPressed: widget.isLoading ? null : () => _showFilterMenu(context),
-      icon: const Icon(Icons.filter_list_rounded, size: 20),
+      icon: const Icon(Symbols.filter_list_rounded, size: 20),
       tooltip: context.l10n.topicDetail_filter,
     );
   }
@@ -611,16 +669,22 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
   void _showFilterMenu(BuildContext context) {
     showAppBottomSheet(
       context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
       builder: (ctx) {
         return StatefulBuilder(
           builder: (sheetCtx, setSheetState) {
-            return SafeArea(
+            return AppSheetScaffold(
+              title: sheetCtx.l10n.topicDetail_filter,
+              contentPadding: EdgeInsets.zero,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (widget.hasSummary)
                     ListTile(
-                      leading: const Icon(Icons.local_fire_department_outlined),
+                      leading: const Icon(
+                        Symbols.local_fire_department_rounded,
+                      ),
                       title: Text(sheetCtx.l10n.topicDetail_hotOnly),
                       onTap: () {
                         Navigator.pop(ctx);
@@ -628,7 +692,7 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
                       },
                     ),
                   ListTile(
-                    leading: const Icon(Icons.person_outline),
+                    leading: const Icon(Symbols.person_rounded),
                     title: Text(sheetCtx.l10n.topicDetail_authorOnly),
                     onTap: () {
                       Navigator.pop(ctx);
@@ -636,7 +700,7 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
                     },
                   ),
                   ListTile(
-                    leading: const Icon(Icons.account_tree_outlined),
+                    leading: const Icon(Symbols.account_tree_rounded),
                     title: Text(sheetCtx.l10n.topicDetail_topLevelOnly),
                     onTap: () {
                       Navigator.pop(ctx);
@@ -644,9 +708,9 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
                     },
                   ),
                   if (widget.onAutoHideChanged != null) ...[
-                    const Divider(height: 1),
+                    const Divider(height: 1, indent: 16, endIndent: 16),
                     SwitchListTile(
-                      secondary: const Icon(Icons.visibility_off_outlined),
+                      secondary: const Icon(Symbols.visibility_off_rounded),
                       title: Text(sheetCtx.l10n.topicReader_autoHideBar),
                       subtitle: Text(sheetCtx.l10n.topicReader_autoHideBarDesc),
                       value: widget.autoHideEnabled,
@@ -667,11 +731,13 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
 
   Widget _buildActionMenu(BuildContext context, ThemeData theme) {
     return SwipeDismissiblePopupMenuButton<String>(
-      icon: const Icon(Icons.more_horiz_rounded, size: 20),
+      icon: const Icon(Symbols.more_horiz_rounded, size: 20),
       iconColor: theme.colorScheme.onSurfaceVariant,
       tooltip: context.l10n.topicReader_barMenu,
       onSelected: (value) {
         switch (value) {
+          case 'toc':
+            widget.onOpenToc?.call();
           case 'pure_reading':
             widget.onOpenPureReading?.call();
           case 'link':
@@ -689,13 +755,28 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
         }
       },
       itemBuilder: (context) => [
+        if (widget.hasToc && widget.onOpenToc != null)
+          PopupMenuItem(
+            value: 'toc',
+            child: Row(
+              children: [
+                Icon(
+                  Symbols.toc_rounded,
+                  size: 20,
+                  color: theme.colorScheme.onSurface,
+                ),
+                const SizedBox(width: 12),
+                Text(context.l10n.topicReader_toc),
+              ],
+            ),
+          ),
         if (widget.onOpenPureReading != null)
           PopupMenuItem(
             value: 'pure_reading',
             child: Row(
               children: [
                 Icon(
-                  Icons.auto_stories_outlined,
+                  Symbols.auto_stories_rounded,
                   size: 20,
                   color: theme.colorScheme.onSurface,
                 ),
@@ -710,7 +791,7 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
             child: Row(
               children: [
                 Icon(
-                  Icons.timeline_rounded,
+                  Symbols.timeline_rounded,
                   size: 20,
                   color: theme.colorScheme.onSurface,
                 ),
@@ -724,7 +805,11 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
             value: 'link',
             child: Row(
               children: [
-                Icon(Icons.link, size: 20, color: theme.colorScheme.onSurface),
+                Icon(
+                  Symbols.link_rounded,
+                  size: 20,
+                  color: theme.colorScheme.onSurface,
+                ),
                 const SizedBox(width: 12),
                 Text(context.l10n.topicDetail_shareLink),
               ],
@@ -736,7 +821,7 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
             child: Row(
               children: [
                 Icon(
-                  Icons.image_outlined,
+                  Symbols.image_rounded,
                   size: 20,
                   color: theme.colorScheme.onSurface,
                 ),
@@ -751,7 +836,7 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
             child: Row(
               children: [
                 Icon(
-                  Icons.collections_outlined,
+                  Symbols.collections_rounded,
                   size: 20,
                   color: theme.colorScheme.onSurface,
                 ),
@@ -765,7 +850,7 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
           child: Row(
             children: [
               Icon(
-                Icons.download_outlined,
+                Symbols.download_rounded,
                 size: 20,
                 color: theme.colorScheme.onSurface,
               ),
@@ -780,7 +865,7 @@ class _TopicBottomBarState extends State<TopicBottomBar> {
             child: Row(
               children: [
                 Icon(
-                  Icons.language,
+                  Symbols.language_rounded,
                   size: 20,
                   color: theme.colorScheme.onSurface,
                 ),

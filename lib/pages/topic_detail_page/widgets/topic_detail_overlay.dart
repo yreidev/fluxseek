@@ -6,13 +6,15 @@ import 'topic_bottom_bar.dart';
 import 'topic_jump_history.dart';
 import 'topic_return_button.dart';
 import 'topic_timeline.dart';
+import 'topic_toc_panel.dart';
 
 /// 话题详情页浮层（适配 NodeSeek 1-based 楼层与分页模型）
 ///
 /// 包含：
-/// - 宽屏右侧常驻时间线（>= 1024px）
-/// - 可收起的底部操作栏（移动端贴底 / 宽屏悬浮胶囊）
-/// - 隐藏态底边细进度线
+/// - 宽屏右侧常驻时间线（兼容未启用阅读栏的独立挂载场景）
+/// - 柔光玻璃超椭圆悬浮底栏（带顶肩弯曲进度线与横向拖动定位）
+/// - 隐藏态底边细进度线（纯绘制层 AnimatedSlide）
+/// - 目录悬浮入口（首帖含多级标题时展示）
 /// - 内联快捷回复展开面板
 class TopicDetailOverlay extends StatelessWidget {
   static const double sideTimelineBreakpoint = 1024.0;
@@ -53,6 +55,9 @@ class TopicDetailOverlay extends StatelessWidget {
   final TopicJumpHistory? jumpHistory;
   final VoidCallback? onReturnFromJump;
   final VoidCallback? onClearJumpHistory;
+  final TopicTocController? tocController;
+  final ValueChanged<TopicTocEntry>? onTocEntryTap;
+  final bool showSideTimeline;
 
   const TopicDetailOverlay({
     super.key,
@@ -91,6 +96,9 @@ class TopicDetailOverlay extends StatelessWidget {
     this.jumpHistory,
     this.onReturnFromJump,
     this.onClearJumpHistory,
+    this.tocController,
+    this.onTocEntryTap,
+    this.showSideTimeline = true,
   });
 
   TopicReplyEntryState get _replyEntryState {
@@ -119,18 +127,36 @@ class TopicDetailOverlay extends StatelessWidget {
             totalCount,
           )
         : null;
-    final showSideTimeline =
-        screenWidth >= sideTimelineBreakpoint && totalCount > 1;
+    final shouldShowSideTimeline =
+        showSideTimeline &&
+        screenWidth >= sideTimelineBreakpoint &&
+        totalCount > 1;
     final occupiedHeight = TopicBottomBarMetrics.occupiedHeight(context);
     final returnVisibleBottom = occupiedHeight + 10;
-    final returnHiddenBottom = TopicBottomBarMetrics.collapsedBase(context) + 14;
+    final returnHiddenBottom =
+        TopicBottomBarMetrics.collapsedBase(context) + 14;
     final returnSlideDownPx =
         (returnVisibleBottom - returnHiddenBottom).clamp(0.0, double.infinity);
 
+    final hasToc =
+        tocController != null &&
+        tocController!.hasToc &&
+        onTocEntryTap != null;
+
+    void openTocSheet() {
+      if (!hasToc) return;
+      showTopicTocBottomSheet(
+        context: context,
+        controller: tocController!,
+        onEntryTap: onTocEntryTap!,
+        onOpenPureReading: onOpenPureReading,
+      );
+    }
+
     return Stack(
       children: [
-        // 宽屏右侧常驻时间线（含 32dp 行内跳回胶囊），独立 RepaintBoundary 隔离阴影重绘
-        if (showSideTimeline)
+        // 宽屏右侧常驻时间线（独立使用 overlay 时保留），独立 RepaintBoundary 隔离重绘
+        if (shouldShowSideTimeline)
           Positioned(
             right: 16,
             top: 0,
@@ -172,7 +198,7 @@ class TopicDetailOverlay extends StatelessWidget {
           ),
 
         // 窄屏/无侧栏悬浮跳回胶囊（纯合成位移 Transform.translate，零逐帧 Layout）
-        if (!showSideTimeline &&
+        if (!shouldShowSideTimeline &&
             jumpHistory != null &&
             onReturnFromJump != null)
           Positioned(
@@ -202,7 +228,32 @@ class TopicDetailOverlay extends StatelessWidget {
             ),
           ),
 
-        // 隐藏态贴底极细进度线（纯绘制层 AnimatedSlide / FractionalTranslation，零逐帧 Layout）
+        // 窄屏首帖目录悬浮入口（仅在首帖阅读且含多级标题时展示，纯位移零 AnimatedPositioned）
+        if (hasToc && currentStreamIndex == 1)
+          Positioned(
+            key: const ValueKey('floating_toc_button'),
+            right: floating ? TopicBottomBarMetrics.floatingMargin : 14,
+            bottom: returnVisibleBottom,
+            child: TweenAnimationBuilder<double>(
+              tween: Tween<double>(
+                begin: effectiveShowBar ? 0.0 : returnSlideDownPx,
+                end: effectiveShowBar ? 0.0 : returnSlideDownPx,
+              ),
+              duration: TopicBottomBarMetrics.motionDuration,
+              curve: TopicBottomBarMetrics.motionCurve,
+              builder: (context, dy, child) =>
+                  Transform.translate(offset: Offset(0, dy), child: child),
+              child: RepaintBoundary(
+                child: TopicTocFab(
+                  controller: tocController!,
+                  onEntryTap: onTocEntryTap!,
+                  onOpenPureReading: onOpenPureReading,
+                ),
+              ),
+            ),
+          ),
+
+        // 隐藏态贴底极细进度线（纯绘制层 AnimatedSlide，零逐帧 Layout）
         Positioned(
           key: const ValueKey('collapsed_progress_line'),
           left: 0,
@@ -232,7 +283,7 @@ class TopicDetailOverlay extends StatelessWidget {
           ),
         ),
 
-        // 底部操作栏（纯绘制层 AnimatedSlide / FractionalTranslation + RepaintBoundary，零逐帧 Layout）
+        // 底部玻璃悬浮操作栏（纯绘制层 AnimatedSlide + RepaintBoundary，零逐帧 Layout）
         Positioned(
           key: const ValueKey('bottom_bar'),
           left: 0,
@@ -241,7 +292,7 @@ class TopicDetailOverlay extends StatelessWidget {
           child: AnimatedSlide(
             duration: TopicBottomBarMetrics.motionDuration,
             curve: TopicBottomBarMetrics.motionCurve,
-            offset: effectiveShowBar ? Offset.zero : const Offset(0, 1.25),
+            offset: effectiveShowBar ? Offset.zero : const Offset(0, 1.35),
             child: IgnorePointer(
               ignoring: !effectiveShowBar,
               child: RepaintBoundary(
@@ -278,6 +329,8 @@ class TopicDetailOverlay extends StatelessWidget {
                     onShowAuthorOnly: onShowAuthorOnly,
                     onShowTopLevelReplies: onShowTopLevelReplies,
                     onCancelFilter: onCancelFilter,
+                    hasToc: hasToc,
+                    onOpenToc: hasToc ? openTocSheet : null,
                   ),
                 ),
               ),

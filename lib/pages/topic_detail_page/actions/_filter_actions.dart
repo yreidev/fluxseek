@@ -182,22 +182,28 @@ extension _FilterActions on _TopicDetailPageState {
 
     showAppBottomSheet(
       context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
       builder: (ctx) {
         final theme = Theme.of(ctx);
-        return SafeArea(
+        return AppSheetScaffold(
+          title: context.l10n.topicDetail_filter,
+          contentPadding: EdgeInsets.zero,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               if (detail?.hasSummary ?? false)
                 ListTile(
                   leading: Icon(
-                    notifier.isSummaryMode
-                        ? Icons.local_fire_department
-                        : Icons.local_fire_department_outlined,
+                    Symbols.local_fire_department_rounded,
+                    fill: notifier.isSummaryMode ? 1 : 0,
                   ),
                   title: Text(context.l10n.topicDetail_hotOnly),
                   trailing: notifier.isSummaryMode
-                      ? Icon(Icons.check, color: theme.colorScheme.primary)
+                      ? Icon(
+                          Symbols.check_rounded,
+                          color: ctx.emphasis.selected,
+                        )
                       : null,
                   onTap: () {
                     Navigator.pop(ctx);
@@ -210,13 +216,15 @@ extension _FilterActions on _TopicDetailPageState {
                 ),
               ListTile(
                 leading: Icon(
-                  notifier.isAuthorOnlyMode
-                      ? Icons.person
-                      : Icons.person_outline,
+                  Symbols.person_rounded,
+                  fill: notifier.isAuthorOnlyMode ? 1 : 0,
                 ),
                 title: Text(context.l10n.topicDetail_authorOnly),
                 trailing: notifier.isAuthorOnlyMode
-                    ? Icon(Icons.check, color: theme.colorScheme.primary)
+                    ? Icon(
+                        Symbols.check_rounded,
+                        color: ctx.emphasis.selected,
+                      )
                     : null,
                 onTap: () {
                   Navigator.pop(ctx);
@@ -229,13 +237,15 @@ extension _FilterActions on _TopicDetailPageState {
               ),
               ListTile(
                 leading: Icon(
-                  notifier.isTopLevelMode
-                      ? Icons.account_tree
-                      : Icons.account_tree_outlined,
+                  Symbols.account_tree_rounded,
+                  fill: notifier.isTopLevelMode ? 1 : 0,
                 ),
                 title: Text(context.l10n.topicDetail_topLevelOnly),
                 trailing: notifier.isTopLevelMode
-                    ? Icon(Icons.check, color: theme.colorScheme.primary)
+                    ? Icon(
+                        Symbols.check_rounded,
+                        color: ctx.emphasis.selected,
+                      )
                     : null,
                 onTap: () {
                   Navigator.pop(ctx);
@@ -247,10 +257,10 @@ extension _FilterActions on _TopicDetailPageState {
                 },
               ),
               if (hasActiveFilter) ...[
-                const Divider(height: 1),
+                const Divider(height: 1, indent: 16, endIndent: 16),
                 ListTile(
                   leading: Icon(
-                    Icons.filter_list_off,
+                    Symbols.filter_list_off_rounded,
                     color: theme.colorScheme.error,
                   ),
                   title: Text(

@@ -1,7 +1,10 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../l10n/s.dart';
 import '../../../../models/topic.dart';
+import '../../../../theme/app_colors.dart';
 
 /// 帖子底部操作栏（NodeSeek 四种互动：赞 / 给鸡腿 / 踩 / 回复）
 class PostActionBar extends StatelessWidget {
@@ -46,19 +49,21 @@ class PostActionBar extends StatelessWidget {
     this.hideRepliesButton = false,
   });
 
-  Widget _buildReplyCountChip(ThemeData theme) {
+  Widget _buildReplyCountChip(BuildContext context, ThemeData theme) {
     final chip = Container(
       height: 36,
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-        borderRadius: BorderRadius.circular(18),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: context.shapes.borderRadius(18),
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            Icons.chat_bubble_outline_rounded,
+            Symbols.chat_bubble_rounded,
             size: 15,
             color: theme.colorScheme.onSurfaceVariant,
           ),
@@ -67,7 +72,8 @@ class PostActionBar extends StatelessWidget {
             '${post.replyCount}',
             style: theme.textTheme.labelMedium?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
-              fontWeight: FontWeight.bold,
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
         ],
@@ -85,19 +91,21 @@ class PostActionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final circleShape = context.shapes.circle();
 
     return Row(
       children: [
         // 回复数按钮
         if (post.replyCount > 0 && !hideRepliesButton)
-          _buildReplyCountChip(theme),
+          _buildReplyCountChip(context, theme),
 
         const Spacer(),
         if (!isGuest) ...[
           // 赞按钮
           _ActionButton(
             key: likeButtonKey,
-            icon: liked ? Icons.favorite : Icons.favorite_border,
+            icon: Symbols.favorite_rounded,
+            fill: liked ? 1 : 0,
             count: likeCount,
             active: liked,
             activeColor: theme.colorScheme.error,
@@ -107,17 +115,19 @@ class PostActionBar extends StatelessWidget {
           const SizedBox(width: 4),
           // 给鸡腿按钮
           _ActionButton(
-            icon: upvoted ? Icons.thumb_up : Icons.thumb_up_outlined,
+            icon: Symbols.thumb_up_rounded,
+            fill: upvoted ? 1 : 0,
             count: upvoteCount,
             active: upvoted,
-            activeColor: Colors.orange,
+            activeColor: context.appColors.orange,
             onTap: isOwnPost ? null : onToggleUpvote,
             tooltip: '给鸡腿',
           ),
           const SizedBox(width: 4),
           // 踩按钮
           _ActionButton(
-            icon: disliked ? Icons.thumb_down : Icons.thumb_down_outlined,
+            icon: Symbols.thumb_down_rounded,
+            fill: disliked ? 1 : 0,
             count: dislikeCount,
             active: disliked,
             activeColor: theme.colorScheme.onSurfaceVariant,
@@ -133,14 +143,14 @@ class PostActionBar extends StatelessWidget {
               child: Container(
                 height: 36,
                 width: 36,
-                decoration: BoxDecoration(
+                decoration: ShapeDecoration(
                   color: theme.colorScheme.surfaceContainerHighest.withValues(
                     alpha: 0.3,
                   ),
-                  shape: BoxShape.circle,
+                  shape: circleShape,
                 ),
                 child: Icon(
-                  Icons.reply,
+                  Symbols.reply_rounded,
                   size: 18,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -157,14 +167,14 @@ class PostActionBar extends StatelessWidget {
           child: Container(
             height: 36,
             width: 36,
-            decoration: BoxDecoration(
+            decoration: ShapeDecoration(
               color: theme.colorScheme.surfaceContainerHighest.withValues(
                 alpha: 0.3,
               ),
-              shape: BoxShape.circle,
+              shape: circleShape,
             ),
             child: Icon(
-              Icons.more_horiz,
+              Symbols.more_horiz_rounded,
               size: 18,
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -178,6 +188,7 @@ class PostActionBar extends StatelessWidget {
 /// 单个操作按钮（图标 + 可选计数）
 class _ActionButton extends StatelessWidget {
   final IconData icon;
+  final double fill;
   final int count;
   final bool active;
   final Color activeColor;
@@ -187,6 +198,7 @@ class _ActionButton extends StatelessWidget {
   const _ActionButton({
     super.key,
     required this.icon,
+    this.fill = 0,
     required this.count,
     required this.active,
     required this.activeColor,
@@ -208,14 +220,15 @@ class _ActionButton extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 18, color: color),
+            Icon(icon, size: 18, fill: fill, color: color),
             if (count > 0) ...[
               const SizedBox(width: 4),
               Text(
                 '$count',
                 style: theme.textTheme.labelMedium?.copyWith(
                   color: color,
-                  fontWeight: FontWeight.bold,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
             ],
