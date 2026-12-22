@@ -1,10 +1,11 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:jovial_svg/jovial_svg.dart';
+import 'package:material_ui/material_ui.dart';
+
 import '../../models/notification.dart';
 import '../../utils/url_helper.dart';
 import '../common/emoji_text.dart';
-import '../common/smart_avatar.dart';
 import '../common/relative_time_text.dart';
+import '../common/smart_avatar.dart';
 
 // 关注插件的自定义 SVG 图标
 const _followNewFollowerSvg =
@@ -23,7 +24,12 @@ const _followNewReplySvg =
     '<path d="M15.2 29.3H3.1c-1.7 0-3.1-1.4-3.1-3.1v-1.8C0 20.3 3.3 17 7.4 17h.5c1.3.6 2.8 1 4.4 1 .2 0 .6 0 1.2-.2 0 0 .3 0 .1.3-.8 1.5-1.1 3.2-1.1 4.8 0 2.5 1 4.7 2.7 6.3 0 0 .2.1 0 .1zM12.3 14.3c4 0 7.2-3.2 7.2-7.2S16.3 0 12.3 0 5.1 3.2 5.1 7.2s3.2 7.1 7.2 7.1zM32.4 17.1 26 11.6c-.6-.5-1.5-.1-1.5.7V15.1c-4.8.5-8.4 2.2-8.4 7.6 0 2.6 1.5 5.1 3.2 6.4.5.4 1.3-.1 1.1-.8-1.4-5 .1-7 4.1-7.5v2.4c0 .7.9 1.1 1.5.7l6.4-5.5c.4-.3.4-1 0-1.3z"/>'
     '</svg>';
 
-/// 通知列表项 widget，快捷面板和历史列表页面共用
+/// 通知列表项 widget，快捷面板与通知中心共用。
+///
+/// 层级规范：
+/// - 头像顶部对齐
+/// - 单色语义角标挂在头像右下角（未读 primary / 已读 surfaceContainerHighest）
+/// - 话题类通知首行弱化动作描述（13sp），主行突出话题标题
 class NotificationItem extends StatelessWidget {
   final NodeSeekNotification notification;
   final String? systemAvatarTemplate;
@@ -36,79 +42,96 @@ class NotificationItem extends StatelessWidget {
     required this.onTap,
   });
 
-  IconData _getNotificationIcon() {
+  bool get _isTopicCentered {
     switch (notification.notificationType) {
-      case NotificationType.mentioned:
-        return Icons.alternate_email;
-      case NotificationType.replied:
-        return Icons.reply;
-      case NotificationType.quoted:
-        return Icons.format_quote;
-      case NotificationType.liked:
-      case NotificationType.likedConsolidated:
-        return Icons.favorite;
-      case NotificationType.reaction:
-        return Icons.thumb_up;
-      case NotificationType.privateMessage:
-      case NotificationType.invitedToPrivateMessage:
-        return Icons.mail;
-      case NotificationType.posted:
-        return Icons.post_add;
       case NotificationType.grantedBadge:
-        return Icons.military_tech;
-      case NotificationType.linked:
-        return Icons.link;
-      case NotificationType.bookmarkReminder:
-        return Icons.bookmark;
-      case NotificationType.groupMentioned:
-        return Icons.group;
-      case NotificationType.watchingFirstPost:
-        return Icons.visibility;
-      case NotificationType.following:
-      case NotificationType.followingCreatedTopic:
-      case NotificationType.followingReplied:
-        return Icons.person_add;
-      case NotificationType.watchingCategoryOrTag:
-        return Icons.label;
-      case NotificationType.newFeatures:
-        return Icons.new_releases;
-      case NotificationType.adminProblems:
-        return Icons.warning;
-      case NotificationType.linkedConsolidated:
-        return Icons.link;
-      case NotificationType.chatWatchedThread:
-        return Icons.chat_bubble;
-      case NotificationType.invitedToTopic:
-        return Icons.mail_outline;
       case NotificationType.inviteeAccepted:
-        return Icons.check_circle;
-      case NotificationType.movedPost:
-        return Icons.drive_file_move;
-      case NotificationType.topicReminder:
-        return Icons.alarm;
-      case NotificationType.eventReminder:
-      case NotificationType.eventInvitation:
-        return Icons.event;
-      case NotificationType.chatMention:
-      case NotificationType.chatMessage:
-      case NotificationType.chatInvitation:
-      case NotificationType.chatGroupMention:
-      case NotificationType.chatQuotedPost:
-        return Icons.chat;
-      case NotificationType.boost:
-        return Icons.rocket_launch;
-      case NotificationType.assignedTopic:
-        return Icons.assignment;
-      case NotificationType.questionAnswerUserCommented:
-        return Icons.question_answer;
-      case NotificationType.circlesActivity:
-        return Icons.groups;
+      case NotificationType.following:
+      case NotificationType.likedConsolidated:
+      case NotificationType.linkedConsolidated:
+      case NotificationType.groupMessageSummary:
+      case NotificationType.membershipRequestAccepted:
+      case NotificationType.membershipRequestConsolidated:
+      case NotificationType.newFeatures:
+      case NotificationType.adminProblems:
+        return false;
       default:
-        return Icons.notifications;
+        return notification.data.topicTitle?.isNotEmpty == true ||
+            notification.fancyTitle?.isNotEmpty == true;
     }
   }
 
-  /// 获取头像 URL，无 acting_user 时使用系统用户头像
+  IconData _getNotificationIcon() {
+    switch (notification.notificationType) {
+      case NotificationType.mentioned:
+      case NotificationType.chatMention:
+        return Icons.alternate_email_rounded;
+      case NotificationType.replied:
+      case NotificationType.followingReplied:
+        return Icons.reply_rounded;
+      case NotificationType.quoted:
+      case NotificationType.chatQuotedPost:
+        return Icons.format_quote_rounded;
+      case NotificationType.liked:
+      case NotificationType.likedConsolidated:
+        return Icons.favorite_rounded;
+      case NotificationType.reaction:
+        return Icons.thumb_up_rounded;
+      case NotificationType.privateMessage:
+      case NotificationType.invitedToPrivateMessage:
+        return Icons.mail_rounded;
+      case NotificationType.posted:
+      case NotificationType.followingCreatedTopic:
+        return Icons.post_add_rounded;
+      case NotificationType.grantedBadge:
+        return Icons.military_tech_rounded;
+      case NotificationType.linked:
+      case NotificationType.linkedConsolidated:
+        return Icons.link_rounded;
+      case NotificationType.bookmarkReminder:
+        return Icons.bookmark_rounded;
+      case NotificationType.groupMentioned:
+      case NotificationType.chatGroupMention:
+        return Icons.groups_rounded;
+      case NotificationType.watchingFirstPost:
+        return Icons.visibility_rounded;
+      case NotificationType.following:
+        return Icons.person_add_rounded;
+      case NotificationType.watchingCategoryOrTag:
+        return Icons.label_rounded;
+      case NotificationType.newFeatures:
+        return Icons.new_releases_rounded;
+      case NotificationType.adminProblems:
+        return Icons.warning_rounded;
+      case NotificationType.invitedToTopic:
+        return Icons.mail_outline_rounded;
+      case NotificationType.inviteeAccepted:
+        return Icons.check_circle_rounded;
+      case NotificationType.movedPost:
+        return Icons.drive_file_move_rounded;
+      case NotificationType.topicReminder:
+        return Icons.alarm_rounded;
+      case NotificationType.eventReminder:
+      case NotificationType.eventInvitation:
+        return Icons.event_rounded;
+      case NotificationType.chatWatchedThread:
+        return Icons.chat_bubble_rounded;
+      case NotificationType.chatMessage:
+      case NotificationType.chatInvitation:
+        return Icons.chat_rounded;
+      case NotificationType.boost:
+        return Icons.rocket_launch_rounded;
+      case NotificationType.assignedTopic:
+        return Icons.assignment_rounded;
+      case NotificationType.questionAnswerUserCommented:
+        return Icons.question_answer_rounded;
+      case NotificationType.circlesActivity:
+        return Icons.groups_rounded;
+      default:
+        return Icons.notifications_rounded;
+    }
+  }
+
   String? _getAvatarUrl() {
     final url = notification.getAvatarUrl();
     if (url.isNotEmpty) return url;
@@ -118,7 +141,6 @@ class NotificationItem extends StatelessWidget {
     return null;
   }
 
-  /// 构建角标图标，follow 类型使用 SVG，其他使用 Material Icon
   Widget _buildBadgeIcon(Color color) {
     String? svgData;
     switch (notification.notificationType) {
@@ -140,137 +162,190 @@ class NotificationItem extends StatelessWidget {
         warnF: (_) {},
       ).modifyTint(newTintColor: color, newTintMode: BlendMode.srcIn);
       return SizedBox(
-        width: 14,
-        height: 14,
+        width: 11,
+        height: 11,
         child: ScalableImageWidget(si: si),
       );
     }
-    return Icon(_getNotificationIcon(), size: 14, color: color);
-  }
-
-  Color _getNotificationColor(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    switch (notification.notificationType) {
-      case NotificationType.liked:
-      case NotificationType.likedConsolidated:
-      case NotificationType.reaction:
-        return Colors.red;
-      case NotificationType.privateMessage:
-      case NotificationType.invitedToPrivateMessage:
-        return Colors.blue;
-      case NotificationType.grantedBadge:
-        return Colors.amber;
-      case NotificationType.boost:
-        return Colors.deepPurple;
-      case NotificationType.mentioned:
-      case NotificationType.groupMentioned:
-        return colorScheme.primary;
-      case NotificationType.following:
-        return Colors.green;
-      case NotificationType.adminProblems:
-        return Colors.red;
-      case NotificationType.newFeatures:
-        return Colors.purple;
-      default:
-        return colorScheme.onSurfaceVariant;
-    }
+    return Icon(_getNotificationIcon(), size: 11, color: color);
   }
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final iconColor = _getNotificationColor(context);
-    final titleStyle = TextStyle(
-      fontWeight: notification.read ? FontWeight.normal : FontWeight.w600,
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isRead = notification.read;
+
+    // 统一单色语义角标
+    final badgeBg = isRead ? cs.surfaceContainerHighest : cs.primary;
+    final badgeFg = isRead ? cs.onSurfaceVariant : cs.onPrimary;
+
+    final actionStyle = theme.textTheme.bodySmall?.copyWith(
+      fontSize: 13,
+      fontWeight: isRead ? FontWeight.w400 : FontWeight.w500,
+      color: isRead
+          ? cs.onSurfaceVariant.withValues(alpha: 0.72)
+          : cs.onSurfaceVariant,
+      height: 1.3,
+    );
+    final primaryTitleStyle = theme.textTheme.bodyMedium?.copyWith(
+      fontSize: 14.5,
+      fontWeight: isRead ? FontWeight.w400 : FontWeight.w600,
+      color: isRead ? cs.onSurfaceVariant : cs.onSurface,
+      height: 1.35,
+    );
+    final timeStyle = theme.textTheme.labelSmall?.copyWith(
+      color: cs.onSurfaceVariant.withValues(alpha: 0.72),
     );
 
-    return ListTile(
-      leading: SizedBox(
-        width: 48,
-        height: 48,
-        child: Stack(
-          clipBehavior: Clip.none,
+    final topicCentered = _isTopicCentered;
+
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Align(
-              alignment: Alignment.center,
-              child: SmartAvatar(
-                imageUrl: _getAvatarUrl(),
-                radius: 20,
-                backgroundColor: colorScheme.surfaceContainerHighest,
-              ),
-            ),
-            Positioned(
-              top: -2,
-              right: -2,
-              child: Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: notification.read
-                      ? colorScheme.surfaceContainerHighest
-                      : colorScheme.surface,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: colorScheme.surface, width: 1.5),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.1),
-                      blurRadius: 2,
-                      offset: const Offset(0, 1),
+            // 顶部对齐头像 + 右下角单色语义角标
+            SizedBox(
+              width: 44,
+              height: 44,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  SmartAvatar(
+                    imageUrl: _getAvatarUrl(),
+                    radius: 20,
+                    fallbackText: notification.username,
+                    backgroundColor: cs.surfaceContainerHighest,
+                  ),
+                  Positioned(
+                    right: -1,
+                    bottom: -1,
+                    child: Container(
+                      width: 19,
+                      height: 19,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: badgeBg,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: cs.surface, width: 1.5),
+                      ),
+                      child: _buildBadgeIcon(badgeFg),
                     ),
-                  ],
-                ),
-                child: _buildBadgeIcon(
-                  notification.read ? colorScheme.onSurfaceVariant : iconColor,
-                ),
+                  ),
+                ],
               ),
             ),
+            const SizedBox(width: 12),
+            // 文本主体
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (topicCentered) ...[
+                    // 辅助行：动作描述 + 时间
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text.rich(
+                            TextSpan(
+                              children: EmojiText.buildEmojiSpans(
+                                context,
+                                notification.description,
+                                actionStyle,
+                              ),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: actionStyle,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        RelativeTimeText(
+                          dateTime: notification.createdAt,
+                          style: timeStyle,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    // 主行：突出话题标题
+                    Text.rich(
+                      TextSpan(
+                        children: EmojiText.buildEmojiSpans(
+                          context,
+                          notification.title,
+                          primaryTitleStyle,
+                        ),
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: primaryTitleStyle,
+                    ),
+                  ] else ...[
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Text.rich(
+                            TextSpan(
+                              children: EmojiText.buildEmojiSpans(
+                                context,
+                                notification.title,
+                                primaryTitleStyle,
+                              ),
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: primaryTitleStyle,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: RelativeTimeText(
+                            dateTime: notification.createdAt,
+                            style: timeStyle,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (notification.description.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text.rich(
+                        TextSpan(
+                          children: EmojiText.buildEmojiSpans(
+                            context,
+                            notification.description,
+                            actionStyle,
+                          ),
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: actionStyle,
+                      ),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+            if (!isRead)
+              Padding(
+                padding: const EdgeInsets.only(left: 8, top: 6),
+                child: Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: cs.primary,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
           ],
         ),
       ),
-      title: Text.rich(
-        TextSpan(
-          children: EmojiText.buildEmojiSpans(
-            context,
-            notification.title,
-            titleStyle,
-          ),
-        ),
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: titleStyle,
-      ),
-      subtitle: Row(
-        children: [
-          Expanded(
-            child: Text.rich(
-              TextSpan(
-                children: EmojiText.buildEmojiSpans(
-                  context,
-                  notification.description,
-                  TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 13),
-                ),
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const SizedBox(width: 8),
-          RelativeTimeText(
-            dateTime: notification.createdAt,
-            style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 12),
-          ),
-        ],
-      ),
-      onTap: onTap,
-      trailing: !notification.read
-          ? Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(
-                color: colorScheme.primary,
-                shape: BoxShape.circle,
-              ),
-            )
-          : null,
     );
   }
 }

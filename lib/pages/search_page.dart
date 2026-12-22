@@ -13,7 +13,9 @@ import '../providers/preferences_provider.dart';
 import '../providers/shortcut_provider.dart';
 import 'topic_detail_page/topic_detail_page.dart';
 import 'package:dio/dio.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../services/app_error_handler.dart';
+import '../services/nodeseek/node_seek_service.dart';
 import '../l10n/s.dart';
 import 'user_profile_page.dart';
 import '../utils/dialog_utils.dart';
@@ -57,9 +59,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   String _errorMessage = '';
 
   // 最近搜索记录
+  static const String _localRecentSearchesKey = 'local_recent_searches';
+  static const int _maxLocalRecentSearches = 20;
   List<String> _recentSearches = [];
   bool _isLoadingRecentSearches = true;
   bool _isClearingRecentSearches = false;
+  bool _pendingInitialSearch = false;
+  Animation<double>? _routeAnimation;
 
   // 高级过滤器
   late SearchFilter _filter;
@@ -71,8 +77,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     if (widget.initialQuery != null && widget.initialQuery!.isNotEmpty) {
       _searchController.text = widget.initialQuery!;
       _currentQuery = widget.initialQuery!;
+      _pendingInitialSearch = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _performSearch();
+        _scheduleInitialSearchAfterTransition();
       });
     } else {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -81,6 +88,30 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       });
     }
     _scrollController.addListener(_onScroll);
+  }
+
+  void _scheduleInitialSearchAfterTransition() {
+    if (!mounted || !_pendingInitialSearch) return;
+    final animation = ModalRoute.of(context)?.animation;
+    if (animation == null ||
+        animation.status == AnimationStatus.completed ||
+        animation.status == AnimationStatus.dismissed) {
+      _pendingInitialSearch = false;
+      _performSearch();
+      return;
+    }
+    _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
+    _routeAnimation = animation;
+    animation.addStatusListener(_onRouteAnimationStatus);
+  }
+
+  void _onRouteAnimationStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed && _pendingInitialSearch) {
+      _pendingInitialSearch = false;
+      _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
+      _routeAnimation = null;
+      if (mounted) _performSearch();
+    }
   }
 
   @override
@@ -103,8 +134,27 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     navigator.popUntil((candidate) => identical(candidate, route));
   }
 
-  /// 加载最近搜索记录
+  /// 加载最近搜索记录（NodeSeek 官方站走本地 SharedPreferences 存储）
   Future<void> _loadRecentSearches() async {
+    if (NodeSeekService.isOfficialHost) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final list =
+            prefs.getStringList(_localRecentSearchesKey) ?? const <String>[];
+        if (mounted) {
+          setState(() {
+            _recentSearches = List<String>.from(list);
+            _isLoadingRecentSearches = false;
+          });
+        }
+      } catch (_) {
+        if (mounted) {
+          setState(() => _isLoadingRecentSearches = false);
+        }
+      }
+      return;
+    }
+
     try {
       final service = ref.read(nodeSeekClientProvider);
       final searches = await service.getRecentSearches();
@@ -123,10 +173,51 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     }
   }
 
+  Future<void> _saveLocalRecentSearch(String query) async {
+    if (!NodeSeekService.isOfficialHost) return;
+    final clean = query.trim();
+    if (clean.isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final next = <String>[
+        clean,
+        ..._recentSearches.where((item) => item != clean),
+      ].take(_maxLocalRecentSearches).toList();
+      await prefs.setStringList(_localRecentSearchesKey, next);
+      if (mounted) {
+        setState(() => _recentSearches = next);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _removeRecentSearch(String query) async {
+    final next = _recentSearches.where((item) => item != query).toList();
+    setState(() => _recentSearches = next);
+    if (NodeSeekService.isOfficialHost) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setStringList(_localRecentSearchesKey, next);
+      } catch (_) {}
+    }
+  }
+
   /// 清空最近搜索记录
   Future<void> _clearRecentSearches() async {
     if (_isClearingRecentSearches) return;
     setState(() => _isClearingRecentSearches = true);
+    if (NodeSeekService.isOfficialHost) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(_localRecentSearchesKey);
+      } catch (_) {}
+      if (mounted) {
+        setState(() {
+          _recentSearches = [];
+          _isClearingRecentSearches = false;
+        });
+      }
+      return;
+    }
     try {
       final service = ref.read(nodeSeekClientProvider);
       await service.clearRecentSearches();
@@ -151,6 +242,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   @override
   void dispose() {
+    _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
+    _routeAnimation = null;
     _shortcutSurfaceBinding.disposeDeferred();
     _searchController.dispose();
     _focusNode.dispose();
@@ -171,6 +264,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return;
     if (trimmed != _currentQuery || _allPosts.isEmpty) {
+      _saveLocalRecentSearch(trimmed);
       setState(() {
         _currentQuery = trimmed;
         _currentPage = 1;
@@ -616,7 +710,23 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            Icon(Icons.north_west, size: 16, color: theme.colorScheme.outline),
+            if (NodeSeekService.isOfficialHost)
+              IconButton(
+                icon: Icon(
+                  Icons.close_rounded,
+                  size: 16,
+                  color: theme.colorScheme.outline,
+                ),
+                tooltip: context.l10n.feedSocialUx_removeRecentSearch,
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _removeRecentSearch(query),
+              )
+            else
+              Icon(
+                Icons.north_west,
+                size: 16,
+                color: theme.colorScheme.outline,
+              ),
           ],
         ),
       ),

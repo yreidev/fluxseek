@@ -23,9 +23,16 @@ import '../widgets/common/notification_icon_button.dart';
 import '../widgets/topic/topic_list_skeleton.dart';
 import '../widgets/topic/sort_and_tags_bar.dart';
 import '../widgets/topic/filter_dropdown.dart';
-import '../widgets/topic/topic_item_builder.dart';
 import '../widgets/topic/topic_notification_button.dart';
+import '../widgets/topic/category_drawer.dart';
 import '../widgets/topic/category_tab_manager_sheet.dart';
+import '../widgets/topic/pinned_topics_header.dart';
+import '../widgets/topic/topic_card.dart';
+import '../widgets/topic/topic_preview_dialog.dart';
+import '../services/clipboard_topic_link_service.dart';
+import 'webview_page.dart';
+import 'category_topics_page.dart';
+import 'tag_topics_page.dart';
 import '../widgets/common/tag_selection_sheet.dart';
 import '../navigation/nav_action_bus.dart';
 import '../providers/app_state_refresher.dart';
@@ -113,19 +120,24 @@ extension _ScrollPositionForcePixels on ScrollPosition {
 
 /// 帖子列表页面 - 分类 Tab + 排序下拉 + 标签 Chips
 class TopicsPage extends ConsumerStatefulWidget {
-  const TopicsPage({super.key});
+  const TopicsPage({super.key, this.isActive = true});
+
+  /// 是否为当前活跃主 tab（用于控制剪贴板链接检测等生命周期行为）
+  final bool isActive;
 
   @override
   ConsumerState<TopicsPage> createState() => _TopicsPageState();
 }
 
 class _TopicsPageState extends ConsumerState<TopicsPage>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late TabController _tabController;
   late final ShortcutScopeBinding _tabShortcutBinding = ShortcutScopeBinding(
     ref: ref,
     scope: ShortcutScope.master,
   );
+  final ControlledCategoryDrawerController _categoryDrawerController =
+      ControlledCategoryDrawerController();
   int _tabLength = 1; // 初始只有"全部"
   int _currentTabIndex = 0;
   List<int> _visiblePinnedIds = []; // 过滤后的可见分类 ID
@@ -141,10 +153,20 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _visiblePinnedIds = ref.read(pinnedCategoriesProvider);
     _tabLength = 1 + _visiblePinnedIds.length;
     _tabController = TabController(length: _tabLength, vsync: this);
     _tabController.addListener(_handleTabChange);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    if (!mounted || !widget.isActive) return;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return;
+    unawaited(ClipboardTopicLinkService.checkAndPrompt(context));
   }
 
   void _registerTabShortcuts() {
@@ -165,6 +187,8 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _categoryDrawerController.dispose();
     _snapAnim?.dispose();
     _pointerScrollIdleTimer?.cancel();
     _outerScrollController.dispose();
@@ -548,114 +572,159 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
       }
     });
 
-    return Listener(
-      onPointerDown: (_) => _cancelSnap(cancelPointerScrollSession: true),
-      onPointerSignal: (event) {
-        if (event is PointerScrollEvent && _shouldHandlePointerScroll(event)) {
-          _onPointerScroll(event);
+    final drawerCategories = categoryMap?.values.toList() ?? const <Category>[];
+    final quickTags = ref.watch(tagsProvider).value ?? const <String>[];
+
+    return ControlledCategoryDrawer(
+      controller: _categoryDrawerController,
+      categories: drawerCategories,
+      selectedCategoryId: currentCategoryId,
+      selectedTags: currentTags,
+      quickTags: quickTags,
+      enableEdgeSwipe: !Responsive.showNavigationRail(context),
+      onSelectCategory: (selectedId) {
+        if (selectedId == null) {
+          _tabController.animateTo(0);
+          return;
+        }
+        final tabIndex = pinnedIds.indexOf(selectedId);
+        if (tabIndex >= 0) {
+          _tabController.animateTo(tabIndex + 1);
+          return;
+        }
+        final category = categoryMap?[selectedId];
+        if (category != null) {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => CategoryTopicsPage(category: category),
+            ),
+          );
         }
       },
-      child: NotificationListener<ScrollNotification>(
-        onNotification: _handleOuterScrollNotification,
-        child: ScrollConfiguration(
-          // 禁用自动 Scrollbar，避免 NestedScrollView + TabBarView
-          // 多个 ScrollPosition 同时存在时 Scrollbar 报错
-          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-          child: ExtendedNestedScrollView(
-            controller: _outerScrollController,
-            floatHeaderSlivers: true,
-            physics:
-                ref.watch(preferencesProvider.select((p) => p.hideBarOnScroll))
-                ? null
-                : const _NoOuterScrollPhysics(),
-            pinnedHeaderSliverHeightBuilder: () => topPadding + _tabRowHeight,
-            onlyOneScrollInBody: true,
-            headerSliverBuilder: (context, innerBoxIsScrolled) => [
-              SliverPersistentHeader(
-                pinned: true,
-                floating: true,
-                delegate: _TopicsHeaderDelegate(
-                  statusBarHeight: topPadding,
-                  tabController: _tabController,
-                  pinnedIds: pinnedIds,
-                  categoryMap: categoryMap ?? {},
-                  isLoggedIn: isLoggedIn,
-                  currentFilter: currentFilter,
-                  currentTags: currentTags,
-                  currentCategory: currentCategory,
-                  hideBarOnScroll: ref
-                      .watch(preferencesProvider)
-                      .hideBarOnScroll,
-                  onFilterChanged: (filter) {
-                    ref.read(topicFilterProvider.notifier).setFilter(filter);
-                  },
-                  onTagRemoved: (tag) {
-                    final tags = ref.read(tabTagsProvider(currentCategoryId));
-                    ref
-                        .read(tabTagsProvider(currentCategoryId).notifier)
-                        .state = tags
-                        .where((t) => t != tag)
-                        .toList();
-                  },
-                  onAddTag: _openTagSelection,
-                  onTabTap: (index) {
-                    if (index == _currentTabIndex) {
-                      ref.read(scrollToTopProvider.notifier).trigger();
-                    }
-                  },
-                  onCategoryManager: _openCategoryManager,
-                  onSearch: () {
-                    SearchFilter? filter;
-                    if (currentCategory != null) {
-                      String? parentSlug;
-                      if (currentCategory.parentCategoryId != null) {
-                        parentSlug =
-                            categoryMap?[currentCategory.parentCategoryId]
-                                ?.slug;
+      onToggleTag: (tag) {
+        final existing = ref.read(tabTagsProvider(currentCategoryId));
+        final next = existing.contains(tag)
+            ? existing.where((t) => t != tag).toList()
+            : [...existing, tag];
+        ref.read(tabTagsProvider(currentCategoryId).notifier).state = next;
+      },
+      onClearTags: () {
+        ref.read(tabTagsProvider(currentCategoryId).notifier).state = const [];
+      },
+      onManageCategories: _openCategoryManager,
+      child: Listener(
+        onPointerDown: (_) => _cancelSnap(cancelPointerScrollSession: true),
+        onPointerSignal: (event) {
+          if (event is PointerScrollEvent &&
+              _shouldHandlePointerScroll(event)) {
+            _onPointerScroll(event);
+          }
+        },
+        child: NotificationListener<ScrollNotification>(
+          onNotification: _handleOuterScrollNotification,
+          child: ScrollConfiguration(
+            // 禁用自动 Scrollbar，避免 NestedScrollView + TabBarView
+            // 多个 ScrollPosition 同时存在时 Scrollbar 报错
+            behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+            child: ExtendedNestedScrollView(
+              controller: _outerScrollController,
+              floatHeaderSlivers: true,
+              physics:
+                  ref.watch(
+                    preferencesProvider.select((p) => p.hideBarOnScroll),
+                  )
+                  ? null
+                  : const _NoOuterScrollPhysics(),
+              pinnedHeaderSliverHeightBuilder: () => topPadding + _tabRowHeight,
+              onlyOneScrollInBody: true,
+              headerSliverBuilder: (context, innerBoxIsScrolled) => [
+                SliverPersistentHeader(
+                  pinned: true,
+                  floating: true,
+                  delegate: _TopicsHeaderDelegate(
+                    statusBarHeight: topPadding,
+                    tabController: _tabController,
+                    pinnedIds: pinnedIds,
+                    categoryMap: categoryMap ?? {},
+                    isLoggedIn: isLoggedIn,
+                    currentFilter: currentFilter,
+                    currentTags: currentTags,
+                    currentCategory: currentCategory,
+                    hideBarOnScroll: ref
+                        .watch(preferencesProvider)
+                        .hideBarOnScroll,
+                    onOpenCategoryDrawer: _categoryDrawerController.open,
+                    onFilterChanged: (filter) {
+                      ref.read(topicFilterProvider.notifier).setFilter(filter);
+                    },
+                    onTagRemoved: (tag) {
+                      final tags = ref.read(tabTagsProvider(currentCategoryId));
+                      ref
+                          .read(tabTagsProvider(currentCategoryId).notifier)
+                          .state = tags
+                          .where((t) => t != tag)
+                          .toList();
+                    },
+                    onAddTag: _openTagSelection,
+                    onTabTap: (index) {
+                      if (index == _currentTabIndex) {
+                        ref.read(scrollToTopProvider.notifier).trigger();
                       }
-                      filter = SearchFilter(
-                        categoryId: currentCategory.id,
-                        categorySlug: currentCategory.slug,
-                        categoryName: currentCategory.name,
-                        parentCategorySlug: parentSlug,
-                      );
-                    }
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => SearchPage(initialFilter: filter),
-                      ),
-                    );
-                  },
-                  onDebugTopicId: () => _showTopicIdDialog(context),
-                  trailing: _buildTrailing(
-                    currentCategory,
-                    isLoggedIn,
-                    currentFilter,
-                  ),
-                ),
-              ),
-            ],
-            body: Column(
-              children: [
-                const OfflineIndicator(),
-                Expanded(
-                  child: TabBarView(
-                    controller: _tabController,
-                    children: [
-                      ExtendedVisibilityDetector(
-                        uniqueKey: const Key('tab_all'),
-                        child: _buildTabPage(null),
-                      ),
-                      for (int i = 0; i < pinnedIds.length; i++)
-                        ExtendedVisibilityDetector(
-                          uniqueKey: Key('tab_${pinnedIds[i]}'),
-                          child: _buildTabPage(pinnedIds[i]),
+                    },
+                    onCategoryManager: _openCategoryManager,
+                    onSearch: () {
+                      SearchFilter? filter;
+                      if (currentCategory != null) {
+                        String? parentSlug;
+                        if (currentCategory.parentCategoryId != null) {
+                          parentSlug =
+                              categoryMap?[currentCategory.parentCategoryId]
+                                  ?.slug;
+                        }
+                        filter = SearchFilter(
+                          categoryId: currentCategory.id,
+                          categorySlug: currentCategory.slug,
+                          categoryName: currentCategory.name,
+                          parentCategorySlug: parentSlug,
+                        );
+                      }
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => SearchPage(initialFilter: filter),
                         ),
-                    ],
+                      );
+                    },
+                    onDebugTopicId: () => _showTopicIdDialog(context),
+                    trailing: _buildTrailing(
+                      currentCategory,
+                      isLoggedIn,
+                      currentFilter,
+                    ),
                   ),
                 ),
               ],
+              body: Column(
+                children: [
+                  const OfflineIndicator(),
+                  Expanded(
+                    child: TabBarView(
+                      controller: _tabController,
+                      children: [
+                        ExtendedVisibilityDetector(
+                          uniqueKey: const Key('tab_all'),
+                          child: _buildTabPage(null),
+                        ),
+                        for (int i = 0; i < pinnedIds.length; i++)
+                          ExtendedVisibilityDetector(
+                            uniqueKey: Key('tab_${pinnedIds[i]}'),
+                            child: _buildTabPage(pinnedIds[i]),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -872,6 +941,7 @@ class _TopicsHeaderDelegate extends SliverPersistentHeaderDelegate {
   final TopicListFilter currentFilter;
   final List<String> currentTags;
   final Category? currentCategory;
+  final VoidCallback onOpenCategoryDrawer;
   final ValueChanged<TopicListFilter> onFilterChanged;
   final ValueChanged<String> onTagRemoved;
   final VoidCallback onAddTag;
@@ -891,6 +961,7 @@ class _TopicsHeaderDelegate extends SliverPersistentHeaderDelegate {
     required this.currentFilter,
     required this.currentTags,
     required this.currentCategory,
+    required this.onOpenCategoryDrawer,
     required this.onFilterChanged,
     required this.onTagRemoved,
     required this.onAddTag,
@@ -951,8 +1022,17 @@ class _TopicsHeaderDelegate extends SliverPersistentHeaderDelegate {
 
     final bgColor = Theme.of(context).scaffoldBackgroundColor;
 
-    return Container(
-      color: bgColor,
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: bgColor,
+        border: Border(
+          bottom: BorderSide(
+            color: Theme.of(context).colorScheme.outlineVariant.withValues(
+              alpha: (sortProgress * 0.35).clamp(0.0, 0.35),
+            ),
+          ),
+        ),
+      ),
       child: Column(
         children: [
           // 状态栏
@@ -970,51 +1050,66 @@ class _TopicsHeaderDelegate extends SliverPersistentHeaderDelegate {
                     child: Padding(
                       padding: const EdgeInsets.only(
                         top: 8,
-                        left: 16,
-                        right: 16,
+                        left: 10,
+                        right: 12,
                         bottom: 8,
                       ),
                       child: Row(
                         children: [
+                          if (!Responsive.showNavigationRail(context))
+                            IconButton(
+                              icon: const Icon(Icons.menu_rounded, size: 22),
+                              onPressed: onOpenCategoryDrawer,
+                              tooltip: context
+                                  .l10n
+                                  .feedSocialUx_categoriesDrawerTitle,
+                              visualDensity: VisualDensity.compact,
+                            ),
                           Expanded(
-                            child: GestureDetector(
-                              onTap: onSearch,
-                              child: Container(
-                                height: 40,
-                                decoration: BoxDecoration(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .surfaceContainerHighest
-                                      .withValues(alpha: 0.5),
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                ),
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      Icons.search,
-                                      size: 20,
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.onSurfaceVariant,
+                            child: Hero(
+                              tag: 'topics_search_capsule',
+                              child: Material(
+                                type: MaterialType.transparency,
+                                child: GestureDetector(
+                                  onTap: onSearch,
+                                  child: Container(
+                                    height: 40,
+                                    decoration: BoxDecoration(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .surfaceContainerHighest
+                                          .withValues(alpha: 0.5),
+                                      borderRadius: BorderRadius.circular(20),
                                     ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        context.l10n.topics_searchHint,
-                                        style: TextStyle(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.search,
+                                          size: 20,
                                           color: Theme.of(
                                             context,
                                           ).colorScheme.onSurfaceVariant,
-                                          fontSize: 14,
                                         ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            context.l10n.topics_searchHint,
+                                            style: TextStyle(
+                                              color: Theme.of(
+                                                context,
+                                              ).colorScheme.onSurfaceVariant,
+                                              fontSize: 14,
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                  ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -1400,7 +1495,12 @@ class _TopicListState extends ConsumerState<_TopicList>
         final newTopicCount = incomingState.incomingCountForCategory(
           widget.categoryId,
         );
+        final pinnedTopics = topics.where((t) => t.pinned).toList();
+        final regularTopics = topics.where((t) => !t.pinned).toList();
+        final hasPinnedGroup = pinnedTopics.isNotEmpty;
         final newTopicOffset = hasNewTopics ? 1 : 0;
+        final pinnedGroupOffset = hasPinnedGroup ? 1 : 0;
+        final enableLongPress = ref.watch(preferencesProvider).longPressPreview;
 
         return DesktopRefreshIndicator(
           refreshIndicatorKey: _refreshIndicatorKey,
@@ -1432,7 +1532,8 @@ class _TopicListState extends ConsumerState<_TopicList>
               child: ListView.builder(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.only(top: 8, bottom: 12),
-                itemCount: topics.length + newTopicOffset + 1,
+                itemCount:
+                    regularTopics.length + newTopicOffset + pinnedGroupOffset + 1,
                 itemBuilder: (context, index) {
                   if (hasNewTopics && index == 0) {
                     return _buildNewTopicIndicator(
@@ -1442,8 +1543,42 @@ class _TopicListState extends ConsumerState<_TopicList>
                     );
                   }
 
-                  final topicIndex = index - newTopicOffset;
-                  if (topicIndex >= topics.length) {
+                  final afterBannerIndex = index - newTopicOffset;
+                  if (hasPinnedGroup && afterBannerIndex == 0) {
+                    final pinnedUnread = pinnedTopics.fold<int>(
+                      0,
+                      (sum, t) => sum + t.unread,
+                    );
+                    final group = PinnedTopicsHeader(
+                      pinnedCount: pinnedTopics.length,
+                      unreadCount: pinnedUnread,
+                      initiallyExpanded: false,
+                      children: [
+                        for (final pinned in pinnedTopics)
+                          _buildFeedTopicItem(
+                            context: context,
+                            topic: pinned,
+                            isSelected: pinned.id == selectedTopicId,
+                            enableLongPress: enableLongPress,
+                            onTap: () => _openTopic(pinned),
+                          ),
+                      ],
+                    );
+                    if (!Responsive.isMobile(context)) {
+                      return Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            maxWidth: Breakpoints.maxContentWidth,
+                          ),
+                          child: group,
+                        ),
+                      );
+                    }
+                    return group;
+                  }
+
+                  final topicIndex = afterBannerIndex - pinnedGroupOffset;
+                  if (topicIndex >= regularTopics.length) {
                     final notifier = ref.watch(
                       topicListProvider(providerKey).notifier,
                     );
@@ -1486,23 +1621,16 @@ class _TopicListState extends ConsumerState<_TopicList>
                     );
                   }
 
-                  final topic = topics[topicIndex];
-                  final enableLongPress = ref
-                      .watch(preferencesProvider)
-                      .longPressPreview;
+                  final topic = regularTopics[topicIndex];
                   final shouldHighlight = _highlightedTopicIds.contains(
                     topic.id,
                   );
 
                   if (shouldHighlight) {
                     final theme = Theme.of(context);
-                    // 卡片正常背景色（需与 TopicCard / CompactTopicCard 的默认 color 一致）
-                    final normalColor = topic.pinned
-                        ? theme.colorScheme.surfaceContainerLow.withValues(
-                            alpha: 0.5,
-                          )
-                        : theme.cardTheme.color ??
-                              theme.colorScheme.surfaceContainerHighest;
+                    final normalColor =
+                        theme.cardTheme.color ??
+                        theme.colorScheme.surfaceContainerHighest;
                     final highlightColor = theme.colorScheme.primaryContainer
                         .withValues(alpha: 0.3);
                     return TweenAnimationBuilder<Color?>(
@@ -1515,7 +1643,7 @@ class _TopicListState extends ConsumerState<_TopicList>
                       curve: const Interval(0.2, 1.0, curve: Curves.easeOut),
                       onEnd: () => _highlightedTopicIds.remove(topic.id),
                       builder: (context, color, _) {
-                        return buildTopicItem(
+                        return _buildFeedTopicItem(
                           context: context,
                           topic: topic,
                           isSelected: topic.id == selectedTopicId,
@@ -1530,7 +1658,7 @@ class _TopicListState extends ConsumerState<_TopicList>
                     );
                   }
 
-                  return buildTopicItem(
+                  return _buildFeedTopicItem(
                     context: context,
                     topic: topic,
                     isSelected: topic.id == selectedTopicId,
@@ -1561,6 +1689,89 @@ class _TopicListState extends ConsumerState<_TopicList>
         ),
       ),
     );
+  }
+
+  Widget _buildFeedTopicItem({
+    required BuildContext context,
+    required Topic topic,
+    required bool isSelected,
+    required VoidCallback onTap,
+    required bool enableLongPress,
+    Color? highlightColor,
+  }) {
+    final onPreviewIntent = enableLongPress
+        ? () => unawaited(TopicPreviewDialog.preload(ref, topic.id))
+        : null;
+    void onOpenInNewTab() => Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => TopicDetailPage(
+          topicId: topic.id,
+          initialTitle: topic.title,
+          scrollToPostNumber: topic.lastReadPostNumber,
+        ),
+      ),
+    );
+    final Widget card = topic.pinned
+        ? CompactTopicCard(
+            topic: topic,
+            isSelected: isSelected,
+            highlightColor: highlightColor,
+            onTap: onTap,
+            onMiddleClick: onOpenInNewTab,
+            onPreviewIntent: onPreviewIntent,
+            onLongPressWithRect: enableLongPress
+                ? (rect) => TopicPreviewDialog.showMorphingPreviewDialog(
+                    context,
+                    topic: topic,
+                    onOpen: onTap,
+                    sourceRect: rect,
+                  )
+                : null,
+          )
+        : TopicCard(
+            topic: topic,
+            isSelected: isSelected,
+            highlightColor: highlightColor,
+            onTap: onTap,
+            onMiddleClick: onOpenInNewTab,
+            onOpenInNewTab: onOpenInNewTab,
+            onOpenInBrowser: () => WebViewPage.open(
+              context,
+              'https://www.nodeseek.com/post-${topic.id}-1',
+              title: topic.title,
+            ),
+            onCategoryTap: (category) => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => CategoryTopicsPage(category: category),
+              ),
+            ),
+            onTagTap: (tagName) => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => TagTopicsPage(tagName: tagName),
+              ),
+            ),
+            onPreviewIntent: onPreviewIntent,
+            onLongPressWithRect: enableLongPress
+                ? (rect) => TopicPreviewDialog.showMorphingPreviewDialog(
+                    context,
+                    topic: topic,
+                    onOpen: onTap,
+                    sourceRect: rect,
+                  )
+                : null,
+          );
+
+    if (!Responsive.isMobile(context)) {
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: Breakpoints.maxContentWidth,
+          ),
+          child: card,
+        ),
+      );
+    }
+    return card;
   }
 
   Widget _buildNewTopicIndicator(

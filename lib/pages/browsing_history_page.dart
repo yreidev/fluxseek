@@ -12,6 +12,7 @@ import '../widgets/topic/topic_list_skeleton.dart';
 import '../providers/preferences_provider.dart';
 import '../widgets/common/error_view.dart';
 import '../l10n/s.dart';
+import '../services/nodeseek/node_seek_service.dart';
 import '../widgets/desktop_refresh_indicator.dart';
 import 'topic_detail_page/topic_detail_page.dart';
 
@@ -30,6 +31,9 @@ class BrowsingHistoryPage extends ConsumerStatefulWidget {
 class _BrowsingHistoryPageState extends ConsumerState<BrowsingHistoryPage> {
   final ScrollController _scrollController = ScrollController();
   late final UserContentSearchNotifier _searchNotifier;
+  Set<int> _blockedUserIds = const {};
+  Set<String> _blockedUsernames = const {};
+  bool _showBlockedTopics = false;
 
   @override
   void initState() {
@@ -38,6 +42,49 @@ class _BrowsingHistoryPageState extends ConsumerState<BrowsingHistoryPage> {
     _searchNotifier = ref.read(
       userContentSearchProvider(SearchInType.seen).notifier,
     );
+    _loadBlockedUsers();
+  }
+
+  /// 加载当前账号屏蔽列表（失败时静默降级，不阻塞浏览历史）。
+  Future<void> _loadBlockedUsers() async {
+    if (!NodeSeekService.isOfficialHost) return;
+    if (ref.read(currentUserProvider).value == null) return;
+    try {
+      final list = await ref.read(nodeSeekClientProvider).getBlockList();
+      final ids = <int>{};
+      final names = <String>{};
+      for (final item in list) {
+        final idRaw = item['block_member_id'] ?? item['member_id'] ?? item['id'];
+        final id = idRaw is int ? idRaw : int.tryParse(idRaw?.toString() ?? '');
+        if (id != null && id > 0) ids.add(id);
+        final name =
+            (item['block_member_name'] ?? item['member_name'] ?? item['name'])
+                ?.toString()
+                .trim()
+                .toLowerCase();
+        if (name != null && name.isNotEmpty) names.add(name);
+      }
+      if (!mounted) return;
+      setState(() {
+        _blockedUserIds = ids;
+        _blockedUsernames = names;
+      });
+    } catch (_) {}
+  }
+
+  bool _isTopicFromBlockedUser(Topic topic) {
+    if (_blockedUserIds.isEmpty && _blockedUsernames.isEmpty) return false;
+    if (topic.posters.isNotEmpty) {
+      final op = topic.posters.first;
+      if (_blockedUserIds.contains(op.userId)) return true;
+      final opName = op.user?.username.trim().toLowerCase();
+      if (opName != null && _blockedUsernames.contains(opName)) return true;
+    }
+    final lastPoster = topic.lastPosterUsername?.trim().toLowerCase();
+    if (lastPoster != null && _blockedUsernames.contains(lastPoster)) {
+      return true;
+    }
+    return false;
   }
 
   @override
@@ -170,7 +217,12 @@ class _BrowsingHistoryPageState extends ConsumerState<BrowsingHistoryPage> {
       onRefresh: _onRefresh,
       child: historyAsync.when(
         data: (topics) {
-          if (topics.isEmpty) {
+          final blockedCount = topics.where(_isTopicFromBlockedUser).length;
+          final visibleTopics = _showBlockedTopics || blockedCount == 0
+              ? topics
+              : topics.where((t) => !_isTopicFromBlockedUser(t)).toList();
+
+          if (visibleTopics.isEmpty && blockedCount == 0) {
             return Center(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -186,12 +238,69 @@ class _BrowsingHistoryPageState extends ConsumerState<BrowsingHistoryPage> {
             );
           }
 
+          final hasBanner = blockedCount > 0;
+          final bannerOffset = hasBanner ? 1 : 0;
+
           return ListView.builder(
             controller: _scrollController,
             padding: const EdgeInsets.all(12),
-            itemCount: topics.length + 1,
+            itemCount: visibleTopics.length + bannerOffset + 1,
             itemBuilder: (context, index) {
-              if (index == topics.length) {
+              if (hasBanner && index == 0) {
+                final cs = Theme.of(context).colorScheme;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Material(
+                    color: cs.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(12),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.block_rounded,
+                            size: 16,
+                            color: cs.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              context.l10n.feedSocialUx_blockedHiddenCount(
+                                blockedCount,
+                              ),
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: cs.onSurfaceVariant),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => setState(
+                              () => _showBlockedTopics = !_showBlockedTopics,
+                            ),
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(0, 28),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: Text(
+                              _showBlockedTopics
+                                  ? context.l10n.feedSocialUx_blockedHide
+                                  : context.l10n.feedSocialUx_blockedShow,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }
+
+              final topicIndex = index - bannerOffset;
+              if (topicIndex == visibleTopics.length) {
                 final notifier = ref.watch(browsingHistoryProvider.notifier);
                 if (!notifier.hasMore) {
                   return Padding(
@@ -241,7 +350,7 @@ class _BrowsingHistoryPageState extends ConsumerState<BrowsingHistoryPage> {
                 return const SizedBox();
               }
 
-              final topic = topics[index];
+              final topic = visibleTopics[topicIndex];
               final enableLongPress = ref
                   .watch(preferencesProvider)
                   .longPressPreview;

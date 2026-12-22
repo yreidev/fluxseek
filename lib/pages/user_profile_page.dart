@@ -13,16 +13,13 @@ import '../utils/number_utils.dart';
 import '../utils/pagination_helper.dart';
 import '../services/emoji_handler.dart';
 import 'package:dio/dio.dart';
-import '../utils/url_helper.dart';
 import '../services/app_error_handler.dart';
 import '../utils/share_utils.dart';
 import '../providers/preferences_provider.dart';
-import '../widgets/common/flair_badge.dart';
-import '../widgets/common/grain_gradient_background.dart';
 import '../widgets/common/smart_avatar.dart';
 import '../widgets/content/html_content/html_content_widget.dart';
-import '../widgets/content/collapsed_html_content.dart';
 import '../widgets/post/reply_sheet.dart';
+import '../widgets/user/user_profile_header.dart';
 import '../widgets/user/user_profile_skeleton.dart';
 import '../widgets/badge/badge_ui_utils.dart';
 import '../services/toast_service.dart';
@@ -51,6 +48,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
   final ScrollController _scrollController = ScrollController();
+  final ProfileTextMeasureCache _textMeasureCache = ProfileTextMeasureCache();
   User? _user;
   UserSummary? _summary;
   bool _isLoading = true;
@@ -89,6 +87,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
 
   @override
   void dispose() {
+    _textMeasureCache.clear();
     _tabController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -992,508 +991,82 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
           return Stack(
             fit: StackFit.expand,
             children: [
-              // ===== 层 0: 背景 - shader 动画 + 径向渐变辉光 + 图片叠加 =====
-              // 用 ClipRect 裁剪溢出，内部固定为 expandedHeight，防止收起时 shader 被压扁
-              Positioned.fill(
-                child: ClipRect(
-                  child: OverflowBox(
-                    alignment: Alignment.topCenter,
-                    maxHeight: expandedHeight,
-                    child: SizedBox(
-                      height: expandedHeight,
-                      child: const GrainGradientBackground(),
-                    ),
-                  ),
-                ),
-              ),
-              if (hasBackground)
-                Image(
-                  image: appImageProvider(UrlHelper.resolveUrlWithCdn(bgUrl)),
-                  fit: BoxFit.cover,
-                  alignment: Alignment.center,
-                  frameBuilder:
-                      (context, child, frame, wasSynchronouslyLoaded) {
-                        if (wasSynchronouslyLoaded || frame != null) {
-                          return AnimatedOpacity(
-                            opacity: frame != null ? 1.0 : 0.0,
-                            duration: const Duration(milliseconds: 300),
-                            child: child,
-                          );
-                        }
-                        return const SizedBox.shrink();
-                      },
-                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                ),
-
-              // ===== 层 1: 统一压暗遮罩 - 随向上滑动变得更暗 =====
-              Container(
-                color: Color.lerp(
-                  Colors.black.withValues(alpha: 0.6), // 展开状态：默认更暗 (0.6)
-                  Colors.black.withValues(alpha: 0.85), // 收起状态：稍微透一点 (0.85)
-                  Curves.easeOut.transform(1.0 - t), // 使用 easeOut 曲线优化滑动体验
-                ),
+              // ===== 层 0-1: 模块化程序纹理封面 + 可选背景图 + 渐进压暗 =====
+              UserProfileCover(
+                seed: '${_user?.id ?? 0}:${_user?.username ?? widget.username}',
+                expandedHeight: expandedHeight,
+                collapseProgress: t,
+                backgroundUrl: hasBackground ? bgUrl : null,
               ),
 
-              // ===== 层 2: 用户信息内容 - 展开时显示，收起时淡出 =====
+              // ===== 层 2: 模块化用户信息头部 =====
               Positioned(
                 left: 20,
                 right: 20,
-                bottom: 36 + 24, // TabBar 高度 + 间距
+                bottom: 36 + 24,
                 child: Opacity(
                   opacity: contentOpacity,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // 头像、姓名、操作按钮一行
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          // 1. 头像 radius=36，flair 大小 30，偏移 right=-7, bottom=-4
-                          GestureDetector(
-                            onTap: () {
-                              if (_user?.getAvatarUrl() != null) {
-                                final avatarUrl = _user!.getAvatarUrl(
-                                  size: 360,
-                                );
-                                ImageViewerPage.open(
-                                  context,
-                                  avatarUrl,
-                                  heroTag: 'user_avatar_${_user!.username}',
-                                );
-                              }
-                            },
-                            child: Container(
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: Colors.white,
-                                  width: 2,
-                                ),
-                              ),
-                              child: AvatarWithFlair(
-                                flairSize: 30,
-                                flairRight: -7,
-                                flairBottom: -4,
-                                flairUrl: _user?.flairUrl,
-                                flairName: _user?.flairName,
-                                flairBgColor: _user?.flairBgColor,
-                                flairColor: _user?.flairColor,
-                                avatar: Hero(
-                                  tag: 'user_avatar_${_user?.username ?? ''}',
-                                  child: SmartAvatar(
-                                    imageUrl: _user?.getAvatarUrl() != null
-                                        ? _user!.getAvatarUrl(size: 144)
-                                        : null,
-                                    radius: 36,
-                                    fallbackText: _user?.username,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-
-                          // 2. 姓名、身份信息
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                // Row 1: Name + Status
-                                Row(
-                                  children: [
-                                    Flexible(
-                                      child: Text(
-                                        (_user?.name?.isNotEmpty == true)
-                                            ? _user!.name!
-                                            : (_user?.username ?? ''),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 22,
-                                          fontWeight: FontWeight.bold,
-                                          shadows: [
-                                            Shadow(
-                                              color: Colors.black45,
-                                              offset: Offset(0, 1),
-                                              blurRadius: 2,
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                    if (_user?.status != null) ...[
-                                      const SizedBox(width: 8),
-                                      Padding(
-                                        padding: const EdgeInsets.only(top: 4),
-                                        child: _buildStatusEmoji(
-                                          _user!.status!,
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-
-                                // Row 2: Username
-                                if (_user?.username != null)
-                                  Padding(
-                                    padding: const EdgeInsets.only(
-                                      top: 2,
-                                      bottom: 6,
-                                    ),
-                                    child: Text(
-                                      '@${_user?.username}',
-                                      style: TextStyle(
-                                        color: Colors.white.withValues(
-                                          alpha: 0.85,
-                                        ),
-                                        fontSize: 13,
-                                      ),
-                                    ),
-                                  )
-                                else
-                                  const SizedBox(height: 6), // 占位
-                              ],
-                            ),
-                          ),
-
-                          // 3. 操作按钮 (关注)
-                          if (_user != null && !isOwnProfile) ...[
-                            const SizedBox(width: 12),
-                            _buildFollowButton(isOwnProfile),
-                          ],
-                        ],
+                  child: UserProfileHeader(
+                    user: _user,
+                    summary: _summary,
+                    isOwnProfile: isOwnProfile,
+                    hasInfo: hasInfo,
+                    measureCache: _textMeasureCache,
+                    followButton: _buildFollowButton(isOwnProfile),
+                    onShowUserInfo: _showUserInfo,
+                    statusEmojiBuilder: _buildStatusEmoji,
+                    onAvatarTap: () {
+                      if (_user?.getAvatarUrl() != null) {
+                        final avatarUrl = _user!.getAvatarUrl(size: 360);
+                        ImageViewerPage.open(
+                          context,
+                          avatarUrl,
+                          heroTag: 'user_avatar_${_user!.username}',
+                        );
+                      }
+                    },
+                    onTapFollowing: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => FollowListPage(
+                          username: widget.username,
+                          isFollowing: true,
+                        ),
                       ),
-                      const SizedBox(height: 16),
-                      // 封禁/禁言状态 与 个人简介 互斥显示（与 网页端一致）
-                      if (_user!.isSuspended || _user!.isSilenced) ...[
-                        GestureDetector(
-                          onTap: _showUserInfo,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              // 封禁提示
-                              if (_user!.isSuspended) ...[
-                                _buildRestrictionBanner(
-                                  icon: Icons.block_rounded,
-                                  label: _user!.isSuspendedForever
-                                      ? context
-                                            .l10n
-                                            .userProfile_suspendedBannerForever
-                                      : context.l10n
-                                            .userProfile_suspendedBannerUntil(
-                                              TimeUtils.formatFullDate(
-                                                _user!.suspendedTill,
-                                              ),
-                                            ),
-                                  reason: _user!.suspendReason,
-                                  color: Colors.redAccent,
-                                ),
-                                if (_user!.isSilenced)
-                                  const SizedBox(height: 8),
-                              ],
-                              // 禁言提示
-                              if (_user!.isSilenced)
-                                _buildRestrictionBanner(
-                                  icon: Icons.mic_off_rounded,
-                                  label: _user!.isSilencedForever
-                                      ? context
-                                            .l10n
-                                            .userProfile_silencedBannerForever
-                                      : context.l10n
-                                            .userProfile_silencedBannerUntil(
-                                              TimeUtils.formatFullDate(
-                                                _user!.silencedTill,
-                                              ),
-                                            ),
-                                  reason: _user!.silenceReason,
-                                  color: Colors.orangeAccent,
-                                ),
-                            ],
-                          ),
+                    ),
+                    onTapFollowers: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => FollowListPage(
+                          username: widget.username,
+                          isFollowing: false,
                         ),
-                      ] else ...[
-                        // 个人简介（非封禁/禁言状态时显示）
-                        const SizedBox(height: 12),
-                        GestureDetector(
-                          onTap: hasInfo ? _showUserInfo : null,
-                          child: Container(
-                            height: 54,
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.1),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: hasBio
-                                      ? CollapsedHtmlContent(
-                                          html: _user!.bio!,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          textStyle: TextStyle(
-                                            color: Colors.white.withValues(
-                                              alpha: 0.9,
-                                            ),
-                                            fontSize: 14,
-                                            height: 1.3,
-                                          ),
-                                        )
-                                      : Text(
-                                          context.l10n.userProfile_noBio,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: Colors.white.withValues(
-                                              alpha: 0.5,
-                                            ),
-                                            fontSize: 14,
-                                            height: 1.3,
-                                            fontStyle: FontStyle.italic,
-                                          ),
-                                        ),
-                                ),
-                                if (hasInfo) ...[
-                                  const SizedBox(width: 8),
-                                  Icon(
-                                    Icons.chevron_right,
-                                    size: 16,
-                                    color: Colors.white.withValues(alpha: 0.6),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-
-                      // Stats
-                      const SizedBox(height: 16),
-                      if (_summary != null)
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            // 第一行：关注、粉丝
-                            if (_user?.totalFollowing != null ||
-                                _user?.totalFollowers != null)
-                              Wrap(
-                                spacing: 16,
-                                children: [
-                                  if (_user?.totalFollowing != null)
-                                    GestureDetector(
-                                      onTap: () => Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) => FollowListPage(
-                                            username: widget.username,
-                                            isFollowing: true,
-                                          ),
-                                        ),
-                                      ),
-                                      child: _buildStatSlot(
-                                        NumberUtils.formatCount(
-                                          _user!.totalFollowing!,
-                                        ),
-                                        context.l10n.userProfile_following,
-                                        _user!.totalFollowing!,
-                                      ),
-                                    ),
-                                  if (_user?.totalFollowers != null)
-                                    GestureDetector(
-                                      onTap: () => Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) => FollowListPage(
-                                            username: widget.username,
-                                            isFollowing: false,
-                                          ),
-                                        ),
-                                      ),
-                                      child: _buildStatSlot(
-                                        NumberUtils.formatCount(
-                                          _user!.totalFollowers!,
-                                        ),
-                                        context.l10n.userProfile_followers,
-                                        _user!.totalFollowers!,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            // 第二行：NodeSeek 核心统计
-                            if (_user?.totalFollowing != null ||
-                                _user?.totalFollowers != null)
-                              const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 16,
-                              children: [
-                                _buildStatSlot(
-                                  _summary!.daysVisited.toString(),
-                                  '加入天数',
-                                  _summary!.daysVisited,
-                                ),
-                                _buildStatSlot(
-                                  NumberUtils.formatCount(_user!.trustLevel),
-                                  '等级',
-                                  _user!.trustLevel,
-                                ),
-                                _buildStatSlot(
-                                  (_user!.gamificationScore ??
-                                          _summary!.likesReceived)
-                                      .toString(),
-                                  '鸡腿',
-                                  _user!.gamificationScore ??
-                                      _summary!.likesReceived,
-                                ),
-                                _buildStatSlot(
-                                  NumberUtils.formatCount(_summary!.topicCount),
-                                  '主题',
-                                  _summary!.topicCount,
-                                ),
-                                _buildStatSlot(
-                                  NumberUtils.formatCount(_summary!.postCount),
-                                  '评论',
-                                  _summary!.postCount,
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-
-                      // 最近活动时间
-                      if (_user?.lastPostedAt != null ||
-                          _user?.lastSeenAt != null) ...[
-                        const SizedBox(height: 12),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.flash_on_rounded,
-                                size: 12,
-                                color: Colors.white70,
-                              ),
-                              const SizedBox(width: 4),
-                              RelativeTimeText(
-                                dateTime:
-                                    _user?.lastSeenAt ?? _user!.lastPostedAt!,
-                                style: const TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 11,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-
-              // ===== 层 3: 收起时的标题栏内容 - 收起时显示，点击展开 =====
-              Positioned(
-                left: 60 + MediaQuery.of(context).padding.left, // 横屏时需加上左侧安全区
-                right: 48 + MediaQuery.of(context).padding.right, // 横屏时需加上右侧安全区
-                bottom: 14 + 36, // 调整位置适应 TabBar (36是TabBar高度)
-                child: GestureDetector(
-                  onTap: titleOpacity > 0.5
-                      ? () {
-                          _scrollController.animateTo(
-                            0,
-                            duration: const Duration(milliseconds: 300),
-                            curve: Curves.easeOut,
-                          );
-                        }
-                      : null,
-                  behavior: HitTestBehavior.opaque,
-                  child: Opacity(
-                    opacity: titleOpacity,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // 头像 radius=16，flair 大小 14，偏移 right=-3, bottom=-1
-                        AvatarWithFlair(
-                          flairSize: 14,
-                          flairRight: -3,
-                          flairBottom: -1,
-                          flairUrl: _user?.flairUrl,
-                          flairName: _user?.flairName,
-                          flairBgColor: _user?.flairBgColor,
-                          flairColor: _user?.flairColor,
-                          avatar: SmartAvatar(
-                            imageUrl: _user?.getAvatarUrl() != null
-                                ? _user!.getAvatarUrl(size: 64)
-                                : null,
-                            radius: 16,
-                            fallbackText: _user?.username,
-                            border: Border.all(color: Colors.white70, width: 1),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Flexible(
-                          child: Text(
-                            (_user?.name?.isNotEmpty == true)
-                                ? _user!.name!
-                                : (_user?.username ?? ''),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
 
-              // 移除之前的所有伪装层
+              // ===== 层 3: 收起态标题栏 =====
+              Positioned(
+                left: 60 + MediaQuery.of(context).padding.left,
+                right: 48 + MediaQuery.of(context).padding.right,
+                bottom: 14 + 36,
+                child: UserProfileCollapsedTitle(
+                  user: _user,
+                  opacity: titleOpacity,
+                  onTap: () {
+                    _scrollController.animateTo(
+                      0,
+                      duration: const Duration(milliseconds: 300),
+                      curve: Curves.easeOut,
+                    );
+                  },
+                ),
+              ),
             ],
           );
         },
-      ),
-    );
-  }
-
-  Widget _buildStatSlot(String value, String label, int rawValue) {
-    return Tooltip(
-      message: '$rawValue',
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.baseline,
-        textBaseline: TextBaseline.alphabetic,
-        children: [
-          Text(
-            value,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 17,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.7),
-              fontSize: 12,
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -1544,56 +1117,6 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               ),
             ),
           );
-  }
-
-  Widget _buildRestrictionBanner({
-    required IconData icon,
-    required String label,
-    required String? reason,
-    required Color color,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withValues(alpha: 0.3)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 16, color: color),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    color: color,
-                    fontSize: 13,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (reason != null && reason.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(
-              reason,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.8),
-                fontSize: 12,
-                height: 1.4,
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
   }
 
   Widget _buildStatusEmoji(UserStatus status) {

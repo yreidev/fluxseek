@@ -1,0 +1,82 @@
+{
+  "@@locale": "zh",
+  "feedSocialUx_expandExcerpt": "展开",
+  "feedSocialUx_collapseExcerpt": "收起",
+  "feedSocialUx_excerptCopied": "已复制摘要",
+  "feedSocialUx_openInNewTab": "在新页面打开",
+  "feedSocialUx_openInBrowser": "在内置浏览器打开",
+  "feedSocialUx_copyLink": "复制链接",
+  "feedSocialUx_linkCopied": "链接已复制",
+  "feedSocialUx_preview": "预览",
+  "feedSocialUx_pinnedTopics": "置顶话题",
+  "feedSocialUx_pinnedCount": "{count} 帖",
+  "@feedSocialUx_pinnedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "feedSocialUx_markPinnedRead": "一键已读",
+  "feedSocialUx_expandPinned": "展开置顶",
+  "feedSocialUx_collapsePinned": "收起置顶",
+  "feedSocialUx_readLater": "稍后阅读",
+  "feedSocialUx_readLaterAdded": "已加入稍后阅读",
+  "feedSocialUx_readLaterRemoved": "已从稍后阅读移除",
+  "feedSocialUx_readLaterFull": "稍后阅读列表已满（最多 10 篇）",
+  "feedSocialUx_categoriesDrawerTitle": "分类与标签",
+  "feedSocialUx_manageCategories": "管理分类",
+  "feedSocialUx_quickTags": "常用标签",
+  "feedSocialUx_allCategories": "全部话题",
+  "feedSocialUx_clearTags": "清空标签",
+  "feedSocialUx_notifTabAll": "全部",
+  "feedSocialUx_notifTabReplies": "回复我",
+  "feedSocialUx_notifTabMentions": "@我",
+  "feedSocialUx_notifFilterUnread": "仅未读",
+  "feedSocialUx_notifEmptyUnread": "暂无未读通知",
+  "feedSocialUx_notifEmptyReplies": "暂无回复通知",
+  "feedSocialUx_notifEmptyMentions": "暂无 @ 提醒",
+  "feedSocialUx_notifMarkTabRead": "标当前分类已读",
+  "feedSocialUx_notifTabMarkedRead": "已将当前分类标为已读",
+  "feedSocialUx_userCardViewProfile": "查看主页",
+  "feedSocialUx_userCardCopyUsername": "复制用户名",
+  "feedSocialUx_usernameCopied": "已复制 @{username}",
+  "@feedSocialUx_usernameCopied": {
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "feedSocialUx_userCardLevel": "等级",
+  "feedSocialUx_userCardChickens": "鸡腿",
+  "feedSocialUx_userCardTopics": "主题",
+  "feedSocialUx_userCardComments": "评论",
+  "feedSocialUx_userCardDaysJoined": "加入天数",
+  "feedSocialUx_userCardUidRequired": "当前站点按用户名查询需要 UID，请从帖子楼层点击进入",
+  "feedSocialUx_userCardFollowFailed": "关注操作失败",
+  "feedSocialUx_clipboardTitle": "检测到话题链接",
+  "feedSocialUx_clipboardMessage": "是否打开剪贴板中的话题 #{topicId}？",
+  "@feedSocialUx_clipboardMessage": {
+    "placeholders": {
+      "topicId": {
+        "type": "int"
+      }
+    }
+  },
+  "feedSocialUx_clipboardOpen": "打开话题",
+  "feedSocialUx_clipboardIgnore": "忽略",
+  "feedSocialUx_removeRecentSearch": "移除记录",
+  "feedSocialUx_loadingMoreResults": "正在加载更多结果…",
+  "feedSocialUx_jumpToPost": "跳转楼层",
+  "feedSocialUx_blockedHiddenCount": "已隐藏 {count} 条已屏蔽用户的话题",
+  "@feedSocialUx_blockedHiddenCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "feedSocialUx_blockedShow": "显示",
+  "feedSocialUx_blockedHide": "隐藏"
+}
