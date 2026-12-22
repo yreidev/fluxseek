@@ -7,6 +7,7 @@ import '../../../providers/nested_topic_provider.dart';
 import '../../../utils/responsive.dart';
 import '../../../widgets/nested/nested_post_card.dart';
 import '../../../widgets/post/post_item/post_item.dart';
+import '../../../widgets/user/user_card.dart';
 import 'topic_detail_header.dart';
 
 /// 嵌套视图帖子列表 — 在现有 TopicDetailPage 内替换平铺帖子流
@@ -221,6 +222,8 @@ class _NestedPostListState extends ConsumerState<NestedPostList> {
                 onJumpToPost: widget.onJumpToPost,
                 onSolutionChanged: widget.onSolutionChanged,
                 expansionState: _expansionState,
+                onAvatarTap: (ctx, username, userId) =>
+                    showUserCard(ctx, username: username, uid: userId),
               );
             },
           ),

@@ -514,6 +514,7 @@ class _PostRepliesSheetContentState
                       post: post,
                       hideToolbar: state.hideToolbar,
                       topicId: widget.topicId,
+                      context: context,
                       onQuoteSelection: _handleQuoteSelection,
                       codeContext: _lastCodeSelectionContext,
                     );

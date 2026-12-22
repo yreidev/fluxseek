@@ -190,6 +190,7 @@ class _PostItemState extends ConsumerState<PostItem> {
                             post: post,
                             hideToolbar: state.hideToolbar,
                             topicId: widget.topicId,
+                            context: context,
                             onQuoteSelection: widget.onQuoteSelection,
                             codeContext: _lastCodeSelectionContext,
                           );

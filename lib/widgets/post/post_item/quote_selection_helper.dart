@@ -1,12 +1,16 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import '../../../l10n/s.dart';
 import '../../../models/topic.dart';
+import '../../../services/crypto_toolbox/crypto_toolbox_service.dart';
 import '../../../services/toast_service.dart';
 import '../../../utils/code_selection_context.dart';
 import '../../../utils/html_text_mapper.dart';
 import '../../../utils/html_to_markdown.dart';
 import '../../../utils/quote_builder.dart';
+import '../../crypto/crypto_decrypt_sheet.dart';
 
 typedef QuoteSelectionCallback = void Function(String selectedText, Post post);
 
@@ -83,6 +87,7 @@ class QuoteSelectionHelper {
     required Post? post,
     required VoidCallback hideToolbar,
     required int topicId,
+    BuildContext? context,
     QuoteSelectionCallback? onQuoteSelection,
     CodeSelectionContext? codeContext,
   }) {
@@ -125,6 +130,27 @@ class QuoteSelectionHelper {
         },
       ),
     );
+    if (context != null &&
+        CryptoToolboxService.detectCandidates(plainText).isNotEmpty) {
+      items.insert(
+        2,
+        ContextMenuButtonItem(
+          label: S.current.readerEditorUx_cryptoDecrypt,
+          onPressed: () {
+            if (context.mounted) {
+              unawaited(
+                showCryptoDecryptSheet(
+                  context,
+                  input: plainText,
+                  onQuoteReply: (output) => onQuoteSelection(output, post),
+                ),
+              );
+            }
+            hideToolbar();
+          },
+        ),
+      );
+    }
 
     return items;
   }

@@ -459,6 +459,12 @@ class _ReplySheetState extends ConsumerState<ReplySheet> {
           size: 16,
           color: theme.colorScheme.outline,
         );
+      case DraftSaveStatus.localOnly:
+        return Icon(
+          Icons.phone_android_outlined,
+          size: 16,
+          color: theme.colorScheme.outline,
+        );
       case DraftSaveStatus.error:
         return Icon(
           Icons.cloud_off_outlined,

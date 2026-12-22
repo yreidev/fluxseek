@@ -152,6 +152,7 @@ flutter:
     - assets/images/
     - assets/ai_brands/
     - assets/icons/thinking/
+    - assets/fonts/catalog.json
 
 
 

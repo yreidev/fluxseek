@@ -494,6 +494,7 @@ class _TopicPostListState extends State<TopicPostList> {
           post: _activeLongSelectionPost,
           hideToolbar: state.hideToolbar,
           topicId: detail.id,
+          context: context,
           onQuoteSelection: onQuoteSelection,
           codeContext: _lastLongCodeSelectionContext,
         );

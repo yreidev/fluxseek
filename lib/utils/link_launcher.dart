@@ -72,14 +72,26 @@ Future<void> launchExternalLink(BuildContext context, String url) async {
       case LinkRiskLevel.normal:
       case LinkRiskLevel.risky:
       case LinkRiskLevel.dangerous:
-        // 需要确认的链接，显示确认对话框
-        final confirmed = await showExternalLinkConfirmDialog(
+        // 需要确认的链接，显示确认对话框（内置浏览器 / 系统浏览器双选）
+        final choice = await showExternalLinkOpenDialog(
           context,
           url,
           riskLevel,
         );
-        if (confirmed != true) return;
-        break;
+        if (choice == null) return;
+        switch (choice) {
+          case ExternalLinkOpenChoice.inAppBrowser:
+            if (uri.scheme == 'http' || uri.scheme == 'https') {
+              if (!context.mounted) return;
+              WebViewPage.open(context, url);
+              return;
+            }
+          case ExternalLinkOpenChoice.systemBrowser:
+            if (await canLaunchUrl(uri)) {
+              await launchUrl(uri, mode: LaunchMode.externalApplication);
+            }
+            return;
+        }
     }
   }
 

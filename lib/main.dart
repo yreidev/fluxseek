@@ -37,7 +37,13 @@ import 'services/network/doh/network_settings_service.dart';
 import 'services/network/proxy/proxy_settings_service.dart';
 import 'services/network/webview/webview_adapter_settings_service.dart';
 import 'services/cf_challenge_logger.dart';
+import 'services/cf_challenge_service.dart';
 import 'services/cf_clearance_refresh_service.dart';
+import 'services/clipboard_topic_link_service.dart';
+import 'services/fonts/font_download_service.dart';
+import 'services/browser_tabs.dart';
+import 'services/navigation/back_exit_guard.dart';
+import 'services/navigation/keyboard_focus_guard.dart';
 import 'services/update_service.dart';
 import 'services/update_checker_helper.dart';
 import 'services/deep_link_service.dart';
@@ -67,6 +73,10 @@ import 'widgets/preheat_gate.dart';
 import 'widgets/onboarding_gate.dart';
 import 'widgets/layout/adaptive_scaffold.dart';
 import 'widgets/layout/adaptive_navigation.dart';
+import 'widgets/browser/browser_dock_host.dart';
+import 'widgets/common/app_background_layer.dart';
+import 'widgets/esc_fallback_observer.dart';
+import 'settings/definitions/appearance_defs.dart';
 import 'widgets/notification/notification_quick_panel.dart';
 import 'widgets/read_later/read_later_bubble.dart';
 import 'navigation/nav_action_bus.dart';
@@ -176,6 +186,8 @@ Future<void> main() async {
     }),
   );
   await NetworkSettingsService.instance.initialize(prefs);
+  await CfChallengeService().ensurePrefsLoaded();
+  await FontDownloadService.instance.init(prefs: prefs);
   CfClearanceRefreshService().initialize(prefs);
 
   // 初始化下载服务（依赖网络栈已就绪）
@@ -311,12 +323,30 @@ Future<void> main() async {
   );
 }
 
-class MainApp extends ConsumerWidget {
+class MainApp extends ConsumerStatefulWidget {
   const MainApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MainApp> createState() => _MainAppState();
+}
+
+class _MainAppState extends ConsumerState<MainApp> {
+  final _keyboardFocusGuard = KeyboardFocusGuard();
+  final _escFallbackObserver = EscFallbackObserver(
+    enableGlobalKeyHandler: true,
+  );
+
+  @override
+  void dispose() {
+    _escFallbackObserver.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final themeState = ref.watch(themeProvider);
+    final appBackground = ref.watch(appBackgroundProvider);
+    final paperTextureEnabled = ref.watch(paperTextureEnabledProvider);
     ref.listen<Locale?>(localeProvider, (_, next) {
       unawaited(_syncSlangLocale(next));
     });
@@ -341,7 +371,11 @@ class MainApp extends ConsumerWidget {
           child: Builder(
             builder: (context) => MaterialApp(
               navigatorKey: navigatorKey,
-              navigatorObservers: [appRouteObserver],
+              navigatorObservers: [
+                appRouteObserver,
+                _keyboardFocusGuard,
+                _escFallbackObserver,
+              ],
               title: AppConstants.appName,
               locale: TranslationProvider.of(context).flutterLocale,
               localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -383,9 +417,19 @@ class MainApp extends ConsumerWidget {
                     // 关闭系统自动 scrim，实现完全沉浸
                     systemNavigationBarContrastEnforced: false,
                   ),
-                  child: Stack(
-                    fit: StackFit.passthrough,
-                    children: [child!, const ReadLaterBubble()],
+                  child: AppBackgroundLayer(
+                    background: appBackground,
+                    enablePaperTexture: paperTextureEnabled,
+                    child: Stack(
+                      fit: StackFit.passthrough,
+                      children: [
+                        BrowserDockHost(
+                          controller: BrowserTabsController.instance,
+                          child: child!,
+                        ),
+                        const ReadLaterBubble(),
+                      ],
+                    ),
                   ),
                 );
 
@@ -457,7 +501,7 @@ class _MainPageState extends ConsumerState<MainPage>
   Timer? _pendingSingleTap;
   List<NavEntry> _lastResolvedEntries = const [];
   Timer? _resumeDebounceTimer;
-  DateTime? _lastBackPressTime;
+  final _backExitGuard = BackExitGuard();
 
   // 不能是 const，需要传入 isActive
 
@@ -717,6 +761,7 @@ class _MainPageState extends ConsumerState<MainPage>
       _enterBackground();
       CfClearanceRefreshService().pause();
     } else if (state == AppLifecycleState.resumed) {
+      _backExitGuard.reset();
       // 延迟执行，避免系统配置变更（主题切换等）触发的假 resume
       _resumeDebounceTimer?.cancel();
       _resumeDebounceTimer = Timer(const Duration(milliseconds: 500), () {
@@ -731,6 +776,11 @@ class _MainPageState extends ConsumerState<MainPage>
         ConnectivityService().check();
         // 恢复 cf_clearance 自动续期监控
         CfClearanceRefreshService().resume();
+        // 检测剪贴板中的话题链接（FNV-1a 去重避免重复弹窗）
+        final navContext = navigatorKey.currentContext;
+        if (navContext != null) {
+          unawaited(ClipboardTopicLinkService.checkAndPrompt(navContext));
+        }
       });
     }
   }
@@ -873,12 +923,9 @@ class _MainPageState extends ConsumerState<MainPage>
           NotificationQuickPanel.dismiss();
           return;
         }
-        final now = DateTime.now();
-        if (_lastBackPressTime != null &&
-            now.difference(_lastBackPressTime!).inMilliseconds < 2000) {
+        if (_backExitGuard.shouldExit()) {
           SystemNavigator.pop();
         } else {
-          _lastBackPressTime = now;
           ToastService.showInfo(S.current.toast_pressAgainToExit);
         }
       },
