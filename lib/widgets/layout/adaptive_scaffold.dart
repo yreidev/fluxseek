@@ -7,12 +7,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
+import '../../models/category.dart';
+import '../../pages/category_topics_page.dart';
 import '../../pages/topics_page.dart';
 import '../../providers/category_provider.dart';
+import '../../providers/pinned_categories_provider.dart';
 import '../../providers/preferences_provider.dart';
 import '../../providers/topic_list/tab_state_provider.dart';
 import '../../utils/responsive.dart';
 import '../notification/notification_quick_panel.dart';
+import '../topic/category_drawer.dart';
 import '../topic/category_tab_manager_sheet.dart';
 import 'adaptive_navigation.dart';
 import 'category_shortcuts.dart';
@@ -261,8 +265,104 @@ class AdaptiveScaffold extends ConsumerWidget {
             left: overlayLeftInset,
             child: const SidebarNotificationPanel(),
           ),
+          // 分类侧栏：宿主挂在 AdaptiveScaffold 顶层 Stack 末位，完整覆盖底栏与首页 FAB，
+          // 同时天然处于后续推入的详情/分类路由之下（1:1 对齐 FluxDO）。
+          Positioned.fill(
+            child: _AdaptiveCategoryDrawerOverlay(
+              selectedIndex: selectedIndex,
+              onDestinationSelected: onDestinationSelected,
+              enableEdgeSwipe: !showRail && selectedIndex == 0,
+            ),
+          ),
         ],
       ),
+    );
+  }
+}
+
+class _AdaptiveCategoryDrawerOverlay extends ConsumerWidget {
+  const _AdaptiveCategoryDrawerOverlay({
+    required this.selectedIndex,
+    required this.onDestinationSelected,
+    required this.enableEdgeSwipe,
+  });
+
+  final int selectedIndex;
+  final ValueChanged<int> onDestinationSelected;
+  final bool enableEdgeSwipe;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final categoryMap = ref.watch(categoryMapProvider).value;
+    final drawerCategories =
+        categoryMap?.values.toList() ?? const <Category>[];
+    final currentCategoryId = ref.watch(currentTabCategoryIdProvider);
+    final currentTags = ref.watch(tabTagsProvider(currentCategoryId));
+    final quickTags = ref.watch(tagsProvider).value ?? const <String>[];
+
+    return ControlledCategoryDrawer(
+      key: CategoryDrawerHost.drawerKey,
+      categories: drawerCategories,
+      selectedCategoryId: currentCategoryId,
+      selectedTags: currentTags,
+      quickTags: quickTags,
+      enableEdgeSwipe: enableEdgeSwipe,
+      onSelectCategory: (selectedId) {
+        final sidebarController = ref.read(
+          activeSidebarCategoryIdProvider.notifier,
+        );
+        if (selectedId == null) {
+          sidebarController.state = null;
+          ref.read(currentTabCategoryIdProvider.notifier).state = null;
+          if (selectedIndex != 0) {
+            onDestinationSelected(0);
+          }
+          return;
+        }
+        final allPinnedIds = ref.read(pinnedCategoriesProvider);
+        final visibleIds = ref.read(visibleCategoryIdsProvider);
+        final pinnedIds = visibleIds != null
+            ? allPinnedIds.where((id) => visibleIds.contains(id)).toList()
+            : allPinnedIds;
+        if (pinnedIds.contains(selectedId)) {
+          sidebarController.state = selectedId;
+          ref.read(currentTabCategoryIdProvider.notifier).state = selectedId;
+          if (selectedIndex != 0) {
+            onDestinationSelected(0);
+          }
+          return;
+        }
+        final category = categoryMap?[selectedId];
+        if (category != null) {
+          Navigator.of(context).push(
+            InteractionPageRoute(
+              builder: (_) => CategoryTopicsPage(category: category),
+            ),
+          );
+        }
+      },
+      onToggleTag: (tag) {
+        final activeCategoryId = ref.read(currentTabCategoryIdProvider);
+        final existing = ref.read(tabTagsProvider(activeCategoryId));
+        final next = existing.contains(tag)
+            ? existing.where((t) => t != tag).toList()
+            : [...existing, tag];
+        ref.read(tabTagsProvider(activeCategoryId).notifier).state = next;
+        if (selectedIndex != 0) {
+          onDestinationSelected(0);
+        }
+      },
+      onClearTags: () {
+        final activeCategoryId = ref.read(currentTabCategoryIdProvider);
+        ref.read(tabTagsProvider(activeCategoryId).notifier).state = const [];
+      },
+      onManageCategories: () {
+        Navigator.of(context).push(
+          InteractionPageRoute(
+            builder: (_) => const PinnedCategoryEditPage(),
+          ),
+        );
+      },
     );
   }
 }

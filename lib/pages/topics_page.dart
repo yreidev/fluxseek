@@ -56,13 +56,11 @@ import '../widgets/layout/master_detail_layout.dart';
 import '../widgets/offline_indicator.dart';
 import '../widgets/read_later/read_later_feed_entry.dart';
 import '../widgets/topic/category_drawer.dart';
-import '../widgets/topic/category_tab_manager_sheet.dart';
 import '../widgets/topic/filter_dropdown.dart';
 import '../widgets/topic/keyword_filter_hint_bar.dart';
 import '../widgets/topic/pinned_topics_header.dart';
 import '../widgets/topic/topic_item_builder.dart';
 import '../widgets/topic/topic_list_skeleton.dart';
-import 'category_topics_page.dart';
 import 'search_page.dart';
 import 'topic_detail_page/topic_detail_page.dart';
 import 'webview_login_page.dart';
@@ -882,23 +880,6 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
     CategoryDrawerHost.open();
   }
 
-  Future<void> _openCategoryManager() async {
-    final categoryId = await showAppBottomSheet<int>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => const CategoryTabManagerSheet(),
-    );
-
-    if (categoryId != null && mounted) {
-      final tabIndex = _visiblePinnedIds.indexOf(categoryId);
-      if (tabIndex >= 0) {
-        _tabController.animateTo(tabIndex + 1);
-      }
-    }
-  }
-
   Future<void> _openTagSelection() async {
     final categoryId = _currentCategoryId();
     final currentTags = ref.read(tabTagsProvider(categoryId));
@@ -1094,104 +1075,63 @@ class _TopicsPageState extends ConsumerState<TopicsPage>
     );
     final filterMenu = _buildFilterMenu(isLoggedIn, currentFilter, titlePrefix);
 
-    final drawerCategories = categoryMap?.values.toList() ?? const <Category>[];
-    final quickTags = ref.watch(tagsProvider).value ?? const <String>[];
-
-    return ControlledCategoryDrawer(
-      categories: drawerCategories,
-      selectedCategoryId: currentCategoryId,
-      selectedTags: currentTags,
-      quickTags: quickTags,
-      enableEdgeSwipe: !Responsive.showNavigationRail(context),
-      onSelectCategory: (selectedId) {
-        if (selectedId == null) {
-          _tabController.animateTo(0);
-          return;
-        }
-        final tabIndex = pinnedIds.indexOf(selectedId);
-        if (tabIndex >= 0) {
-          _tabController.animateTo(tabIndex + 1);
-          return;
-        }
-        final category = categoryMap?[selectedId];
-        if (category != null) {
-          Navigator.of(context).push(
-            InteractionPageRoute(
-              builder: (_) => CategoryTopicsPage(category: category),
-            ),
-          );
+    return Listener(
+      onPointerDown: (_) => _cancelSnap(cancelPointerScrollSession: true),
+      onPointerSignal: (event) {
+        if (event is PointerScrollEvent && _shouldHandlePointerScroll(event)) {
+          _onPointerScroll(event);
         }
       },
-      onToggleTag: (tag) {
-        final existing = ref.read(tabTagsProvider(currentCategoryId));
-        final next = existing.contains(tag)
-            ? existing.where((t) => t != tag).toList()
-            : [...existing, tag];
-        ref.read(tabTagsProvider(currentCategoryId).notifier).state = next;
-      },
-      onClearTags: () {
-        ref.read(tabTagsProvider(currentCategoryId).notifier).state = const [];
-      },
-      onManageCategories: _openCategoryManager,
-      child: Listener(
-        onPointerDown: (_) => _cancelSnap(cancelPointerScrollSession: true),
-        onPointerSignal: (event) {
-          if (event is PointerScrollEvent &&
-              _shouldHandlePointerScroll(event)) {
-            _onPointerScroll(event);
-          }
-        },
-        child: NotificationListener<ScrollNotification>(
-          onNotification: _handleScrollNotification,
-          child: ScrollConfiguration(
-            behavior: ScrollConfiguration.of(
-              context,
-            ).copyWith(scrollbars: false, overscroll: false),
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  top: topPadding + _toolbarRowHeight,
-                  child: DirectionalTabBarView(
-                    controller: _tabController,
-                    physics: _pagerPhysics,
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _handleScrollNotification,
+        child: ScrollConfiguration(
+          behavior: ScrollConfiguration.of(
+            context,
+          ).copyWith(scrollbars: false, overscroll: false),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                top: topPadding + _toolbarRowHeight,
+                child: DirectionalTabBarView(
+                  controller: _tabController,
+                  physics: _pagerPhysics,
+                  children: [
+                    _buildTabPage(null, topicCategoryMap),
+                    for (final id in pinnedIds)
+                      _buildTabPage(id, topicCategoryMap),
+                  ],
+                ),
+              ),
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: _CollapsibleHeader(
+                  key: _headerRootKey,
+                  controller: _headerController,
+                  statusBarHeight: topPadding,
+                  toolbarChild: _buildToolbar(isLoggedIn, filterMenu),
+                  onSearchTap: _openSearch,
+                  bellVisible:
+                      isLoggedIn && !Responsive.showNavigationRail(context),
+                  flightLabel: _ChipFlightLabel(
+                    headerController: _headerController,
+                    tabController: _tabController,
+                    nameResolver: tabNameOf,
+                    chipKey: _selectedChipKey,
+                    anchorKey: _titlePrefixAnchorKey,
+                    headerKey: _headerRootKey,
+                  ),
+                  collapsibleChild: Column(
                     children: [
-                      _buildTabPage(null, topicCategoryMap),
-                      for (final id in pinnedIds)
-                        _buildTabPage(id, topicCategoryMap),
+                      if (pinnedIds.isNotEmpty)
+                        _buildNavRow(pinnedIds, categoryMap),
+                      if (currentTags.isNotEmpty) _buildTagsRow(currentTags),
                     ],
                   ),
                 ),
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  child: _CollapsibleHeader(
-                    key: _headerRootKey,
-                    controller: _headerController,
-                    statusBarHeight: topPadding,
-                    toolbarChild: _buildToolbar(isLoggedIn, filterMenu),
-                    onSearchTap: _openSearch,
-                    bellVisible:
-                        isLoggedIn && !Responsive.showNavigationRail(context),
-                    flightLabel: _ChipFlightLabel(
-                      headerController: _headerController,
-                      tabController: _tabController,
-                      nameResolver: tabNameOf,
-                      chipKey: _selectedChipKey,
-                      anchorKey: _titlePrefixAnchorKey,
-                      headerKey: _headerRootKey,
-                    ),
-                    collapsibleChild: Column(
-                      children: [
-                        if (pinnedIds.isNotEmpty)
-                          _buildNavRow(pinnedIds, categoryMap),
-                        if (currentTags.isNotEmpty) _buildTagsRow(currentTags),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),

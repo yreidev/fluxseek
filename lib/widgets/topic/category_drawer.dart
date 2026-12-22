@@ -92,7 +92,7 @@ class ControlledCategoryDrawer extends StatefulWidget {
   const ControlledCategoryDrawer({
     super.key,
     this.controller,
-    required this.child,
+    this.child,
     required this.categories,
     this.selectedCategoryId,
     this.selectedTags = const [],
@@ -106,7 +106,7 @@ class ControlledCategoryDrawer extends StatefulWidget {
   });
 
   final ControlledCategoryDrawerController? controller;
-  final Widget child;
+  final Widget? child;
   final List<Category> categories;
   final int? selectedCategoryId;
   final List<String> selectedTags;
@@ -291,7 +291,7 @@ class ControlledCategoryDrawerState extends State<ControlledCategoryDrawer>
 
     return Stack(
       children: [
-        widget.child,
+        if (widget.child != null) widget.child!,
         if (widget.enableEdgeSwipe)
           Positioned(
             left: 0,

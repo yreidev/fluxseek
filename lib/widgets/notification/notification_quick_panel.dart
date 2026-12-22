@@ -316,18 +316,18 @@ class _SidebarNotificationPanelState
     with SingleTickerProviderStateMixin {
   late final AnimationController _animController;
   late final Animation<double> _animation;
-  late final ShortcutSurfaceBinding _shortcutSurfaceBinding =
-      ShortcutSurfaceBinding(
-        ref: ref,
-        id: ShortcutSurfaceIds.notifications,
-        triggerAction: ShortcutAction.toggleNotifications,
-        repeatBehavior: ShortcutSurfaceRepeatBehavior.toggle,
-      );
+  late final ShortcutSurfaceBinding _shortcutSurfaceBinding;
   bool _wasVisible = false;
 
   @override
   void initState() {
     super.initState();
+    _shortcutSurfaceBinding = ShortcutSurfaceBinding(
+      ref: ref,
+      id: ShortcutSurfaceIds.notifications,
+      triggerAction: ShortcutAction.toggleNotifications,
+      repeatBehavior: ShortcutSurfaceRepeatBehavior.toggle,
+    );
     _animController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 250),
