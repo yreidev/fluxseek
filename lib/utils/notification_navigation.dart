@@ -2,10 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/notification.dart';
 import '../providers/nodeseek_providers.dart';
-import '../services/nodeseek/node_seek_service.dart';
 import '../pages/topic_detail_page/topic_detail_page.dart';
 import '../pages/user_profile_page.dart';
-import '../pages/badge_page.dart';
 import '../services/local_notification_service.dart';
 import '../widgets/notification/notification_quick_panel.dart';
 
@@ -34,8 +32,7 @@ void handleNotificationTap(
     // 异步发送标记已读请求（NodeSeek 区分 at-me 与 reply-to-me 端点）
     final client = ref.read(nodeSeekClientProvider);
     final Future<void> markReadFuture =
-        NodeSeekService.isOfficialHost &&
-            notification.notificationType == NotificationType.mentioned
+        notification.notificationType == NotificationType.mentioned
         ? client.markAtMeRead([notification.id])
         : client.markNotificationRead(notification.id);
     markReadFuture.catchError((e) {
@@ -59,19 +56,6 @@ void handleNotificationTap(
       break;
 
     case NotificationType.grantedBadge:
-      if (notification.data.badgeId != null) {
-        final currentUser = ref.read(currentUserProvider).value;
-        _pushOnRootNavigator(
-          context,
-          BadgePage(
-            badgeId: notification.data.badgeId!,
-            badgeSlug: notification.data.badgeSlug,
-            username: currentUser?.username,
-          ),
-        );
-      }
-      break;
-
     case NotificationType.membershipRequestAccepted:
       break;
 

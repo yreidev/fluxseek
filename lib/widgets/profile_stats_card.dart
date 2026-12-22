@@ -3,13 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/profile_stats_config.dart';
 import '../models/user.dart';
-import '../models/connect_stats.dart';
 import '../providers/core_providers.dart';
-import '../providers/directory_providers.dart';
 import '../providers/profile_stats_provider.dart';
 import '../utils/number_utils.dart';
 import '../l10n/s.dart';
-import '../constants.dart';
 import 'common/loading_spinner.dart';
 
 /// 统计卡片渲染组件（个人页使用）
@@ -299,38 +296,14 @@ class _StatsCardContent extends ConsumerWidget {
     );
   }
 
-  /// 按需从不同数据源获取数据
+  /// 获取全量统计数据
   _ResolvedData _resolve(WidgetRef ref) {
-    switch (config.dataSource) {
-      case StatsDataSource.summary:
-        final state = ref.watch(userSummaryProvider);
-        return _ResolvedData(
-          values: _fromSummary(state.value),
-          isLoading: state.isLoading && !state.hasValue,
-        );
-      case StatsDataSource.connect:
-        if (!AppConstants.siteFeatures.connectStats) {
-          return _ResolvedData(
-            values: _fromSummary(ref.watch(userSummaryProvider).value),
-          );
-        }
-        final state = ref.watch(connectStatsProvider);
-        if (state.value != null) {
-          return _ResolvedData(values: _fromConnect(state.value!));
-        }
-        if (state.isLoading) {
-          return const _ResolvedData(isLoading: true);
-        }
-        if (state.hasError) {
-          return _ResolvedData(
-            values: _fromSummary(ref.watch(userSummaryProvider).value),
-            hasError: true,
-          );
-        }
-        return _ResolvedData(
-          values: _fromSummary(ref.watch(userSummaryProvider).value),
-        );
-    }
+    final state = ref.watch(userSummaryProvider);
+    return _ResolvedData(
+      values: _fromSummary(state.value),
+      isLoading: state.isLoading && !state.hasValue,
+      hasError: state.hasError && !state.hasValue,
+    );
   }
 
   Map<ProfileStatType, int> _fromSummary(UserSummary? s) {
@@ -346,19 +319,6 @@ class _StatsCardContent extends ConsumerWidget {
       ProfileStatType.recentTimeRead: s.recentTimeRead,
       ProfileStatType.bookmarkCount: s.bookmarkCount,
       ProfileStatType.topicsEntered: s.topicsEntered,
-    };
-  }
-
-  Map<ProfileStatType, int> _fromConnect(ConnectStats c) {
-    return {
-      ProfileStatType.daysVisited: c.daysVisited,
-      ProfileStatType.postsReadCount: c.postsRead,
-      ProfileStatType.likesReceived: c.likesReceived,
-      ProfileStatType.likesGiven: c.likesGiven,
-      ProfileStatType.topicsEntered: c.topicsViewed,
-      ProfileStatType.topicsRepliedTo: c.topicsRepliedTo,
-      ProfileStatType.likesReceivedDays: c.likesReceivedDays,
-      ProfileStatType.likesReceivedUsers: c.likesReceivedUsers,
     };
   }
 }
@@ -430,8 +390,6 @@ String getDataSourceLabel(StatsDataSource source) {
   switch (source) {
     case StatsDataSource.summary:
       return S.current.profileStats_sourceSummary;
-    case StatsDataSource.connect:
-      return S.current.profileStats_sourceConnect;
   }
 }
 

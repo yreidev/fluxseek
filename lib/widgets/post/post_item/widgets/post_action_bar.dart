@@ -16,9 +16,6 @@ class PostActionBar extends StatelessWidget {
   final int dislikeCount;
   final int upvoteCount;
   final GlobalKey likeButtonKey;
-  final List<Post> replies;
-  final ValueNotifier<bool> isLoadingRepliesNotifier;
-  final ValueNotifier<bool> showRepliesNotifier;
   final VoidCallback onToggleLike;
   final VoidCallback onToggleDislike;
   final VoidCallback onToggleUpvote;
@@ -26,7 +23,6 @@ class PostActionBar extends StatelessWidget {
   final VoidCallback onShowMoreMenu;
   final VoidCallback? onToggleReplies;
   final bool hideRepliesButton;
-  final bool showRepliesExpandIcon;
 
   const PostActionBar({
     super.key,
@@ -41,9 +37,6 @@ class PostActionBar extends StatelessWidget {
     required this.dislikeCount,
     required this.upvoteCount,
     required this.likeButtonKey,
-    required this.replies,
-    required this.isLoadingRepliesNotifier,
-    required this.showRepliesNotifier,
     required this.onToggleLike,
     required this.onToggleDislike,
     required this.onToggleUpvote,
@@ -51,7 +44,6 @@ class PostActionBar extends StatelessWidget {
     required this.onShowMoreMenu,
     required this.onToggleReplies,
     this.hideRepliesButton = false,
-    this.showRepliesExpandIcon = true,
   });
 
   Widget _buildReplyCountChip(ThemeData theme) {
@@ -98,84 +90,7 @@ class PostActionBar extends StatelessWidget {
       children: [
         // 回复数按钮
         if (post.replyCount > 0 && !hideRepliesButton)
-          if (showRepliesExpandIcon)
-            ValueListenableBuilder<bool>(
-              valueListenable: isLoadingRepliesNotifier,
-              builder: (context, isLoadingReplies, _) {
-                return ValueListenableBuilder<bool>(
-                  valueListenable: showRepliesNotifier,
-                  builder: (context, showReplies, _) {
-                    return GestureDetector(
-                      onTap: isLoadingReplies ? null : onToggleReplies,
-                      child: Container(
-                        height: 36,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        decoration: BoxDecoration(
-                          color: showReplies
-                              ? theme.colorScheme.primaryContainer.withValues(
-                                  alpha: 0.3,
-                                )
-                              : theme.colorScheme.surfaceContainerHighest
-                                    .withValues(alpha: 0.3),
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(
-                            color: showReplies
-                                ? theme.colorScheme.primary.withValues(
-                                    alpha: 0.2,
-                                  )
-                                : Colors.transparent,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (isLoadingReplies && replies.isEmpty)
-                              const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            else ...[
-                              Icon(
-                                Icons.chat_bubble_outline_rounded,
-                                size: 15,
-                                color: showReplies
-                                    ? theme.colorScheme.primary
-                                    : theme.colorScheme.onSurfaceVariant,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                '${post.replyCount}',
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  color: showReplies
-                                      ? theme.colorScheme.primary
-                                      : theme.colorScheme.onSurfaceVariant,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              Icon(
-                                showReplies
-                                    ? Icons.keyboard_arrow_up
-                                    : Icons.keyboard_arrow_down,
-                                size: 18,
-                                color: showReplies
-                                    ? theme.colorScheme.primary
-                                    : theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                );
-              },
-            )
-          else
-            _buildReplyCountChip(theme),
+          _buildReplyCountChip(theme),
 
         const Spacer(),
         if (!isGuest) ...[

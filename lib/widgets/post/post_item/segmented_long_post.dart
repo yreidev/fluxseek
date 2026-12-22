@@ -7,7 +7,6 @@ import '../../content/collapsed_html_content.dart';
 import '../../content/html_content/chunked/chunked_html_content.dart';
 import '../../content/html_content/chunked/html_chunk.dart';
 import '../../content/html_content/image_utils.dart';
-import '../small_action_item.dart';
 import 'widgets/post_footer_section/post_footer_section.dart';
 import 'widgets/post_header_section.dart';
 import 'widgets/post_segment_frame.dart';
@@ -113,7 +112,7 @@ class LongPostChunkSegment extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final isModeratorAction = post.postType == PostTypes.moderatorAction;
+    final isModeratorAction = post.postType == 2;
     final contentTextStyle = theme.textTheme.bodyMedium?.copyWith(
       height: 1.5,
       fontSize:

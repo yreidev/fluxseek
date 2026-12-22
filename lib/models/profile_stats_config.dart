@@ -25,7 +25,6 @@ enum StatsLayoutMode { grid, scroll }
 /// 数据源
 enum StatsDataSource {
   summary, // 全量（Summary API）
-  connect, // 信任等级周期（www.nodeseek.com）
 }
 
 /// 各数据源支持的统计项
@@ -40,15 +39,6 @@ const Map<StatsDataSource, Set<ProfileStatType>> supportedStatsPerSource = {
     ProfileStatType.recentTimeRead,
     ProfileStatType.bookmarkCount,
     ProfileStatType.topicsEntered,
-  },
-  StatsDataSource.connect: {
-    ProfileStatType.daysVisited,
-    ProfileStatType.likesReceived,
-    ProfileStatType.likesGiven,
-    ProfileStatType.topicsEntered,
-    ProfileStatType.topicsRepliedTo,
-    ProfileStatType.likesReceivedDays,
-    ProfileStatType.likesReceivedUsers,
   },
 };
 

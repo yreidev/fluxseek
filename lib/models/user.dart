@@ -1,7 +1,5 @@
-import '../l10n/s.dart';
 import '../utils/time_utils.dart';
 import '../utils/url_helper.dart';
-import 'badge.dart';
 
 /// 用户数据模型
 class User {
@@ -19,7 +17,7 @@ class User {
   final String? cardBackgroundUploadUrl;
   final String? profileBackgroundUploadUrl;
 
-  // 通知计数字段（从 session/current.json 或 MessageBus 获取）
+  // 通知计数字段（从 NodeSeek SSR unViewedCount 获取）
   final int unreadNotifications;
   final int unreadHighPriorityNotifications;
   final int allUnreadNotificationsCount;
@@ -310,24 +308,6 @@ class User {
   String? get backgroundUrl =>
       profileBackgroundUploadUrl ?? cardBackgroundUploadUrl;
 
-  /// 获取信任等级描述
-  String get trustLevelString {
-    switch (trustLevel) {
-      case 0:
-        return S.current.user_trustLevel0;
-      case 1:
-        return S.current.user_trustLevel1;
-      case 2:
-        return S.current.user_trustLevel2;
-      case 3:
-        return S.current.user_trustLevel3;
-      case 4:
-        return S.current.user_trustLevel4;
-      default:
-        return S.current.user_trustLevelUnknown(trustLevel);
-    }
-  }
-
   /// 获取头像 URL，优先使用动画头像（GIF）
   String getAvatarUrl({int size = 120}) {
     if (animatedAvatar != null && animatedAvatar!.isNotEmpty) {
@@ -375,7 +355,6 @@ class UserSummary {
   final List<SummaryUserWithCount> mostLikedByUsers;
   final List<SummaryUserWithCount> mostLikedUsers;
   final List<SummaryCategory> topCategories;
-  final List<Badge> badges;
 
   UserSummary({
     required this.daysVisited,
@@ -395,7 +374,6 @@ class UserSummary {
     this.mostLikedByUsers = const [],
     this.mostLikedUsers = const [],
     this.topCategories = const [],
-    this.badges = const [],
   });
 
   factory UserSummary.fromJson(Map<String, dynamic> json) {
@@ -419,8 +397,6 @@ class UserSummary {
     final mostLiked = summary['most_liked_users'] as List<dynamic>? ?? [];
     // 解析分类列表
     final topCats = summary['top_categories'] as List<dynamic>? ?? [];
-    // 热门徽章：完整数据在顶层 json['badges'] 中 sideload
-    final badgesJson = json['badges'] as List<dynamic>? ?? [];
 
     return UserSummary(
       daysVisited: summary['days_visited'] as int? ?? 0,
@@ -453,9 +429,6 @@ class UserSummary {
           .toList(),
       topCategories: topCats
           .map((e) => SummaryCategory.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      badges: badgesJson
-          .map((e) => Badge.fromJson(e as Map<String, dynamic>))
           .toList(),
     );
   }

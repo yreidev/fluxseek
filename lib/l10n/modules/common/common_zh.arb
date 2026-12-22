@@ -150,7 +150,6 @@
   "common_success": "成功",
   "common_test": "测试",
   "common_title": "标题",
-  "common_trustRequirements": "信任要求",
   "common_understood": "我知道了",
   "common_undo": "撤销",
   "common_unknown": "未知",
@@ -158,5 +157,15 @@
   "common_upload": "上传",
   "common_view": "查看",
   "common_viewAll": "查看全部",
-  "common_viewDetails": "查看详情"
+  "common_viewDetails": "查看详情",
+  "github_commentedOn": " 评论于 ",
+  "github_moreFiles": "... 还有 {count} 个文件",
+  "@github_moreFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "github_viewFullCode": "点击查看完整代码"
 }

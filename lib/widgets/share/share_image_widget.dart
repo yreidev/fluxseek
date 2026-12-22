@@ -7,7 +7,6 @@ import '../../models/topic.dart';
 import '../../utils/share_utils.dart';
 import '../../utils/time_utils.dart';
 import '../common/emoji_text.dart';
-import '../common/flair_badge.dart';
 import '../common/smart_avatar.dart';
 import '../content/html_content/html_content_widget.dart';
 import 'share_image_preview.dart';
@@ -392,21 +391,12 @@ class ShareImageWidget extends StatelessWidget {
 
     return Row(
       children: [
-        AvatarWithFlair(
-          flairSize: 14,
-          flairRight: -3,
-          flairBottom: -1,
-          flairUrl: post.flairUrl,
-          flairName: post.flairName,
-          flairBgColor: post.flairBgColor,
-          flairColor: post.flairColor,
-          avatar: SmartAvatar(
-            imageUrl: fullAvatarUrl,
-            radius: 17,
-            fallbackText: post.username,
-            backgroundColor: Colors.grey.shade300,
-            border: Border.all(color: borderColor, width: 1),
-          ),
+        SmartAvatar(
+          imageUrl: fullAvatarUrl,
+          radius: 17,
+          fallbackText: post.username,
+          backgroundColor: Colors.grey.shade300,
+          border: Border.all(color: borderColor, width: 1),
         ),
         const SizedBox(width: 10),
         Expanded(

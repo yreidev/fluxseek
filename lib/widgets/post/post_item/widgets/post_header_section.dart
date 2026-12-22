@@ -8,7 +8,6 @@ import 'package:dio/dio.dart';
 import '../../../../services/app_error_handler.dart';
 import '../../../../services/nodeseek/node_seek_client.dart';
 import '../../../common/relative_time_text.dart';
-import '../../small_action_item.dart';
 import 'post_header.dart';
 import 'post_reply_history.dart';
 import 'post_stamp_painter.dart';
@@ -142,7 +141,6 @@ class _PostHeaderSectionState extends ConsumerState<PostHeaderSection> {
     final currentUser = ref.read(currentUserProvider).value;
     final isOwnPost =
         currentUser != null && currentUser.username == post.username;
-    final isWhisper = post.postType == PostTypes.whisper;
 
     return Stack(
       clipBehavior: Clip.none,
@@ -213,7 +211,6 @@ class _PostHeaderSectionState extends ConsumerState<PostHeaderSection> {
                 topicId: widget.topicId,
                 isTopicOwner: widget.isTopicOwner,
                 isOwnPost: isOwnPost,
-                isWhisper: isWhisper,
                 cachedAvatarWidget: _cachedAvatarWidget!,
                 isLoadingReplyHistoryNotifier: widget.disableReplyHistory
                     ? null

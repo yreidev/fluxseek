@@ -2,11 +2,6 @@
   "@@locale": "zh",
   "followList_followers": "粉丝",
   "followList_following": "关注",
-  "privateMessages_title": "私信",
-  "privateMessages_inbox": "最新",
-  "privateMessages_sent": "已发送",
-  "privateMessages_archive": "归档",
-  "privateMessages_empty": "暂无私信",
   "profileStats_addItems": "点击添加统计项",
   "profileStats_allItemsAdded": "所有统计项已添加",
   "profileStats_availableItems": "可添加项目",
@@ -32,7 +27,6 @@
   "profileStats_postsRead": "已读帖子",
   "profileStats_recentTimeRead": "近60天阅读",
   "profileStats_selectItems": "统计项目",
-  "profileStats_sourceConnect": "信任等级周期",
   "profileStats_sourceDaily": "本日",
   "profileStats_sourceMonthly": "本月",
   "profileStats_sourceQuarterly": "本季",
@@ -47,13 +41,11 @@
   "profile_aiModelService": "AI 模型服务",
   "profile_appearance": "外观设置",
   "profile_browsingHistory": "浏览历史",
-  "profile_cdkReauthSuccess": "CDK 重新授权成功",
   "profile_confirmLogout": "确认退出",
   "profile_dataManagement": "数据管理",
   "profile_daysVisited": "访问天数",
   "profile_editProfile": "编辑资料",
   "profile_inviteLinks": "邀请链接",
-  "profile_ldcReauthSuccess": "LDC 重新授权成功",
   "profile_likesReceived": "鸡腿数目",
   "profile_loadingData": "加载数据...",
   "profile_loggingOut": "正在退出...",
@@ -61,9 +53,6 @@
   "profile_loginNodeSeek": "登录 NodeSeek",
   "profile_logoutContent": "确定要退出登录吗？",
   "profile_logoutCurrentAccount": "退出当前账号",
-  "profile_metaverse": "元宇宙",
-  "profile_privateMessages": "私信",
-  "profile_myBadges": "我的徽章",
   "profile_myBookmarks": "我的书签",
   "profile_myBrowser": "网页浏览",
   "profile_myDrafts": "我的草稿",
@@ -74,29 +63,6 @@
   "profile_postsRead": "阅读帖子",
   "profile_preferences": "功能设置",
   "profile_settings": "应用设置",
-  "profile_trustRequirements": "信任要求",
-  "trustLevel_activity": "活跃程度",
-  "trustLevel_appBarTitle": "信任要求",
-  "trustLevel_compliance": "合规记录",
-  "trustLevel_interaction": "互动参与",
-  "trustLevel_parseFailed": "解析失败: {error}",
-  "@trustLevel_parseFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "trustLevel_parseNotFound": "未找到信任级别信息 (div.card)",
-  "trustLevel_requestFailed": "请求失败: {statusCode}",
-  "@trustLevel_requestFailed": {
-    "placeholders": {
-      "statusCode": {
-        "type": "int"
-      }
-    }
-  },
-  "trustLevel_title": "信任级别要求",
   "userProfile_actionCreatedTopic": "发布了话题",
   "userProfile_actionDefault": "动态",
   "userProfile_actionLike": "点赞",
@@ -123,11 +89,7 @@
   "userProfile_followed": "已关注",
   "userProfile_followers": "粉丝",
   "userProfile_following": "关注",
-  "userProfile_fourMonths": "四个月",
-  "userProfile_ignored": "已忽略",
   "userProfile_joinDate": "加入时间",
-  "userProfile_laterThisWeek": "本周稍后",
-  "userProfile_laterToday": "今天稍后",
   "userProfile_linkClicks": "{count} 次点击",
   "@userProfile_linkClicks": {
     "placeholders": {
@@ -142,23 +104,13 @@
   "userProfile_mostLiked": "赞最多",
   "userProfile_mostLikedBy": "被谁赞的最多",
   "userProfile_mostRepliedTo": "最多回复至",
-  "userProfile_mute": "免打扰",
-  "userProfile_nextMonday": "下周一",
-  "userProfile_nextMonth": "下个月",
   "userProfile_noBio": "这个人很懒，什么都没写",
   "userProfile_noContent": "暂无内容",
   "userProfile_noReactions": "暂无回应",
   "userProfile_noSummary": "暂无总结数据",
-  "userProfile_normal": "常规",
-  "userProfile_oneYear": "一年",
-  "userProfile_permanent": "永久",
   "userProfile_permanentlySilenced": "该用户已被永久禁言",
   "userProfile_permanentlySuspended": "该用户已被永久封禁",
   "userProfile_reacted": "回应了",
-  "userProfile_restored": "已恢复常规通知",
-  "userProfile_selectIgnoreDuration": "选择忽略时长",
-  "userProfile_setToIgnore": "已设置为忽略",
-  "userProfile_setToMute": "已设置为免打扰",
   "userProfile_shareUser": "分享用户",
   "userProfile_silencedBannerForever": "该用户已被永久禁言",
   "userProfile_silencedBannerUntil": "该用户已被禁言至 {date}",
@@ -178,7 +130,6 @@
       }
     }
   },
-  "userProfile_sixMonths": "六个月",
   "userProfile_statsLikes": "鸡腿",
   "userProfile_statsReplies": "回复",
   "userProfile_statsTopics": "话题",
@@ -207,9 +158,6 @@
   "userProfile_tabReplies": "评论",
   "userProfile_tabSummary": "概况",
   "userProfile_tabTopics": "主题帖",
-  "userProfile_threeMonths": "三个月",
-  "userProfile_tomorrow": "明天",
-  "userProfile_topBadges": "热门徽章",
   "userProfile_topCategories": "热门类别",
   "userProfile_topLinks": "热门链接",
   "userProfile_topReplies": "热门回复",
@@ -222,20 +170,5 @@
       }
     }
   },
-  "userProfile_twoMonths": "两个月",
-  "userProfile_twoWeeks": "两周",
-  "userProfile_website": "网站",
-  "user_trustLevel0": "L0 新用户",
-  "user_trustLevel1": "L1 基本用户",
-  "user_trustLevel2": "L2 成员",
-  "user_trustLevel3": "L3 活跃用户",
-  "user_trustLevel4": "L4 领袖",
-  "user_trustLevelUnknown": "等级 {level}",
-  "@user_trustLevelUnknown": {
-    "placeholders": {
-      "level": {
-        "type": "int"
-      }
-    }
-  }
+  "userProfile_website": "网站"
 }

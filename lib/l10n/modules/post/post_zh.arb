@@ -18,35 +18,6 @@
       }
     }
   },
-  "nested_flatView": "切换平铺视图",
-  "nested_loadMore": "加载更多",
-  "nested_loadMoreReplies": "加载更多回复",
-  "nested_repliesCount": "{count} 条回复",
-  "@nested_repliesCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "nested_sortNew": "最新",
-  "nested_sortOld": "最旧",
-  "nested_sortTop": "热门",
-  "nested_continueThread": "继续此主题",
-  "nested_newReplies": "{count} 条新回复",
-  "@nested_newReplies": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "nested_defaultView": "默认使用树形视图",
-  "nested_defaultViewDesc": "进入话题时自动切换到树形视图",
-  "nested_lineStyle": "树形连接线样式",
-  "nested_lineStyleAuto": "自适应",
-  "nested_lineStyleL": "L 形连接线",
-  "nested_lineStyleStraight": "简化竖线",
   "poll_closed": "已关闭",
   "poll_count": "计数",
   "poll_percentage": "百分比",
@@ -85,19 +56,6 @@
       }
     }
   },
-  "post_flagDescriptionHint": "请描述具体问题...",
-  "post_flagFailed": "举报失败，请稍后重试",
-  "post_flagMessageUser": "向 @{username} 发送消息",
-  "@post_flagMessageUser": {
-    "placeholders": {
-      "username": {
-        "type": "String"
-      }
-    }
-  },
-  "post_flagNotifyModerators": "私下通知管理人员",
-  "post_flagSubmitted": "举报已提交",
-  "post_flagTitle": "举报帖子",
   "post_generateShareImage": "生成分享图片",
   "post_lastReadHere": "上次看到这里",
   "post_loadContentFailed": "加载内容失败: {error}",
@@ -174,42 +132,10 @@
   "post_solutionAccepted": "已采纳为解决方案",
   "post_solutionUnaccepted": "已取消采纳",
   "post_solved": "已解决",
-  "post_submitFlag": "提交举报",
-  "post_tipLdc": "打赏 LDC",
   "post_titleRequired": "请输入标题",
-  "post_topicSolved": "此话题已解决",
   "post_unacceptSolution": "取消采纳",
   "post_unsolved": "待解决",
-  "post_viewBestAnswer": "查看最佳答案",
   "post_viewHiddenInfo": "查看隐藏的信息",
-  "post_whisperIndicator": "仅管理员可见",
-  "smallAction_archivedDisabled": "取消归档了话题",
-  "smallAction_archivedEnabled": "归档了话题",
-  "smallAction_autobumped": "自动顶帖",
-  "smallAction_autoclosedDisabled": "话题被自动打开",
-  "smallAction_autoclosedEnabled": "话题被自动关闭",
-  "smallAction_bannerDisabled": "移除了横幅",
-  "smallAction_bannerEnabled": "将话题设为横幅",
-  "smallAction_categoryChanged": "更新了类别",
-  "smallAction_closedDisabled": "打开了话题",
-  "smallAction_closedEnabled": "关闭了话题",
-  "smallAction_forwarded": "转发了邮件",
-  "smallAction_invitedGroup": "邀请了",
-  "smallAction_invitedUser": "邀请了",
-  "smallAction_openTopic": "转换为话题",
-  "smallAction_pinnedDisabled": "取消置顶了话题",
-  "smallAction_pinnedEnabled": "置顶了话题",
-  "smallAction_pinnedGloballyDisabled": "取消全站置顶",
-  "smallAction_pinnedGloballyEnabled": "全站置顶了话题",
-  "smallAction_privateTopic": "转换为私信",
-  "smallAction_publicTopic": "转换为公开话题",
-  "smallAction_removedGroup": "移除了",
-  "smallAction_removedUser": "移除了",
-  "smallAction_splitTopic": "拆分了话题",
-  "smallAction_tagsChanged": "更新了标签",
-  "smallAction_userLeft": "离开了对话",
-  "smallAction_visibleDisabled": "取消公开了话题",
-  "smallAction_visibleEnabled": "公开了话题",
   "vote_cancelled": "已取消投票",
   "vote_closed": "已关闭",
   "vote_label": "投票",

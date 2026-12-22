@@ -8,7 +8,6 @@ import '../../../providers/preferences_provider.dart';
 import '../../../utils/code_selection_context.dart';
 import '../../content/collapsed_html_content.dart';
 import '../../content/html_content/chunked/chunked_html_content.dart';
-import '../small_action_item.dart';
 import 'quote_selection_helper.dart';
 import 'widgets/post_footer_section/post_footer_section.dart';
 import 'widgets/post_header_section.dart';
@@ -93,11 +92,7 @@ class _PostItemState extends ConsumerState<PostItem> {
     final post = widget.post;
     final theme = Theme.of(context);
 
-    if (post.postType == PostTypes.smallAction) {
-      return SmallActionItem(post: post, selected: widget.selected);
-    }
-
-    final isModeratorAction = post.postType == PostTypes.moderatorAction;
+    final isModeratorAction = post.postType == 2;
     return PostSegmentFrame(
       post: post,
       selected: widget.selected,

@@ -21,14 +21,10 @@ import '../widgets/content/html_content/html_content_widget.dart';
 import '../widgets/post/reply_sheet.dart';
 import '../widgets/user/user_profile_header.dart';
 import '../widgets/user/user_profile_skeleton.dart';
-import '../widgets/badge/badge_ui_utils.dart';
-import '../services/toast_service.dart';
-import '../models/badge.dart' as badge_model;
 import 'topic_detail_page/topic_detail_page.dart';
 import 'search_page.dart';
 import 'follow_list_page.dart';
 import 'image_viewer_page.dart';
-import 'badge_page.dart';
 import '../widgets/common/dismissible_popup_menu.dart';
 import '../l10n/s.dart';
 import '../utils/dialog_utils.dart';
@@ -57,9 +53,6 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
   // 关注状态
   bool _isFollowed = false;
   bool _isFollowLoading = false;
-
-  // 订阅级别: normal / mute / ignore
-  String _notificationLevel = 'normal';
 
   // 各 tab 的数据（key 为 filter 字符串）
   final Map<String, List<UserAction>> _actionsCache = {};
@@ -125,11 +118,6 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
           _user = user;
           _summary = results[1] as UserSummary;
           _isFollowed = user.isFollowed ?? false;
-          _notificationLevel = user.ignored == true
-              ? 'ignore'
-              : user.muted == true
-              ? 'mute'
-              : 'normal';
           _isLoading = false;
         });
         // 总结 tab 数据已从 _summary 获取，无需额外加载
@@ -204,156 +192,6 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
       anonymousShare: prefs.anonymousShare,
     );
     SharePlus.instance.share(ShareParams(text: url));
-  }
-
-  /// 设置用户订阅级别
-  Future<void> _setNotificationLevel(String level) async {
-    if (_user == null) return;
-
-    // 如果是 ignore，需要先选择时长
-    if (level == 'ignore') {
-      final expiringAt = await _showIgnoreDurationPicker();
-      if (expiringAt == null) return; // 用户取消
-
-      final oldLevel = _notificationLevel;
-      setState(() => _notificationLevel = 'ignore');
-      try {
-        final service = ref.read(nodeSeekClientProvider);
-        await service.updateUserNotificationLevel(
-          _user!.username,
-          level: 'ignore',
-          expiringAt: expiringAt,
-        );
-        if (mounted) {
-          setState(() {
-            _user = _user!.copyWith(muted: false, ignored: true);
-          });
-          ToastService.showSuccess(S.current.userProfile_setToIgnore);
-        }
-      } catch (_) {
-        if (mounted) setState(() => _notificationLevel = oldLevel);
-      }
-      return;
-    }
-
-    final oldLevel = _notificationLevel;
-    setState(() => _notificationLevel = level);
-    try {
-      final service = ref.read(nodeSeekClientProvider);
-      await service.updateUserNotificationLevel(_user!.username, level: level);
-      if (mounted) {
-        setState(() {
-          _user = _user!.copyWith(muted: level == 'mute', ignored: false);
-        });
-        final label = level == 'mute'
-            ? S.current.userProfile_setToMute
-            : S.current.userProfile_restored;
-        ToastService.showSuccess(label);
-      }
-    } catch (_) {
-      if (mounted) setState(() => _notificationLevel = oldLevel);
-    }
-  }
-
-  /// 显示忽略时长选择弹窗，返回 expiringAt 时间字符串
-  Future<String?> _showIgnoreDurationPicker() async {
-    // 与 网页端 extendedDefaultTimeShortcuts 保持一致
-    final now = DateTime.now();
-    final weekdays = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-
-    String formatTarget(DateTime target) {
-      // 永久不显示时间
-      if (target.year - now.year > 100) return '';
-      final h = target.hour.toString().padLeft(2, '0');
-      final m = target.minute.toString().padLeft(2, '0');
-      final time = '$h:$m';
-      // 同一天只显示时间
-      if (target.day == now.day &&
-          target.month == now.month &&
-          target.year == now.year) {
-        return time;
-      }
-      // 同年显示 月日 周几 时间
-      if (target.year == now.year) {
-        return '${S.current.time_shortDate(target.month, target.day)} ${weekdays[target.weekday]} $time';
-      }
-      // 跨年显示完整日期
-      return '${S.current.time_fullDate(target.year, target.month, target.day)} $time';
-    }
-
-    final options = <(String, Duration)>[
-      if (now.hour < 18)
-        (S.current.userProfile_laterToday, Duration(hours: 18 - now.hour)),
-      (S.current.userProfile_tomorrow, Duration(days: 1)),
-      if (now.weekday <= DateTime.wednesday)
-        (
-          S.current.userProfile_laterThisWeek,
-          Duration(days: DateTime.thursday - now.weekday),
-        ),
-      (
-        S.current.userProfile_nextMonday,
-        Duration(
-          days: (DateTime.monday - now.weekday + 7) % 7 == 0
-              ? 7
-              : (DateTime.monday - now.weekday + 7) % 7,
-        ),
-      ),
-      (S.current.userProfile_twoWeeks, Duration(days: 14)),
-      (S.current.userProfile_nextMonth, Duration(days: 30)),
-      (S.current.userProfile_twoMonths, Duration(days: 60)),
-      (S.current.userProfile_threeMonths, Duration(days: 90)),
-      (S.current.userProfile_fourMonths, Duration(days: 120)),
-      (S.current.userProfile_sixMonths, Duration(days: 180)),
-      (S.current.userProfile_oneYear, Duration(days: 365)),
-      (S.current.userProfile_permanent, Duration(days: 365000)),
-    ];
-
-    return showAppBottomSheet<String>(
-      context: context,
-      builder: (context) {
-        final theme = Theme.of(context);
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                child: Text(
-                  context.l10n.userProfile_selectIgnoreDuration,
-                  style: theme.textTheme.titleMedium,
-                ),
-              ),
-              const Divider(),
-              Flexible(
-                child: ListView(
-                  shrinkWrap: true,
-                  children: options.map((option) {
-                    final target = now.add(option.$2);
-                    final desc = formatTarget(target);
-                    return ListTile(
-                      title: Text(option.$1),
-                      trailing: desc.isNotEmpty
-                          ? Text(
-                              desc,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            )
-                          : null,
-                      onTap: () {
-                        final expiry = DateTime.now().toUtc().add(option.$2);
-                        Navigator.pop(context, expiry.toIso8601String());
-                      },
-                    );
-                  }).toList(),
-                ),
-              ),
-              const SizedBox(height: 8),
-            ],
-          ),
-        );
-      },
-    );
   }
 
   /// 显示用户详细信息弹窗
@@ -834,12 +672,6 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                 _showUserInfo();
               case 'share':
                 _shareUser();
-              case 'level_normal':
-                _setNotificationLevel('normal');
-              case 'level_mute':
-                _setNotificationLevel('mute');
-              case 'level_ignore':
-                _setNotificationLevel('ignore');
             }
           },
           itemBuilder: (context) {
@@ -873,75 +705,6 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                   ],
                 ),
               ),
-              // 非自己才显示订阅级别选项
-              if (!isOwnProfile &&
-                  _user != null &&
-                  (_user!.canMuteUser == true ||
-                      _user!.canIgnoreUser == true)) ...[
-                const PopupMenuDivider(),
-                PopupMenuItem<String>(
-                  value: 'level_normal',
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.notifications_outlined,
-                        size: 20,
-                        color: theme.colorScheme.onSurface,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(child: Text(context.l10n.userProfile_normal)),
-                      if (_notificationLevel == 'normal')
-                        Icon(
-                          Icons.check,
-                          size: 18,
-                          color: theme.colorScheme.primary,
-                        ),
-                    ],
-                  ),
-                ),
-                if (_user!.canMuteUser != false)
-                  PopupMenuItem<String>(
-                    value: 'level_mute',
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.notifications_off_outlined,
-                          size: 20,
-                          color: theme.colorScheme.onSurface,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(child: Text(context.l10n.userProfile_mute)),
-                        if (_notificationLevel == 'mute')
-                          Icon(
-                            Icons.check,
-                            size: 18,
-                            color: theme.colorScheme.primary,
-                          ),
-                      ],
-                    ),
-                  ),
-                if (_user!.canIgnoreUser == true)
-                  PopupMenuItem<String>(
-                    value: 'level_ignore',
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.visibility_off_outlined,
-                          size: 20,
-                          color: theme.colorScheme.onSurface,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(child: Text(context.l10n.userProfile_ignored)),
-                        if (_notificationLevel == 'ignore')
-                          Icon(
-                            Icons.check,
-                            size: 18,
-                            color: theme.colorScheme.primary,
-                          ),
-                      ],
-                    ),
-                  ),
-              ],
             ];
           },
         ),
@@ -1305,18 +1068,6 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
           ...summary.topCategories.map(
             (cat) => _buildSummaryCategoryItem(theme, cat),
           ),
-          const SizedBox(height: 20),
-        ],
-
-        // 热门徽章
-        if (summary.badges.isNotEmpty) ...[
-          _buildSectionHeader(
-            theme,
-            Icons.military_tech_rounded,
-            context.l10n.userProfile_topBadges,
-          ),
-          const SizedBox(height: 8),
-          _buildBadgeChips(theme, summary.badges),
           const SizedBox(height: 20),
         ],
       ],
@@ -1715,49 +1466,6 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
           ],
         ),
       ),
-    );
-  }
-
-  Widget _buildBadgeChips(ThemeData theme, List<badge_model.Badge> badges) {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: badges.map((badge) {
-        final badgeType = badge.badgeType;
-        final color = BadgeUIUtils.getBadgeColor(context, badgeType);
-
-        return GestureDetector(
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => BadgePage(badgeId: badge.id)),
-          ),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              gradient: BadgeUIUtils.getBadgeGradient(context, badgeType),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: color.withValues(alpha: 0.3)),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  BadgeUIUtils.getBadgeIcon(badgeType).data,
-                  size: 14,
-                  color: color,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  badge.name,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      }).toList(),
     );
   }
 

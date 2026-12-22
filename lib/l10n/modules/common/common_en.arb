@@ -136,7 +136,6 @@
   "common_success": "Success",
   "common_test": "Test",
   "common_title": "Title",
-  "common_trustRequirements": "Trust requirements",
   "common_understood": "Understood",
   "common_undo": "Undo",
   "common_unknown": "Unknown",
@@ -144,5 +143,8 @@
   "common_upload": "Upload",
   "common_view": "View",
   "common_viewAll": "View all",
-  "common_viewDetails": "View details"
+  "common_viewDetails": "View details",
+  "github_commentedOn": " commented on ",
+  "github_moreFiles": "... and {count} more files",
+  "github_viewFullCode": "View full code"
 }

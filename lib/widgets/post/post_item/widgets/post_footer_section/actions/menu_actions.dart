@@ -9,20 +9,6 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
     await SharePlus.instance.share(ShareParams(text: url));
   }
 
-  void _showFlagDialog(BuildContext context) {
-    showAppBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => PostFlagSheet(
-        postId: widget.post.id,
-        postUsername: widget.post.username,
-        service: _service,
-        onSuccess: () => ToastService.showSuccess(S.current.post_flagSubmitted),
-      ),
-    );
-  }
-
   void _showDeleteConfirmDialog(BuildContext context, ThemeData theme) {
     showAppDialog(
       context: context,
@@ -136,44 +122,6 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                       widget.onShareAsImage!();
                     },
                   ),
-                if (!isGuest)
-                  Builder(
-                    builder: (context) {
-                      final currentUser = ref.read(currentUserProvider).value;
-                      final isOwnPost =
-                          currentUser != null &&
-                          currentUser.username == widget.post.username;
-                      final credentials = ref
-                          .read(ldcRewardCredentialsProvider)
-                          .value;
-                      if (isOwnPost ||
-                          widget.post.userId == null ||
-                          credentials == null) {
-                        return const SizedBox.shrink();
-                      }
-                      return ListTile(
-                        leading: Icon(
-                          Icons.volunteer_activism_rounded,
-                          color: theme.colorScheme.onSurface,
-                        ),
-                        title: Text(context.l10n.post_tipLdc),
-                        onTap: () {
-                          Navigator.pop(ctx);
-                          showLdcRewardSheet(
-                            context,
-                            RewardTargetInfo(
-                              userId: widget.post.userId!,
-                              username: widget.post.username,
-                              name: widget.post.name,
-                              avatarUrl: widget.post.getAvatarUrl(),
-                              topicId: widget.topicId,
-                              postId: widget.post.id,
-                            ),
-                          );
-                        },
-                      );
-                    },
-                  ),
                 if (!isGuest &&
                     (widget.post.canAcceptAnswer ||
                         widget.post.canUnacceptAnswer))
@@ -223,21 +171,6 @@ extension _PostFooterMenuActions on _PostFooterSectionState {
                       } else {
                         _addBookmark();
                       }
-                    },
-                  ),
-                if (!isGuest)
-                  ListTile(
-                    leading: Icon(
-                      Icons.flag_outlined,
-                      color: theme.colorScheme.error,
-                    ),
-                    title: Text(
-                      context.l10n.common_report,
-                      style: TextStyle(color: theme.colorScheme.error),
-                    ),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _showFlagDialog(context);
                     },
                   ),
                 if (!isGuest && widget.post.canRecover)

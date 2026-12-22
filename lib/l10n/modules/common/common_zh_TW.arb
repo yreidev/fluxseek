@@ -150,7 +150,6 @@
   "common_success": "成功",
   "common_test": "測試",
   "common_title": "標題",
-  "common_trustRequirements": "信任要求",
   "common_understood": "我知道了",
   "common_undo": "撤銷",
   "common_unknown": "未知",
@@ -158,5 +157,15 @@
   "common_upload": "上傳",
   "common_view": "檢視",
   "common_viewAll": "檢視全部",
-  "common_viewDetails": "檢視詳情"
+  "common_viewDetails": "檢視詳情",
+  "github_commentedOn": " 評論於 ",
+  "github_moreFiles": "... 還有 {count} 個檔案",
+  "@github_moreFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "github_viewFullCode": "點選檢視完整程式碼"
 }

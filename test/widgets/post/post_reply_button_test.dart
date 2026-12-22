@@ -5,11 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxseek/l10n/s.dart';
 import 'package:fluxseek/models/topic.dart';
 import 'package:fluxseek/models/user.dart';
-import 'package:fluxseek/modules/ldc_reward/providers/ldc_reward_provider.dart';
 import 'package:fluxseek/providers/nodeseek_providers.dart';
 import 'package:fluxseek/providers/theme_provider.dart';
 import 'package:fluxseek/services/nodeseek/node_seek_client.dart';
-import 'package:fluxseek/services/nodeseek/node_seek_service.dart';
 import 'package:fluxseek/widgets/post/post_item/widgets/post_action_bar.dart';
 import 'package:fluxseek/widgets/post/post_item/widgets/post_footer_section/post_footer_section.dart';
 import 'package:material_ui/material_ui.dart';
@@ -46,32 +44,20 @@ class _FixedCurrentUserNotifier extends CurrentUserNotifier {
   FutureOr<User?> build() => _user;
 }
 
-class _NullLdcRewardCredentialsNotifier extends LdcRewardCredentialsNotifier {
-  @override
-  Future<LdcRewardCredentials?> build() async => null;
-}
-
 class _SpyNodeSeekClient implements NodeSeekClient {
-  _SpyNodeSeekClient({this.repliesToReturn = const []});
-
-  final List<Post> repliesToReturn;
-  final List<({int postId, int after})> getPostRepliesCalls = [];
+  final List<Symbol> invocations = [];
 
   @override
-  Future<List<Post>> getPostReplies(int postId, {int after = 1}) async {
-    getPostRepliesCalls.add((postId: postId, after: after));
-    return repliesToReturn;
+  dynamic noSuchMethod(Invocation invocation) {
+    invocations.add(invocation.memberName);
+    return super.noSuchMethod(invocation);
   }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 Future<Widget> _buildTestApp({
   required Post post,
   required NodeSeekClient client,
   void Function(int postNumber)? onJumpToPost,
-  bool? isOfficialHostOverride,
   bool hideRepliesButton = false,
 }) async {
   SharedPreferences.setMockInitialValues({});
@@ -82,9 +68,6 @@ Future<Widget> _buildTestApp({
       sharedPreferencesProvider.overrideWithValue(prefs),
       nodeSeekClientProvider.overrideWithValue(client),
       currentUserProvider.overrideWith(() => _FixedCurrentUserNotifier(null)),
-      ldcRewardCredentialsProvider.overrideWith(
-        _NullLdcRewardCredentialsNotifier.new,
-      ),
     ],
     child: TranslationProvider(
       child: MaterialApp(
@@ -104,7 +87,6 @@ Future<Widget> _buildTestApp({
               onJumpToPost: onJumpToPost,
               onSolutionChanged: null,
               hideRepliesButton: hideRepliesButton,
-              isOfficialHostOverride: isOfficialHostOverride,
             ),
           ),
         ),
@@ -120,10 +102,8 @@ void main() {
 
   group('PostFooterSection reply count button', () {
     testWidgets(
-      'official NodeSeek host OP hides chevron, jumps to #2, and never calls getPostReplies',
+      'OP hides chevron, jumps to #2, and never calls getPostReplies',
       (tester) async {
-        expect(NodeSeekService.isOfficialHost, isTrue);
-
         final client = _SpyNodeSeekClient();
         final jumpedTo = <int>[];
         final opPost = _buildPost(id: 5001, postNumber: 1, replyCount: 6);
@@ -147,12 +127,12 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(jumpedTo, [2]);
-        expect(client.getPostRepliesCalls, isEmpty);
+        expect(client.invocations, isEmpty);
       },
     );
 
     testWidgets(
-      'official NodeSeek host OP with null onJumpToPost renders non-interactive pill',
+      'OP with null onJumpToPost renders non-interactive pill',
       (tester) async {
         final client = _SpyNodeSeekClient();
         final opPost = _buildPost(id: 5002, postNumber: 1, replyCount: 6);
@@ -162,7 +142,6 @@ void main() {
             post: opPost,
             client: client,
             onJumpToPost: null,
-            isOfficialHostOverride: true,
           ),
         );
         await tester.pumpAndSettle();
@@ -182,12 +161,12 @@ void main() {
 
         await tester.tap(find.text('6'));
         await tester.pumpAndSettle();
-        expect(client.getPostRepliesCalls, isEmpty);
+        expect(client.invocations, isEmpty);
       },
     );
 
     testWidgets(
-      'official NodeSeek host hides reply expand button on non-OP posts',
+      'hides reply count button on non-OP posts',
       (tester) async {
         final client = _SpyNodeSeekClient();
         final replyPost = _buildPost(id: 5003, postNumber: 2, replyCount: 3);
@@ -197,7 +176,6 @@ void main() {
             post: replyPost,
             client: client,
             onJumpToPost: (_) {},
-            isOfficialHostOverride: true,
           ),
         );
         await tester.pumpAndSettle();
@@ -205,56 +183,29 @@ void main() {
         expect(find.byIcon(Icons.chat_bubble_outline_rounded), findsNothing);
         expect(find.text('3'), findsNothing);
         expect(find.byIcon(Icons.keyboard_arrow_down), findsNothing);
-        expect(client.getPostRepliesCalls, isEmpty);
+        expect(client.invocations, isEmpty);
       },
     );
 
     testWidgets(
-      'non-official host preserves chevron and Discourse inline expand toggle',
+      'hides OP reply count button when hideRepliesButton is true',
       (tester) async {
-        final inlineReply = _buildPost(
-          id: 6002,
-          postNumber: 2,
-          username: 'bob',
-          cooked: '<p>inline reply body</p>',
-        );
-        final client = _SpyNodeSeekClient(repliesToReturn: [inlineReply]);
-        final jumpedTo = <int>[];
-        final opPost = _buildPost(id: 6001, postNumber: 1, replyCount: 6);
+        final client = _SpyNodeSeekClient();
+        final opPost = _buildPost(id: 5004, postNumber: 1, replyCount: 6);
 
         await tester.pumpWidget(
           await _buildTestApp(
             post: opPost,
             client: client,
-            onJumpToPost: jumpedTo.add,
-            isOfficialHostOverride: false,
+            onJumpToPost: (_) {},
+            hideRepliesButton: true,
           ),
         );
         await tester.pumpAndSettle();
 
-        expect(find.byIcon(Icons.chat_bubble_outline_rounded), findsOneWidget);
-        expect(find.text('6'), findsOneWidget);
-        expect(find.byIcon(Icons.keyboard_arrow_down), findsOneWidget);
-        expect(find.byIcon(Icons.keyboard_arrow_up), findsNothing);
-
-        // Tap to expand replies via getPostReplies
-        await tester.tap(find.text('6'));
-        await tester.pumpAndSettle();
-
-        expect(jumpedTo, isEmpty);
-        expect(client.getPostRepliesCalls, [(postId: 6001, after: 1)]);
-        expect(find.byIcon(Icons.keyboard_arrow_up), findsOneWidget);
-        expect(find.byIcon(Icons.keyboard_arrow_down), findsNothing);
-        expect(find.text('bob'), findsOneWidget);
-
-        // Tap again to collapse without re-fetching
-        await tester.tap(find.text('6'));
-        await tester.pumpAndSettle();
-
-        expect(client.getPostRepliesCalls.length, 1);
-        expect(find.byIcon(Icons.keyboard_arrow_down), findsOneWidget);
-        expect(find.byIcon(Icons.keyboard_arrow_up), findsNothing);
-        expect(find.text('bob'), findsNothing);
+        expect(find.byIcon(Icons.chat_bubble_outline_rounded), findsNothing);
+        expect(find.text('6'), findsNothing);
+        expect(client.invocations, isEmpty);
       },
     );
   });

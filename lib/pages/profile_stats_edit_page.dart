@@ -1,16 +1,12 @@
-import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/profile_stats_config.dart';
 import '../models/user.dart';
-import '../models/connect_stats.dart';
 import '../providers/core_providers.dart';
-import '../providers/directory_providers.dart';
 import '../providers/profile_stats_provider.dart';
 import '../widgets/profile_stats_card.dart';
 import '../widgets/common/loading_spinner.dart';
 import '../l10n/s.dart';
-import '../constants.dart';
 
 /// 统计卡片编辑页
 class ProfileStatsEditPage extends ConsumerStatefulWidget {
@@ -114,8 +110,8 @@ class _SectionHeader extends StatelessWidget {
   }
 }
 
-/// 预览区域（带防抖 + 拖拽排序支持）
-class _PreviewSection extends ConsumerStatefulWidget {
+/// 预览区域（支持拖拽排序）
+class _PreviewSection extends ConsumerWidget {
   final ProfileStatsConfig config;
   final void Function(int oldIndex, int newIndex)? onReorder;
   final ScrollController? scrollController;
@@ -126,56 +122,18 @@ class _PreviewSection extends ConsumerStatefulWidget {
   });
 
   @override
-  ConsumerState<_PreviewSection> createState() => _PreviewSectionState();
-}
-
-class _PreviewSectionState extends ConsumerState<_PreviewSection> {
-  late StatsDataSource _effectiveSource;
-  Timer? _debounce;
-
-  @override
-  void initState() {
-    super.initState();
-    _effectiveSource = _normalizeSource(widget.config.dataSource);
-  }
-
-  @override
-  void didUpdateWidget(_PreviewSection old) {
-    super.didUpdateWidget(old);
-    if (old.config.dataSource != widget.config.dataSource) {
-      _debounce?.cancel();
-      _debounce = Timer(const Duration(milliseconds: 300), () {
-        if (mounted) {
-          setState(
-            () => _effectiveSource = _normalizeSource(widget.config.dataSource),
-          );
-        }
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final displayConfig = widget.config.copyWith(
-      dataSource: _normalizeSource(_effectiveSource),
-    );
-    final providerState = _watchSourceState(ref);
+  Widget build(BuildContext context, WidgetRef ref) {
+    final providerState = ref.watch(userSummaryProvider);
     final isLoading = providerState.isLoading && !providerState.hasValue;
     final hasError = providerState.hasError && !providerState.hasValue;
 
     return Stack(
       children: [
         ProfileStatsCardPreview(
-          config: widget.config,
-          values: _resolveValues(ref, displayConfig),
-          onReorder: widget.onReorder,
-          scrollController: widget.scrollController,
+          config: config,
+          values: _fromSummary(providerState.value),
+          onReorder: onReorder,
+          scrollController: scrollController,
         ),
         if (isLoading)
           const Positioned(
@@ -202,43 +160,6 @@ class _PreviewSectionState extends ConsumerState<_PreviewSection> {
     );
   }
 
-  StatsDataSource _normalizeSource(StatsDataSource source) {
-    if (source == StatsDataSource.connect &&
-        !AppConstants.siteFeatures.connectStats) {
-      return StatsDataSource.summary;
-    }
-    return source;
-  }
-
-  AsyncValue _watchSourceState(WidgetRef ref) {
-    switch (_effectiveSource) {
-      case StatsDataSource.summary:
-        return ref.watch(userSummaryProvider);
-      case StatsDataSource.connect:
-        if (!AppConstants.siteFeatures.connectStats) {
-          return ref.watch(userSummaryProvider);
-        }
-        return ref.watch(connectStatsProvider);
-    }
-  }
-
-  Map<ProfileStatType, int> _resolveValues(
-    WidgetRef ref,
-    ProfileStatsConfig config,
-  ) {
-    switch (config.dataSource) {
-      case StatsDataSource.summary:
-        return _fromSummary(ref.watch(userSummaryProvider).value);
-      case StatsDataSource.connect:
-        if (!AppConstants.siteFeatures.connectStats) {
-          return _fromSummary(ref.watch(userSummaryProvider).value);
-        }
-        final c = ref.watch(connectStatsProvider).value;
-        if (c != null) return _fromConnect(c);
-        return _fromSummary(ref.watch(userSummaryProvider).value);
-    }
-  }
-
   Map<ProfileStatType, int> _fromSummary(UserSummary? s) {
     if (s == null) return {};
     return {
@@ -254,19 +175,6 @@ class _PreviewSectionState extends ConsumerState<_PreviewSection> {
       ProfileStatType.topicsEntered: s.topicsEntered,
     };
   }
-
-  Map<ProfileStatType, int> _fromConnect(ConnectStats c) {
-    return {
-      ProfileStatType.daysVisited: c.daysVisited,
-      ProfileStatType.postsReadCount: c.postsRead,
-      ProfileStatType.likesReceived: c.likesReceived,
-      ProfileStatType.likesGiven: c.likesGiven,
-      ProfileStatType.topicsEntered: c.topicsViewed,
-      ProfileStatType.topicsRepliedTo: c.topicsRepliedTo,
-      ProfileStatType.likesReceivedDays: c.likesReceivedDays,
-      ProfileStatType.likesReceivedUsers: c.likesReceivedUsers,
-    };
-  }
 }
 
 /// 数据源选择
@@ -277,14 +185,9 @@ class _DataSourceSelector extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final notifier = ref.read(profileStatsConfigProvider.notifier);
-    final sources = StatsDataSource.values.where(
-      (source) =>
-          source != StatsDataSource.connect ||
-          AppConstants.siteFeatures.connectStats,
-    );
     return Row(
       children: [
-        for (final source in sources)
+        for (final source in StatsDataSource.values)
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: ChoiceChip(

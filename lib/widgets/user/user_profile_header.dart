@@ -11,7 +11,6 @@ import '../../services/toast_service.dart';
 import '../../utils/number_utils.dart';
 import '../../utils/time_utils.dart';
 import '../../utils/url_helper.dart';
-import '../common/flair_badge.dart';
 import '../common/grain_gradient_background.dart';
 import '../common/relative_time_text.dart';
 import '../common/smart_avatar.dart';
@@ -298,23 +297,14 @@ class UserProfileHeader extends StatelessWidget {
                   shape: BoxShape.circle,
                   border: Border.all(color: Colors.white, width: 2),
                 ),
-                child: AvatarWithFlair(
-                  flairSize: 30,
-                  flairRight: -7,
-                  flairBottom: -4,
-                  flairUrl: currentUser?.flairUrl,
-                  flairName: currentUser?.flairName,
-                  flairBgColor: currentUser?.flairBgColor,
-                  flairColor: currentUser?.flairColor,
-                  avatar: Hero(
-                    tag: 'user_avatar_${currentUser?.username ?? ''}',
-                    child: SmartAvatar(
-                      imageUrl: currentUser?.getAvatarUrl() != null
-                          ? currentUser!.getAvatarUrl(size: 144)
-                          : null,
-                      radius: 36,
-                      fallbackText: currentUser?.username,
-                    ),
+                child: Hero(
+                  tag: 'user_avatar_${currentUser?.username ?? ''}',
+                  child: SmartAvatar(
+                    imageUrl: currentUser?.getAvatarUrl() != null
+                        ? currentUser!.getAvatarUrl(size: 144)
+                        : null,
+                    radius: 36,
+                    fallbackText: currentUser?.username,
                   ),
                 ),
               ),
@@ -608,22 +598,13 @@ class UserProfileCollapsedTitle extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            AvatarWithFlair(
-              flairSize: 14,
-              flairRight: -3,
-              flairBottom: -1,
-              flairUrl: user?.flairUrl,
-              flairName: user?.flairName,
-              flairBgColor: user?.flairBgColor,
-              flairColor: user?.flairColor,
-              avatar: SmartAvatar(
-                imageUrl: user?.getAvatarUrl() != null
-                    ? user!.getAvatarUrl(size: 64)
-                    : null,
-                radius: 16,
-                fallbackText: user?.username,
-                border: Border.all(color: Colors.white70, width: 1),
-              ),
+            SmartAvatar(
+              imageUrl: user?.getAvatarUrl() != null
+                  ? user!.getAvatarUrl(size: 64)
+                  : null,
+              radius: 16,
+              fallbackText: user?.username,
+              border: Border.all(color: Colors.white70, width: 1),
             ),
             const SizedBox(width: 12),
             Flexible(

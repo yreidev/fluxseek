@@ -7,11 +7,8 @@ import '../../../../pages/user_profile_page.dart';
 import '../../../../services/app_cache_manager.dart';
 import '../../../../services/emoji_handler.dart';
 import '../../../../utils/url_helper.dart';
-import '../../../common/flair_badge.dart';
 import '../../../common/smart_avatar.dart';
 import '../../../common/avatar_glow.dart';
-import '../../whisper_indicator.dart';
-import 'post_granted_badge.dart';
 
 /// 获取 emoji 图片 URL（未加载完成时返回空字符串，由 errorBuilder 处理）
 String _getEmojiUrl(String emojiName) {
@@ -43,22 +40,13 @@ class _PostAvatarState extends State<PostAvatar> {
       widget.post,
     );
 
-    Widget avatar = AvatarWithFlair(
-      flairSize: widget.radius * 0.85,
-      flairRight: -4,
-      flairBottom: -2,
-      flairUrl: widget.post.flairUrl,
-      flairName: widget.post.flairName,
-      flairBgColor: widget.post.flairBgColor,
-      flairColor: widget.post.flairColor,
-      avatar: SmartAvatar(
-        imageUrl: avatarUrl.isNotEmpty ? avatarUrl : null,
-        radius: widget.radius,
-        fallbackText: widget.post.username,
-        border: Border.all(
-          color: widget.theme.colorScheme.outlineVariant,
-          width: 1,
-        ),
+    Widget avatar = SmartAvatar(
+      imageUrl: avatarUrl.isNotEmpty ? avatarUrl : null,
+      radius: widget.radius,
+      fallbackText: widget.post.username,
+      border: Border.all(
+        color: widget.theme.colorScheme.outlineVariant,
+        width: 1,
       ),
     );
 
@@ -87,7 +75,6 @@ class PostHeader extends StatelessWidget {
   final int topicId;
   final bool isTopicOwner;
   final bool isOwnPost;
-  final bool isWhisper;
   final Widget cachedAvatarWidget;
   final ValueNotifier<bool>? isLoadingReplyHistoryNotifier;
   final VoidCallback? onToggleReplyHistory;
@@ -112,7 +99,6 @@ class PostHeader extends StatelessWidget {
     required this.topicId,
     required this.isTopicOwner,
     required this.isOwnPost,
-    required this.isWhisper,
     required this.cachedAvatarWidget,
     required this.isLoadingReplyHistoryNotifier,
     required this.onToggleReplyHistory,
@@ -196,13 +182,9 @@ class PostHeader extends StatelessWidget {
                       theme.colorScheme.onTertiaryContainer,
                     ),
                   ],
-                  if (isWhisper) ...[
-                    const SizedBox(width: 8),
-                    const WhisperIndicator(),
-                  ],
                 ],
               ),
-              // @username + 用户头衔 + 帖子头部徽章
+              // @username + 用户头衔
               Padding(
                 padding: const EdgeInsets.only(top: 2),
                 child: Row(
@@ -236,14 +218,6 @@ class PostHeader extends StatelessWidget {
                                   maxLines: 1,
                                 );
                         }(),
-                      ),
-                    ],
-                    // 帖子头部徽章
-                    if (post.badgesGranted != null &&
-                        post.badgesGranted!.isNotEmpty) ...[
-                      const SizedBox(width: 4),
-                      ...post.badgesGranted!.map(
-                        (badge) => PostGrantedBadgeIcon(badge: badge),
                       ),
                     ],
                   ],
