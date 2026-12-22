@@ -5,11 +5,9 @@ import '../../l10n/s.dart';
 import '../../models/notification.dart';
 import '../../models/shortcut_binding.dart';
 import '../../pages/notifications_page.dart';
-import '../../providers/message_bus_providers.dart';
 import '../../providers/nodeseek_providers.dart';
 import '../../providers/preferences_provider.dart';
 import '../../providers/shortcut_provider.dart';
-import '../../services/nodeseek/node_seek_service.dart';
 import '../../services/toast_service.dart';
 import '../../utils/blur_config.dart';
 import '../../utils/notification_navigation.dart';
@@ -570,8 +568,7 @@ class _NotificationPanelContentState
     final client = ref.read(nodeSeekClientProvider);
     final notifier = ref.read(recentNotificationsProvider.notifier);
 
-    if (_currentTab == NotificationCategoryTab.mentions &&
-        NodeSeekService.isOfficialHost) {
+    if (_currentTab == NotificationCategoryTab.mentions) {
       await client.markAtMeRead(
         unreadItems.map((e) => e.id).toList(),
         all: true,

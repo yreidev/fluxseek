@@ -10,8 +10,7 @@ extension PostUpdateMethods on TopicDetailNotifier {
   static final _pendingRefresh = <int>{};
   static final _needsRetry = <int>{};
 
-  /// 刷新单个帖子（用于 MessageBus revised/acted 等消息）
-  /// 与 网页端一致，使用 /posts/{id}.json 单帖接口获取完整数据
+  /// 刷新单个帖子
   Future<void> refreshPost(
     int postId, {
     bool preserveCooked = false,
@@ -85,7 +84,7 @@ extension PostUpdateMethods on TopicDetailNotifier {
     );
   }
 
-  /// 从列表中移除帖子（用于 MessageBus destroyed 消息）
+  /// 从列表中移除帖子
   void removePost(int postId) {
     final currentDetail = state.value;
     if (currentDetail == null) return;
@@ -111,17 +110,17 @@ extension PostUpdateMethods on TopicDetailNotifier {
     );
   }
 
-  /// 标记帖子被删除（用于 MessageBus deleted 消息）
+  /// 标记帖子被删除
   void markPostDeleted(int postId) {
     refreshPost(postId);
   }
 
-  /// 标记帖子已恢复（用于 MessageBus recovered 消息）
+  /// 标记帖子已恢复
   void markPostRecovered(int postId) {
     refreshPost(postId);
   }
 
-  /// 更新帖子点赞数（用于 MessageBus liked/unliked 消息）
+  /// 更新帖子点赞数
   void updatePostLikes(int postId, {int? likesCount}) {
     if (likesCount == null) {
       refreshPost(postId, preserveCooked: true);
@@ -193,8 +192,7 @@ extension PostUpdateMethods on TopicDetailNotifier {
 
   /// 添加新创建的帖子到列表（用于回复后直接更新）
   ///
-  /// [wasAtBottom] 调用方在打开回复面板前捕获的快照，用于解决 MessageBus
-  /// created 事件先于 API 响应到达、将 _hasMoreAfter 改为 true 的竞态问题。
+  /// [wasAtBottom] 调用方在打开回复面板前捕获的快照，用于插入新帖后修正底部边界状态。
   bool addPost(Post post, {bool wasAtBottom = false}) {
     final currentDetail = state.value;
     if (currentDetail == null) return false;
@@ -215,7 +213,7 @@ extension PostUpdateMethods on TopicDetailNotifier {
       final newPosts = [...currentPosts, post];
       newPosts.sort((a, b) => a.postNumber.compareTo(b.postNumber));
 
-      // onNewPostCreated 可能已递增过 postsCount，避免双重递增
+      // 避免重复递增 postsCount
       final newPostsCount = alreadyInStream
           ? currentDetail.postsCount
           : currentDetail.postsCount + 1;
@@ -231,7 +229,7 @@ extension PostUpdateMethods on TopicDetailNotifier {
         ),
       );
 
-      // MessageBus 可能已将 _hasMoreAfter 设为 true，插入帖子后修正
+      // 插入帖子后同步修正边界状态
       _updateBoundaryState(newPosts, newStream);
 
       if (post.replyToPostNumber > 0) {
@@ -345,24 +343,11 @@ extension PostUpdateMethods on TopicDetailNotifier {
     }
   }
 
-  /// 本地更新话题订阅级别（不发起网络请求，用于 MessageBus 同步）
+  /// 本地更新话题订阅级别（不发起网络请求）
   void updateNotificationLevelLocally(TopicNotificationLevel level) {
     final currentDetail = state.value;
     if (currentDetail == null) return;
     state = AsyncValue.data(currentDetail.copyWith(notificationLevel: level));
-  }
-
-  /// 应用话题统计更新（用于 MessageBus stats 消息）
-  void applyStatsUpdate(TopicStatsUpdate stats) {
-    final currentDetail = state.value;
-    if (currentDetail == null) return;
-
-    state = AsyncValue.data(
-      currentDetail.copyWith(
-        postsCount: stats.postsCount ?? currentDetail.postsCount,
-        likeCount: stats.likeCount ?? currentDetail.likeCount,
-      ),
-    );
   }
 
   /// 添加话题书签

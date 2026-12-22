@@ -2,7 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/notification.dart';
 import '../utils/pagination_helper.dart';
 import 'core_providers.dart';
-import 'message_bus_providers.dart';
+import 'notification_count_provider.dart';
 
 /// 通知列表 Notifier (支持分页和刷新，用于历史通知页面)
 /// autoDispose：离开页面后自动清除，下次进入重新加载
@@ -117,7 +117,6 @@ final notificationListProvider =
     });
 
 /// 未读通知数量 Provider
-/// 优先使用服务端推送的计数器（沿用网页端 原项目逻辑）
 final unreadNotificationCountProvider = Provider<int>((ref) {
   final countState = ref.watch(notificationCountStateProvider);
   return countState.allUnread;

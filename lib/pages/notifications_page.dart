@@ -3,9 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../l10n/s.dart';
 import '../models/notification.dart';
-import '../providers/message_bus_providers.dart';
 import '../providers/nodeseek_providers.dart';
-import '../services/nodeseek/node_seek_service.dart';
 import '../services/toast_service.dart';
 import '../utils/notification_navigation.dart';
 import '../utils/responsive.dart';
@@ -89,8 +87,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage>
     final client = ref.read(nodeSeekClientProvider);
     final listNotifier = ref.read(notificationListProvider.notifier);
 
-    if (_selectedTab == NotificationCategoryTab.mentions &&
-        NodeSeekService.isOfficialHost) {
+    if (_selectedTab == NotificationCategoryTab.mentions) {
       await client.markAtMeRead(
         unreadItems.map((e) => e.id).toList(),
         all: true,

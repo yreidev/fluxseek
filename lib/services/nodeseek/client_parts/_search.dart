@@ -1,59 +1,25 @@
 part of '../node_seek_client.dart';
 
-/// 搜索相关
+/// 搜索相关（纯 NodeSeek 实现）
 mixin _SearchMixin on _NodeSeekClientBase {
   /// 搜索帖子/用户
-  ///
-  /// [typeFilter] 用于指定搜索类型，可选值：topic, post, user, category, tag
-  /// 注意：分页只有在指定 typeFilter 时才会生效
   Future<SearchResult> search({
     required String query,
     int page = 1,
     String? typeFilter,
-  }) async {
-    if (NodeSeekService.isOfficialHost) {
-      return NodeSeekService(_dio).search(query: query, page: page);
-    }
-
-    final response = await _dio.get(
-      '/search.json',
-      queryParameters: {
-        'q': query,
-        if (page > 1) 'page': page,
-        'type_filter': ?typeFilter,
-      },
-    );
-    return SearchResult.fromJson(response.data);
+  }) {
+    return NodeSeekService(_dio).search(query: query, page: page);
   }
 
-  /// 获取最近搜索记录
+  /// 获取远端最近搜索记录（NodeSeek 无服务端历史，由本机管理）
   Future<List<String>> getRecentSearches() async {
-    if (NodeSeekService.isOfficialHost) {
-      return [];
-    }
-
-    try {
-      final response = await _dio.get('/u/recent-searches.json');
-      final List<dynamic> searches = response.data['recent_searches'] ?? [];
-      return searches.cast<String>();
-    } catch (e) {
-      return [];
-    }
+    return const [];
   }
 
-  /// 清空最近搜索记录
-  Future<void> clearRecentSearches() async {
-    if (NodeSeekService.isOfficialHost) {
-      return;
-    }
+  /// 清空远端最近搜索记录（NodeSeek 无服务端历史）
+  Future<void> clearRecentSearches() async {}
 
-    await _dio.delete('/u/recent-searches.json');
-  }
-
-  /// 搜索标签
-  ///
-  /// [filterForInput] 为 true 时只返回当前分类允许的标签（创建话题用），
-  /// 为 false 时返回所有标签（筛选/浏览用）。
+  /// 搜索版块标签（返回 NodeSeek 静态版块列表）
   Future<TagSearchResult> searchTags({
     String query = '',
     int? categoryId,
@@ -61,44 +27,17 @@ mixin _SearchMixin on _NodeSeekClientBase {
     int? limit,
     bool filterForInput = false,
   }) async {
-    if (NodeSeekService.isOfficialHost) {
-      return TagSearchResult(
-        results: NodeSeekService.staticCategoryData
-            .map(
-              (category) => TagInfo(
-                name: category['key']!.toString(),
-                text: category['cn_text']!.toString(),
-                count: 0,
-              ),
-            )
-            .toList(),
-      );
-    }
-
-    try {
-      final queryParams = <String, dynamic>{
-        'q': query,
-        if (filterForInput) 'filterForInput': true,
-      };
-      if (limit != null) {
-        queryParams['limit'] = limit;
-      }
-      if (categoryId != null) {
-        queryParams['categoryId'] = categoryId;
-      }
-      if (selectedTags != null && selectedTags.isNotEmpty) {
-        queryParams['selected_tags'] = selectedTags;
-      }
-
-      final response = await _dio.get(
-        '/tags/filter/search',
-        queryParameters: queryParams,
-      );
-      return TagSearchResult.fromJson(response.data as Map<String, dynamic>);
-    } catch (e) {
-      debugPrint('[NodeSeekClient] searchTags failed: $e');
-      return TagSearchResult(results: []);
-    }
+    return TagSearchResult(
+      results: NodeSeekService.staticCategoryData
+          .map(
+            (category) => TagInfo(
+              name: category['key']!.toString(),
+              text: category['cn_text']!.toString(),
+              count: 0,
+            ),
+          )
+          .toList(),
+    );
   }
 
   /// 搜索用户（用于 @提及自动补全）
@@ -109,67 +48,24 @@ mixin _SearchMixin on _NodeSeekClientBase {
     bool includeGroups = true,
     int limit = 6,
   }) async {
-    if (NodeSeekService.isOfficialHost) {
-      final users = await NodeSeekService(_dio).searchMembers(term);
-      return MentionSearchResult(
-        users: users
-            .take(limit)
-            .map(
-              (user) => MentionUser(
-                username: user.username,
-                name: user.name,
-                avatarTemplate: user.avatarTemplate,
-              ),
-            )
-            .toList(),
-        groups: const [],
-      );
-    }
-
-    try {
-      final queryParams = <String, dynamic>{
-        'term': term,
-        'include_groups': includeGroups,
-        'limit': limit,
-      };
-      if (topicId != null) {
-        queryParams['topic_id'] = topicId;
-      }
-      if (categoryId != null) {
-        queryParams['category_id'] = categoryId;
-      }
-
-      final response = await _dio.get(
-        '/u/search/users',
-        queryParameters: queryParams,
-      );
-      return MentionSearchResult.fromJson(
-        response.data as Map<String, dynamic>,
-      );
-    } catch (e) {
-      debugPrint('[NodeSeekClient] searchUsers failed: $e');
-      return const MentionSearchResult(users: [], groups: []);
-    }
+    final users = await NodeSeekService(_dio).searchMembers(term);
+    return MentionSearchResult(
+      users: users
+          .take(limit)
+          .map(
+            (user) => MentionUser(
+              username: user.username,
+              name: user.name,
+              avatarTemplate: user.avatarTemplate,
+            ),
+          )
+          .toList(),
+      groups: const [],
+    );
   }
 
-  /// 验证 @ 提及的用户/群组是否有效
+  /// 验证 @ 提及的用户是否有效（NodeSeek 无需额外校验接口）
   Future<MentionCheckResult> checkMentions(List<String> names) async {
-    if (NodeSeekService.isOfficialHost) {
-      return MentionCheckResult(validUsernames: names);
-    }
-
-    if (names.isEmpty) {
-      return const MentionCheckResult();
-    }
-    try {
-      final response = await _dio.get(
-        '/composer/mentions',
-        queryParameters: {'names[]': names},
-      );
-      return MentionCheckResult.fromJson(response.data as Map<String, dynamic>);
-    } catch (e) {
-      debugPrint('[NodeSeekClient] checkMentions failed: $e');
-      return const MentionCheckResult();
-    }
+    return MentionCheckResult(validUsernames: names);
   }
 }

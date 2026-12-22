@@ -3,11 +3,9 @@ import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../constants.dart';
 import '../l10n/s.dart';
 import '../models/topic.dart';
 import 'core_providers.dart';
-import 'message_bus/models.dart';
 
 part 'topic_detail/_loading_methods.dart';
 part 'topic_detail/_filter_methods.dart';
@@ -35,7 +33,6 @@ class TopicDetailParams {
   final int? postNumber;
 
   /// 唯一实例 ID，确保每次打开页面都创建新的 provider 实例
-  /// 默认为空字符串，用于 MessageBus 等不需要精确匹配的场景
   final String instanceId;
 
   const TopicDetailParams(
@@ -82,9 +79,6 @@ class TopicDetailNotifier extends AsyncNotifier<TopicDetail> {
   String? _filter; // 当前过滤模式（如 'summary' 表示热门回复）
   String? _usernameFilter; // 当前用户名过滤（如只看题主）
   bool _filterTopLevelReplies = false; // 只看顶层回复
-  /// 待加载的新帖子 ID 队列（对齐网页端 _newPostsInStream）
-  final List<int> _pendingNewPostIds = [];
-  bool _isLoadingNewPosts = false;
 
   bool get hasMoreAfter => _hasMoreAfter;
   bool get hasMoreBefore => _hasMoreBefore;
@@ -97,10 +91,6 @@ class TopicDetailNotifier extends AsyncNotifier<TopicDetail> {
   bool get isTopLevelMode => _filterTopLevelReplies;
   bool get _isFilteredMode =>
       _filter != null || _usernameFilter != null || _filterTopLevelReplies;
-  bool get _isOfficialNodeSeekHost {
-    final host = Uri.tryParse(AppConstants.baseUrl)?.host;
-    return host == 'www.nodeseek.com';
-  }
 
   int _nodeSeekSyntheticPostId(int postNumber) {
     return -((arg.topicId * 1000000) + postNumber);

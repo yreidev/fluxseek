@@ -29,12 +29,11 @@ class _InMemoryLocalDraftStore implements LocalDraftStore {
 
 void main() {
   group('DraftController local-only honesty', () {
-    test('marks localOnly (NOT saved) and persists locally when forceLocalOnly', () async {
+    test('marks localOnly (NOT saved) and persists locally', () async {
       final store = _InMemoryLocalDraftStore();
       final controller = DraftController(
         draftKey: Draft.newTopicKey,
         localStore: store,
-        forceLocalOnly: true,
       );
       addTearDown(controller.dispose);
 
@@ -67,7 +66,6 @@ void main() {
       final controller = DraftController(
         draftKey: Draft.newTopicKey,
         localStore: store,
-        forceLocalOnly: true,
       );
       addTearDown(controller.dispose);
 
@@ -82,7 +80,6 @@ void main() {
       final controller = DraftController(
         draftKey: Draft.newTopicKey,
         localStore: store,
-        forceLocalOnly: true,
       );
       addTearDown(controller.dispose);
 
@@ -99,7 +96,6 @@ void main() {
       final controller = DraftController(
         draftKey: Draft.newTopicKey,
         localStore: store,
-        forceLocalOnly: true,
       );
       addTearDown(controller.dispose);
 

@@ -18,7 +18,8 @@ export 'topic_detail_provider.dart';
 // 分类和标签相关
 export 'category_provider.dart';
 
-// 通知列表相关
+// 通知列表与计数相关
+export 'notification_count_provider.dart';
 export 'notification_list_provider.dart';
 
 // 最近通知（快捷面板）

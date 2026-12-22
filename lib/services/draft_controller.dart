@@ -5,16 +5,14 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/draft.dart';
-import 'nodeseek/node_seek_client.dart';
-import 'nodeseek/node_seek_service.dart';
 
 /// 草稿保存状态
 enum DraftSaveStatus {
   idle, // 无操作
   pending, // 等待保存（防抖中）
   saving, // 正在保存
-  localOnly, // 已仅保存至本机（官方站无服务端草稿）
-  saved, // 已保存至远端服务端
+  localOnly, // 已保存至本机（NodeSeek 无服务端草稿）
+  saved, // 保留枚举项以兼容状态文案映射
   error, // 保存失败
 }
 
@@ -100,16 +98,10 @@ class SharedPreferencesLocalDraftStore implements LocalDraftStore {
   }
 }
 
-/// 草稿控制器（本地优先 + 诚实区分 `localOnly` 与云端 `saved`）
-///
-/// - 在 NodeSeek 官方站点（无服务端草稿 API）上，草稿只落盘至本地存储，
-///   并将状态置为 [DraftSaveStatus.localOnly]，不再伪造「已云端保存」。
-/// - 在支持远端草稿的 Discourse 兼容站上，先写入本地兜底，再同步远端。
+/// 纯 NodeSeek 本地草稿控制器（所有草稿仅保存至本机存储，状态为 [DraftSaveStatus.localOnly]）。
 class DraftController {
   final String draftKey;
-  final NodeSeekClient? _injectedService;
   final LocalDraftStore _localStore;
-  final bool _localOnlyOverride;
 
   /// 防抖延迟时间
   static const _debounceDelay = Duration(seconds: 2);
@@ -130,9 +122,8 @@ class DraftController {
   Object? _lastError;
   Object? get lastError => _lastError;
 
-  /// 当前是否为仅本机模式
-  bool _isLocalOnly;
-  bool get isLocalOnly => _isLocalOnly;
+  /// NodeSeek 固定为仅本机模式
+  bool get isLocalOnly => true;
 
   /// 防抖定时器
   Timer? _debounceTimer;
@@ -153,15 +144,8 @@ class DraftController {
 
   DraftController({
     required this.draftKey,
-    NodeSeekClient? service,
     LocalDraftStore? localStore,
-    bool? forceLocalOnly,
-  }) : _injectedService = service,
-       _localStore = localStore ?? defaultLocalStore,
-       _localOnlyOverride = forceLocalOnly ?? NodeSeekService.isOfficialHost,
-       _isLocalOnly = forceLocalOnly ?? NodeSeekService.isOfficialHost;
-
-  NodeSeekClient get _service => _injectedService ?? NodeSeekClient();
+  }) : _localStore = localStore ?? defaultLocalStore;
 
   /// 静态快捷入口：读取全部本地草稿
   static Future<List<Draft>> listAllLocalDrafts({
@@ -174,7 +158,7 @@ class DraftController {
     LocalDraftStore? store,
   }) => (store ?? defaultLocalStore).deleteDraft(draftKey);
 
-  /// 加载现有草稿（本地优先，远端存在且更新时合并）
+  /// 加载本机现有草稿
   Future<Draft?> loadDraft() async {
     Draft? localDraft;
     try {
@@ -183,38 +167,13 @@ class DraftController {
       debugPrint('[DraftController] load local draft failed: $e');
     }
 
-    Draft? remoteDraft;
-    if (!_localOnlyOverride) {
-      try {
-        remoteDraft = await _service.getDraft(draftKey);
-      } on DraftLocalOnlyException {
-        _isLocalOnly = true;
-      } catch (e) {
-        debugPrint('[DraftController] load remote draft failed: $e');
+    if (localDraft != null) {
+      syncFromPreloadedDraft(localDraft);
+      if (!_disposed) {
+        _statusNotifier.value = DraftSaveStatus.localOnly;
       }
     }
-
-    final resolved = _pickNewerDraft(localDraft, remoteDraft);
-    if (resolved != null) {
-      syncFromPreloadedDraft(resolved);
-      if (_isLocalOnly || remoteDraft == null) {
-        if (!_disposed) {
-          _statusNotifier.value = DraftSaveStatus.localOnly;
-        }
-      }
-    }
-    return resolved;
-  }
-
-  Draft? _pickNewerDraft(Draft? local, Draft? remote) {
-    if (local == null) return remote;
-    if (remote == null) return local;
-    final lt = local.updatedAt;
-    final rt = remote.updatedAt;
-    if (lt != null && rt != null) {
-      return rt.isAfter(lt) ? remote : local;
-    }
-    return local;
+    return localDraft;
   }
 
   /// 从预加载的草稿同步状态
@@ -249,7 +208,7 @@ class DraftController {
     await _save(data);
   }
 
-  /// 执行保存：先写本地确保持久化，再按站点能力决定是否同步远端
+  /// 执行保存：持久化至本机存储
   Future<void> _save(DraftData data) async {
     if (_disposed) return;
 
@@ -280,55 +239,16 @@ class DraftController {
       updatedAt: now,
     );
 
-    // 1. 本地优先落盘
     try {
       await _localStore.saveDraft(localDraft);
+      _lastSavedContent = data.reply;
+      _lastSavedTitle = data.title;
+      if (!_disposed) {
+        _statusNotifier.value = DraftSaveStatus.localOnly;
+      }
     } catch (e) {
       _lastError = e;
       debugPrint('[DraftController] local save failed: $e');
-      if (!_disposed) {
-        _statusNotifier.value = DraftSaveStatus.error;
-      }
-      _saveFuture = null;
-      return;
-    }
-
-    // 2. 官方站点无云端草稿 API：诚实标记为 localOnly
-    if (_isLocalOnly) {
-      _lastSavedContent = data.reply;
-      _lastSavedTitle = data.title;
-      if (!_disposed) {
-        _statusNotifier.value = DraftSaveStatus.localOnly;
-      }
-      _saveFuture = null;
-      return;
-    }
-
-    // 3. 非官方兼容站点同步远端
-    try {
-      final newSequence = await _service.saveDraft(
-        draftKey: draftKey,
-        data: dataWithTime,
-        sequence: _sequence,
-      );
-      _sequence = newSequence;
-      _lastSavedContent = data.reply;
-      _lastSavedTitle = data.title;
-      await _localStore.saveDraft(localDraft.copyWith(sequence: newSequence));
-      if (!_disposed) {
-        _statusNotifier.value = DraftSaveStatus.saved;
-      }
-    } on DraftLocalOnlyException {
-      _isLocalOnly = true;
-      _lastSavedContent = data.reply;
-      _lastSavedTitle = data.title;
-      if (!_disposed) {
-        _statusNotifier.value = DraftSaveStatus.localOnly;
-      }
-    } catch (e) {
-      // 远端失败但本地已落盘，保留快照以便后续重试并提示错误
-      _lastError = e;
-      debugPrint('[DraftController] remote save failed: $e');
       if (!_disposed) {
         _statusNotifier.value = DraftSaveStatus.error;
       }
@@ -337,7 +257,7 @@ class DraftController {
     }
   }
 
-  /// 删除草稿（等待进行中的保存完成后再删，避免竞态）
+  /// 删除本机草稿（等待进行中的保存完成后再删，避免竞态）
   Future<void> deleteDraft() async {
     _debounceTimer?.cancel();
 
@@ -353,16 +273,6 @@ class DraftController {
 
     _lastSavedContent = null;
     _lastSavedTitle = null;
-
-    if (!_isLocalOnly) {
-      try {
-        await _service.deleteDraft(draftKey, sequence: _sequence);
-      } on DraftLocalOnlyException {
-        _isLocalOnly = true;
-      } catch (e) {
-        debugPrint('[DraftController] remote deleteDraft failed: $e');
-      }
-    }
 
     if (!_disposed) {
       _statusNotifier.value = DraftSaveStatus.idle;

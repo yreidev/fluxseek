@@ -142,19 +142,14 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
         }
       }
 
-      // 加载首贴原始内容（无论是否可编辑都加载，用于显示）
-      String? raw;
-      if (_firstPost != null) {
-        raw = await service.getPostRaw(_firstPost!.id);
-      }
-
-      // NodeSeek: getPostRaw 返回 null，且编辑主题时 edit-discussion 必须保留原 rank，
+      // NodeSeek: 编辑主题时 edit-discussion 必须保留原 rank，
       // 优先读取 NodeSeekService 缓存的 rank，缺失或需要原帖 markdown 时再拉取第 1 页 SSR。
-      if (NodeSeekService.isOfficialHost && !_isPrivateMessage) {
+      String? raw;
+      if (!_isPrivateMessage) {
         _originalRank = NodeSeekService(
           service.dio,
         ).cachedTopicRank(widget.topicDetail.id);
-        if (_originalRank == null || (_firstPost != null && raw == null)) {
+        if (_originalRank == null || _firstPost != null) {
           final ssrTopic = await _fetchNodeSeekTopicSsr(service);
           if (ssrTopic != null) {
             _originalRank ??= ssrTopic.rank;
@@ -328,25 +323,9 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
       // 检测内容变化（仅当有权限编辑内容时）
       final contentChanged = _canEditContent && newContent != _originalContent;
 
-      // 更新话题元数据（如果有变化且有权限）
-      // NodeSeek: title + content 通过一次 edit-discussion 调用完成；
-      // 旧 Discourse 兼容保留分开调用。
-      final isNodeSeek = NodeSeekService.isOfficialHost;
-      final needsNodeSeekTopicEdit =
-          isNodeSeek && (titleChanged || contentChanged);
-
-      if (!isNodeSeek && (titleChanged || categoryChanged || tagsChanged)) {
-        await service.updateTopic(
-          topicId: widget.topicDetail.id,
-          title: titleChanged ? newTitle : null,
-          categoryId: categoryChanged ? _selectedCategory!.id : null,
-          tags: tagsChanged ? _selectedTags : null,
-        );
-      }
-
-      // 更新首贴内容（如果有变化且有权限）
+      // NodeSeek: title + content 通过一次 edit-discussion 调用完成，并保留现有 rank
       Post? updatedPost;
-      if (needsNodeSeekTopicEdit) {
+      if (titleChanged || contentChanged) {
         // 若初始化时未能加载到 rank 或原帖内容，提交前先查缓存再拉取一次 SSR，避免误重置权限或清空正文。
         _originalRank ??= NodeSeekService(
           service.dio,
@@ -365,18 +344,12 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
           return;
         }
 
-        // NodeSeek: 一次调用同时更新标题、内容并保留现有 rank
         updatedPost = await service.updatePost(
           postId: widget.topicDetail.id,
           raw: contentChanged ? newContent : _originalContent!,
           isTopic: true,
           title: titleChanged ? newTitle : (_originalTitle ?? newTitle),
           rank: _originalRank,
-        );
-      } else if (contentChanged && _firstPost != null) {
-        updatedPost = await service.updatePost(
-          postId: _firstPost!.id,
-          raw: newContent,
         );
       }
 

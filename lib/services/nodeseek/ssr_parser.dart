@@ -110,7 +110,7 @@ NodeSeekSsrData? parseNodeSeekSsrHtml(String html) {
     if (raw == null) continue;
     final key = raw['key']?.toString() ?? '';
     if (key.isEmpty) continue;
-    final id = i + 2; // 保留 1 给旧 Discourse 未分类过滤逻辑。
+    final id = i + 2; // ID 从 2 起编排，保留 1 作为系统未分类占位 ID。
     categoryIdByKey[key] = id;
     categories.add(
       Category(

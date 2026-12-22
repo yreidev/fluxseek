@@ -14,7 +14,6 @@ import 'pages/data_management_page.dart';
 import 'providers/nodeseek_providers.dart';
 import 'providers/locale_provider.dart';
 import 'widgets/ai/builtin_presets_factory.dart';
-import 'providers/message_bus_providers.dart';
 import 'services/auth_issue_notice_service.dart';
 import 'services/nodeseek/node_seek_client.dart';
 import 'providers/app_state_refresher.dart';
@@ -51,7 +50,6 @@ import 'services/navigation/keyboard_focus_guard.dart';
 import 'services/update_service.dart';
 import 'services/update_checker_helper.dart';
 import 'services/deep_link_service.dart';
-import 'services/message_bus_service.dart';
 import 'services/connectivity_service.dart';
 import 'services/log/json_file_handler.dart';
 import 'services/log/log_writer.dart';
@@ -202,14 +200,8 @@ Future<void> main() async {
     }
   }
 
-  // 提前触发预加载数据请求，与 runApp 并行执行。
-  // NodeSeek 官方站点首页 SSR 读取会走 WebView；启动期不做全局预热，
+  // NodeSeek 首页 SSR 读取走 WebView；启动期不做全局预热，
   // 由话题列表首屏请求接管，避免重复初始化 WebView。
-  final isOfficialNodeSeekHost =
-      Uri.tryParse(AppConstants.baseUrl)?.host == 'www.nodeseek.com';
-  if (!isOfficialNodeSeekHost) {
-    unawaited(PreloadedDataService().ensureLoaded().catchError((Object _) {}));
-  }
 
   // 记录应用启动日志
   LogWriter.instance.write({
@@ -510,12 +502,7 @@ class _MainPageState extends ConsumerState<MainPage>
   final Set<String> _mountedPageIds = {};
   ProviderSubscription<AsyncValue<String>>? _authErrorSub;
   ProviderSubscription<AsyncValue<void>>? _authStateSub;
-  ProviderSubscription<AsyncValue<User?>>? _currentUserSub;
-  ProviderSubscription<void>? _messageBusSub;
-  ProviderSubscription<void>? _notificationChannelSub;
-  ProviderSubscription<void>? _notificationAlertChannelSub;
   ProviderSubscription<AsyncValue<bool>>? _connectivitySub;
-  bool _messageBusInitialized = false;
   int? _lastTappedIndex;
   DateTime? _lastTapTime;
   Timer? _pendingSingleTap;
@@ -586,41 +573,6 @@ class _MainPageState extends ConsumerState<MainPage>
         }
       });
     });
-    _currentUserSub = ref.listenManual<AsyncValue<User?>>(currentUserProvider, (
-      _,
-      next,
-    ) {
-      final user = next.value;
-      if (user != null && !_messageBusInitialized) {
-        _messageBusInitialized = true;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          _messageBusSub?.close();
-          _messageBusSub = ref.listenManual<void>(
-            messageBusInitProvider,
-            (_, _) {},
-          );
-          _notificationChannelSub?.close();
-          _notificationChannelSub = ref.listenManual<void>(
-            notificationChannelProvider,
-            (_, _) {},
-          );
-          _notificationAlertChannelSub?.close();
-          _notificationAlertChannelSub = ref.listenManual<void>(
-            notificationAlertChannelProvider,
-            (_, _) {},
-          );
-        });
-      } else if (user == null) {
-        _messageBusInitialized = false;
-        _messageBusSub?.close();
-        _messageBusSub = null;
-        _notificationChannelSub?.close();
-        _notificationChannelSub = null;
-        _notificationAlertChannelSub?.close();
-        _notificationAlertChannelSub = null;
-      }
-    }, fireImmediately: true);
   }
 
   Future<void> _autoCheckUpdate() async {
@@ -761,10 +713,6 @@ class _MainPageState extends ConsumerState<MainPage>
     _pendingSingleTap?.cancel();
     _authErrorSub?.close();
     _authStateSub?.close();
-    _currentUserSub?.close();
-    _messageBusSub?.close();
-    _notificationChannelSub?.close();
-    _notificationAlertChannelSub?.close();
     _connectivitySub?.close();
     super.dispose();
   }
@@ -809,9 +757,9 @@ class _MainPageState extends ConsumerState<MainPage>
       _resumeDebounceTimer = Timer(const Duration(milliseconds: 500), () {
         if (!mounted) return;
         _resumeDebounceTimer = null;
-        // App 回到前台 — 恢复所有频道 + 刷新通知
-        MessageBusService().exitBackgroundMode();
+        // App 回到前台 — 刷新通知列表与未读计数
         ref.invalidate(notificationListProvider);
+        ref.invalidate(notificationCountStateProvider);
         // 检查 DOH 代理是否在后台期间失效，若失效则自动重启
         NetworkSettingsService.instance.ensureProxyAlive();
         // 回到前台时主动检查连通性（等同浏览器 visibilitychange）
@@ -827,20 +775,13 @@ class _MainPageState extends ConsumerState<MainPage>
     }
   }
 
-  /// App 进入后台：切换到只轮询通知频道
+  /// App 进入后台：释放内存缓存并刷盘日志与元数据
   Future<void> _enterBackground() async {
     // 清除 Flutter 图片内存缓存，降低后台内存占用
     PaintingBinding.instance.imageCache.clear();
     ScrollBusySignal.reset();
     unawaited(AppCacheManager.flushAllMetadata());
     unawaited(LogWriter.instance.flush(syncToDisk: true));
-
-    try {
-      // 切换轮询模式
-      MessageBusService().enterBackgroundMode();
-    } catch (e) {
-      debugPrint('[MainPage] 进入后台失败: $e');
-    }
   }
 
   Future<void> _handleAuthError(String message) async {

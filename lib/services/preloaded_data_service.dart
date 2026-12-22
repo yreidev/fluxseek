@@ -26,22 +26,13 @@ class PreloadedDataService {
   Map<String, dynamic>? _currentUser;
   Map<String, dynamic>? _siteSettings;
   Map<String, dynamic>? _site; // 站点信息（包含 categories）
-  Map<String, dynamic>? _topicTrackingStateMeta;
   Map<String, dynamic>? _topicListData; // 首页话题列表原始数据
   TopicListResponse? _cachedTopicListResponse; // 缓存的已解析话题列表
   Completer<TopicListResponse?>? _topicListResponseCompleter;
   List<Map<String, dynamic>>? _customEmoji; // 自定义 emoji
-  List<Map<String, dynamic>>? _topicTrackingStates; // 话题追踪状态
-  String? _sharedSessionKey; // MessageBus 跨域认证 key（当前未使用，留给 MessageBus 清理任务）
-  String? _longPollingBaseUrl; // MessageBus 独立域名（当前未使用，留给 MessageBus 清理任务）
   bool _hasNodeSeekSsrBootstrap = false; // 是否提取到 NodeSeek Vue SSR 引导数据
   bool _loaded = false;
   bool _loading = false;
-
-  bool get _isOfficialNodeSeekHost {
-    final host = Uri.tryParse(AppConstants.baseUrl)?.host;
-    return host == 'www.nodeseek.com';
-  }
 
   PreloadedDataService._internal()
     : _dio = NodeSeekDio.create(
@@ -56,9 +47,6 @@ class PreloadedDataService {
   bool get isLoaded => _loaded;
   Map<String, dynamic>? get currentUserSync => _currentUser;
   Map<String, dynamic>? get siteSettingsSync => _siteSettings;
-
-  List<Map<String, dynamic>>? get topicTrackingStatesSync =>
-      _topicTrackingStates;
 
   /// 设置导航 context（用于弹出 CF 验证页面）
   void setNavigatorContext(BuildContext context) {
@@ -208,12 +196,6 @@ class PreloadedDataService {
   /// 获取私信内容最小长度
   Future<int> getMinPmPostLength() async => 1;
 
-  /// 获取 MessageBus 跨域认证 key（当前未使用，留给 MessageBus 清理任务）
-  String? get sharedSessionKey => _sharedSessionKey;
-
-  /// 获取 MessageBus 长轮询 base URL（当前未使用，留给 MessageBus 清理任务）
-  String? get longPollingBaseUrl => _longPollingBaseUrl;
-
   /// 站点子路径前缀（NodeSeek 部署在根路径，固定返回空字符串）
   String get baseUri => '';
 
@@ -225,20 +207,6 @@ class PreloadedDataService {
 
   /// S3 基础 URL（同上）
   String? get s3BaseUrl => null;
-
-  /// 获取 MessageBus 频道的初始 message ID
-  /// 返回格式: {'/latest': 6855147, '/new': 104155, ...}
-  Future<Map<String, dynamic>?> getTopicTrackingStateMeta() async {
-    await _ensureLoaded();
-    return _topicTrackingStateMeta;
-  }
-
-  /// 获取话题追踪状态列表（未读、新话题等）
-  /// 用于初始化侧边栏的未读计数
-  Future<List<Map<String, dynamic>>?> getTopicTrackingStates() async {
-    await _ensureLoaded();
-    return _topicTrackingStates;
-  }
 
   /// 获取自定义 emoji 列表（同步访问，需确保已调用 ensureLoaded）
   /// 返回格式: [{name: "emoji_name", url: "emoji_url"}, ...]
@@ -349,18 +317,12 @@ class PreloadedDataService {
     _cachedTopicListResponse = null;
     _topicListResponseCompleter = null;
     _customEmoji = null;
-    _topicTrackingStates = null;
-    _topicTrackingStateMeta = null;
     _hasNodeSeekSsrBootstrap = false;
-    // _longPollingBaseUrl 和 _sharedSessionKey 是站点级基础设施数据，
-    // 不随用户登录状态变化，refresh 窗口期内保留可避免 MessageBus 连接中断。
   }
 
   /// 重置缓存（登出时调用）
   void reset() {
     _clearCachedData();
-    _sharedSessionKey = null;
-    _longPollingBaseUrl = null;
   }
 
   /// 确保数据已加载
@@ -393,10 +355,8 @@ class PreloadedDataService {
           headers: {'Accept': 'text/html'},
           extra: {
             if (AppConstants.skipCsrfForHomeRequest) 'skipCsrf': true,
-            if (_isOfficialNodeSeekHost) ...{
-              'forceWebViewAdapter': true,
-              'isSilent': true,
-            },
+            'forceWebViewAdapter': true,
+            'isSilent': true,
           },
         ),
       );

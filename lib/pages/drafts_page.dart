@@ -4,10 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../l10n/s.dart';
 import '../models/draft.dart';
 import '../navigation/nav_action_bus.dart';
-import '../providers/nodeseek_providers.dart';
 import '../services/draft_controller.dart';
-import '../services/nodeseek/node_seek_client.dart';
-import '../services/nodeseek/node_seek_service.dart';
 import '../services/toast_service.dart';
 import '../utils/dialog_utils.dart';
 import '../widgets/common/error_view.dart';
@@ -19,7 +16,7 @@ import '../widgets/post/reply_sheet.dart';
 import 'create_topic_page.dart';
 import 'topic_detail_page/topic_detail_page.dart';
 
-/// 草稿列表结果（融合本机持久化草稿与远端草稿，诚实标明站点模式）
+/// 草稿列表结果（NodeSeek 仅保存本机持久化草稿）
 class DraftListLoadResult {
   final List<Draft> drafts;
   final Set<String> localKeys;
@@ -28,71 +25,22 @@ class DraftListLoadResult {
   const DraftListLoadResult({
     required this.drafts,
     required this.localKeys,
-    required this.isLocalOnlyHost,
+    this.isLocalOnlyHost = true,
   });
 }
 
-/// 草稿列表 Provider
-///
-/// NodeSeek 官方站无服务端草稿 API：直接读取本机草稿。
-/// 非官方 Discourse 兼容站：融合本地与远端，仅在 `local.isEmpty` 时抛出远端异常。
+/// 草稿列表 Provider（纯 NodeSeek 本机草稿读取）
 final draftsProvider = FutureProvider.autoDispose<DraftListLoadResult>((
   ref,
 ) async {
-  final service = ref.watch(nodeSeekClientProvider);
   final localDrafts = await DraftController.listAllLocalDrafts();
   final localKeys = localDrafts.map((d) => d.draftKey).toSet();
 
-  if (NodeSeekService.isOfficialHost || !service.supportsRemoteDrafts) {
-    return DraftListLoadResult(
-      drafts: localDrafts,
-      localKeys: localKeys,
-      isLocalOnlyHost: true,
-    );
-  }
-
-  try {
-    final response = await service.getDrafts();
-    final merged = <String, Draft>{
-      for (final d in response.drafts) d.draftKey: d,
-    };
-    for (final local in localDrafts) {
-      final remote = merged[local.draftKey];
-      if (remote == null) {
-        merged[local.draftKey] = local;
-      } else {
-        final lt = local.updatedAt;
-        final rt = remote.updatedAt;
-        if (lt != null && (rt == null || !rt.isAfter(lt))) {
-          merged[local.draftKey] = local;
-        }
-      }
-    }
-    final list = merged.values.toList()
-      ..sort((a, b) {
-        final at = a.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-        final bt = b.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-        return bt.compareTo(at);
-      });
-    return DraftListLoadResult(
-      drafts: list,
-      localKeys: localKeys,
-      isLocalOnlyHost: false,
-    );
-  } on DraftLocalOnlyException {
-    return DraftListLoadResult(
-      drafts: localDrafts,
-      localKeys: localKeys,
-      isLocalOnlyHost: true,
-    );
-  } catch (_) {
-    if (localDrafts.isEmpty) rethrow;
-    return DraftListLoadResult(
-      drafts: localDrafts,
-      localKeys: localKeys,
-      isLocalOnlyHost: false,
-    );
-  }
+  return DraftListLoadResult(
+    drafts: localDrafts,
+    localKeys: localKeys,
+    isLocalOnlyHost: true,
+  );
 });
 
 /// 草稿箱页面（宽屏支持 Master-Detail 双栏预览 + 本机草稿诚实标注 + `initialDraft` 秒开编辑器）
@@ -364,7 +312,7 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
     }
   }
 
-  /// 删除草稿（先删本地存储；非官方站点同步删远端）
+  /// 删除本机草稿
   Future<void> _onDraftDelete(Draft draft) async {
     final confirm = await showAppDialog<bool>(
       context: context,
@@ -391,16 +339,6 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
                           await DraftController.deleteLocalDraft(
                             draft.draftKey,
                           );
-                          if (!NodeSeekService.isOfficialHost) {
-                            try {
-                              await NodeSeekClient().deleteDraft(
-                                draft.draftKey,
-                                sequence: draft.sequence,
-                              );
-                            } on DraftLocalOnlyException {
-                              // 忽略官方站无远端草稿
-                            }
-                          }
                           if (dialogContext.mounted) {
                             Navigator.pop(dialogContext, true);
                           }

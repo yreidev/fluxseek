@@ -8,7 +8,6 @@ import '../../l10n/s.dart';
 import '../../models/user.dart';
 import '../../pages/user_profile_page.dart';
 import '../../providers/nodeseek_providers.dart';
-import '../../services/nodeseek/node_seek_service.dart';
 import '../../services/toast_service.dart';
 import '../../utils/dialog_utils.dart';
 import '../../utils/number_utils.dart';
@@ -261,9 +260,11 @@ class _UserCardState extends ConsumerState<UserCard> {
 
   Future<void> _loadUserData() async {
     final uid = widget.uid ?? widget.initialUser?.id;
-    if ((uid == null || uid <= 0) && NodeSeekService.isOfficialHost) {
+    if (uid == null || uid <= 0) {
       final current = ref.read(currentUserProvider).value;
-      if (current != null && current.username == widget.username && current.id > 0) {
+      if (current != null &&
+          current.username == widget.username &&
+          current.id > 0) {
         return _fetchByUid(current.id);
       }
       if (!mounted) return;
@@ -274,34 +275,7 @@ class _UserCardState extends ConsumerState<UserCard> {
       return;
     }
 
-    if (uid != null && uid > 0) {
-      await _fetchByUid(uid);
-      return;
-    }
-
-    try {
-      final client = ref.read(nodeSeekClientProvider);
-      final results = await Future.wait([
-        client.getUser(widget.username),
-        client.getUserSummary(widget.username),
-      ]);
-      final user = results[0] as User;
-      final summary = results[1] as UserSummary;
-      UserCard._putCache(widget.username, uid, user, summary);
-      if (!mounted) return;
-      setState(() {
-        _user = user;
-        _summary = summary;
-        _isFollowed = user.isFollowed ?? false;
-        _isLoading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-        _error = e.toString();
-      });
-    }
+    await _fetchByUid(uid);
   }
 
   Future<void> _fetchByUid(int uid) async {

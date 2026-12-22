@@ -1,25 +1,18 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:super_clipboard/super_clipboard.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:dio/dio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../services/app_error_handler.dart';
-import '../../services/nodeseek/node_seek_client.dart';
-import '../../services/nodeseek/node_seek_service.dart';
 import '../../services/toast_service.dart';
 import '../common/fading_edge_scroll_view.dart';
 import 'cursor_swipe_control.dart';
 import 'image_privacy_mask_page.dart';
-import 'image_upload_dialog.dart';
 import 'link_insert_dialog.dart';
 import '../common/dismissible_popup_menu.dart';
 import '../../../../../l10n/s.dart';
@@ -31,8 +24,6 @@ class _ComposerToolEntry {
   final List<String> keywords;
   final FaIconData icon;
   final VoidCallback? onTap;
-  final bool isLoading;
-  final String? badgeLabel;
 
   const _ComposerToolEntry({
     required this.id,
@@ -40,8 +31,6 @@ class _ComposerToolEntry {
     required this.keywords,
     required this.icon,
     this.onTap,
-    this.isLoading = false,
-    this.badgeLabel,
   });
 
   bool matches(String query) {
@@ -111,13 +100,9 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
 
   final _picker = ImagePicker();
   final _toolSearchController = TextEditingController();
-  int _uploadingCount = 0;
-  String? _uploadProgress; // 批量上传进度，如 "3/22"
   bool _toolsExpanded = false;
   String _toolQuery = '';
   List<String> _pinnedToolIds = List<String>.from(_defaultPinnedToolIds);
-
-  bool get _isUploading => _uploadingCount > 0;
 
   @override
   void initState() {
@@ -244,17 +229,9 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
       if (clipboard == null) return;
       final reader = await clipboard.read();
       final result = await readImageFromReader(reader);
-      if (result != null) {
-        final (bytes, ext) = result;
-        final tempDir = await getTemporaryDirectory();
-        final fileName = 'paste_${DateTime.now().millisecondsSinceEpoch}.$ext';
-        final tempFile = File(p.join(tempDir.path, fileName));
-        await tempFile.writeAsBytes(bytes);
-
-        if (!mounted) return;
-        await uploadImageFromPath(
-          imagePath: tempFile.path,
-          imageName: fileName,
+      if (result != null && mounted) {
+        ToastService.showInfo(
+          S.current.readerEditorUx_composerUploadDisabledHint,
         );
       }
     } catch (_) {
@@ -262,23 +239,15 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     }
   }
 
-  /// 从字节数据上传图片（供 markdown_editor.dart 调用）
+  /// 从字节数据上传图片（供 markdown_editor.dart 调用；NodeSeek 无直接图床上传）
   Future<void> uploadImageFromBytes({
     required Uint8List bytes,
     required String fileName,
   }) async {
-    try {
-      final tempDir = await getTemporaryDirectory();
-      final tempFile = File(p.join(tempDir.path, fileName));
-      await tempFile.writeAsBytes(bytes);
-
-      if (!mounted) return;
-      await uploadImageFromPath(imagePath: tempFile.path, imageName: fileName);
-    } on DioException catch (_) {
-      // 网络错误已由 ErrorInterceptor 处理
-    } catch (e, s) {
-      AppErrorHandler.handleUnexpected(e, s);
-    }
+    if (!mounted) return;
+    ToastService.showInfo(
+      S.current.readerEditorUx_composerUploadDisabledHint,
+    );
   }
 
   /// 插入文本到光标位置
@@ -838,54 +807,18 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
     widget.focusNode?.requestFocus();
   }
 
-  /// 从文件路径上传图片（公开方法，供外部调用）
+  /// 从文件路径上传图片（公开方法，供外部调用；NodeSeek 无直接图床上传）
   Future<void> uploadImageFromPath({
     required String imagePath,
     required String imageName,
   }) async {
-    try {
-      // 显示确认弹框
-      if (!mounted) return;
-      final result = await showImageUploadDialog(
-        context,
-        imagePath: imagePath,
-        imageName: imageName,
-      );
-      if (result == null) return; // 用户取消
-
-      setState(() => _uploadingCount++);
-
-      try {
-        final service = NodeSeekClient();
-        final uploadResult = await service.uploadImage(result.path);
-
-        if (!mounted) return;
-        // 使用 NodeSeek 兼容格式：![alt|widthxheight](url)
-        // 图片独占一行：光标前不是换行符或文本开头时，先补一个换行
-        final selection = widget.controller.selection;
-        final text = widget.controller.text;
-        final needsLeadingNewline =
-            selection.isValid &&
-            selection.start > 0 &&
-            text[selection.start - 1] != '\n';
-        final prefix = needsLeadingNewline ? '\n' : '';
-        insertText(
-          '$prefix${uploadResult.toMarkdown(alt: result.originalName)}\n',
-        );
-      } finally {
-        if (mounted) {
-          setState(() => _uploadingCount--);
-        }
-      }
-    } on DioException catch (_) {
-      // 网络错误已由 ErrorInterceptor 处理
-    } catch (e, s) {
-      AppErrorHandler.handleUnexpected(e, s);
-    }
+    if (!mounted) return;
+    ToastService.showInfo(
+      S.current.readerEditorUx_composerUploadDisabledHint,
+    );
   }
 
-  /// 选择单张图片进行隐私打码后再进入上传流程。
-  /// NodeSeek 官方站点禁用直接文件上传时，自动切换为「仅保存打码图到相册/本地」回退模式。
+  /// 选择单张图片进行隐私打码并保存至相册/本地（纯 NodeSeek save-only 模式）。
   Future<void> pickAndMaskImage() async {
     try {
       final image = await _picker.pickImage(source: ImageSource.gallery);
@@ -893,155 +826,29 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
       final rawBytes = await image.readAsBytes();
       if (!mounted) return;
       final baseName = p.basenameWithoutExtension(image.name);
-      final saveOnly = NodeSeekService.isOfficialHost;
-      final result = await showImagePrivacyMaskPageWithResult(
+      await showImagePrivacyMaskPageWithResult(
         context,
         bytes: rawBytes,
         encodePng: true,
-        saveOnlyMode: saveOnly,
+        saveOnlyMode: true,
         suggestedFilename: '${baseName}_masked',
       );
-      if (result == null || !mounted) return;
-      if (result is ImagePrivacyMaskSaved) {
-        return;
-      }
-      if (result is ImagePrivacyMaskApplied) {
-        final tempDir = await getTemporaryDirectory();
-        final fileName =
-            '${baseName}_masked_${DateTime.now().millisecondsSinceEpoch}.png';
-        final tempFile = File(p.join(tempDir.path, fileName));
-        await tempFile.writeAsBytes(result.bytes);
-        if (!mounted) return;
-        await uploadImageFromPath(
-          imagePath: tempFile.path,
-          imageName: fileName,
-        );
-      }
-    } on DioException catch (_) {
-      // 网络错误已由 ErrorInterceptor 处理
     } catch (e, s) {
       AppErrorHandler.handleUnexpected(e, s);
     }
   }
 
   Future<void> _pickAndUploadImages() async {
-    if (NodeSeekService.isOfficialHost) {
-      ToastService.showInfo(
-        S.current.readerEditorUx_composerUploadDisabledHint,
-      );
-      return;
-    }
-    try {
-      final List<XFile> images = await _picker.pickMultiImage();
-      if (images.isEmpty) return;
-
-      // 只选了一张，走单图流程
-      if (images.length == 1) {
-        await uploadImageFromPath(
-          imagePath: images.first.path,
-          imageName: images.first.name,
-        );
-        return;
-      }
-
-      // 多张图片，走多图确认弹框
-      if (!mounted) return;
-      final results = await showMultiImageUploadDialog(
-        context,
-        imagePaths: images.map((e) => e.path).toList(),
-        imageNames: images.map((e) => e.name).toList(),
-      );
-      if (results == null || results.isEmpty) return;
-
-      final count = results.length;
-      setState(() => _uploadingCount += count);
-
-      try {
-        final service = NodeSeekClient();
-
-        // 串行上传，避免触发服务端速率限制
-        final markdowns = <String>[];
-        for (int i = 0; i < results.length; i++) {
-          final result = results[i];
-          if (mounted) {
-            setState(() => _uploadProgress = '${i + 1}/${results.length}');
-          }
-          final uploadResult = await service.uploadImage(result.path);
-          markdowns.add(uploadResult.toMarkdown(alt: result.originalName));
-        }
-
-        if (!mounted) return;
-
-        // 插入 markdown
-        final selection = widget.controller.selection;
-        final text = widget.controller.text;
-        final needsLeadingNewline =
-            selection.isValid &&
-            selection.start > 0 &&
-            text[selection.start - 1] != '\n';
-        final prefix = needsLeadingNewline ? '\n' : '';
-
-        if (markdowns.length >= 3) {
-          // ≥3 张自动包裹 [grid]
-          insertText('$prefix[grid]\n${markdowns.join('\n')}\n[/grid]\n');
-        } else {
-          insertText('$prefix${markdowns.join('\n')}\n');
-        }
-      } finally {
-        if (mounted) {
-          setState(() {
-            _uploadingCount -= count;
-            _uploadProgress = null;
-          });
-        }
-      }
-    } on DioException catch (_) {
-      // 网络错误已由 ErrorInterceptor 处理
-    } catch (e, s) {
-      AppErrorHandler.handleUnexpected(e, s);
-    }
+    ToastService.showInfo(
+      S.current.readerEditorUx_composerUploadDisabledHint,
+    );
   }
 
-  /// 选择并上传附件（支持任意文件类型）
+  /// 附件上传入口（NodeSeek 不支持服务端附件直传，提示使用外部图床/网盘）
   Future<void> _pickAndUploadFile() async {
-    if (NodeSeekService.isOfficialHost) {
-      ToastService.showInfo(
-        S.current.readerEditorUx_composerUploadDisabledHint,
-      );
-      return;
-    }
-    try {
-      final files = await FilePicker.pickFiles();
-      if (files.isEmpty) return;
-      final file = files.first;
-      if (file.path == null) return;
-
-      setState(() => _uploadingCount++);
-
-      try {
-        final service = NodeSeekClient();
-        final uploadResult = await service.uploadFile(file.path!);
-
-        if (!mounted) return;
-
-        final selection = widget.controller.selection;
-        final text = widget.controller.text;
-        final needsLeadingNewline =
-            selection.isValid &&
-            selection.start > 0 &&
-            text[selection.start - 1] != '\n';
-        final prefix = needsLeadingNewline ? '\n' : '';
-        insertText('$prefix${uploadResult.toAutoMarkdown()}\n');
-      } finally {
-        if (mounted) {
-          setState(() => _uploadingCount--);
-        }
-      }
-    } on DioException catch (_) {
-      // 网络错误已由 ErrorInterceptor 处理
-    } catch (e, s) {
-      AppErrorHandler.handleUnexpected(e, s);
-    }
+    ToastService.showInfo(
+      S.current.readerEditorUx_composerUploadDisabledHint,
+    );
   }
 
   List<_ComposerToolEntry> _buildToolCatalog(BuildContext context) {
@@ -1052,23 +859,21 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
         label: '图片',
         keywords: const ['image', 'photo', 'img', 'upload', 'picture', '上传'],
         icon: FontAwesomeIcons.image,
-        onTap: _isUploading ? null : _pickAndUploadImages,
-        isLoading: _isUploading,
-        badgeLabel: _uploadProgress,
+        onTap: _pickAndUploadImages,
       ),
       _ComposerToolEntry(
         id: 'mask',
         label: l10n.imageMask_title,
         keywords: const ['mask', 'privacy', 'mosaic', 'blur', '打码', '隐私', '马赛克'],
         icon: FontAwesomeIcons.userShield,
-        onTap: _isUploading ? null : pickAndMaskImage,
+        onTap: pickAndMaskImage,
       ),
       _ComposerToolEntry(
         id: 'file',
         label: '附件',
         keywords: const ['file', 'attachment', 'upload', 'paperclip', '文件'],
         icon: FontAwesomeIcons.paperclip,
-        onTap: _isUploading ? null : _pickAndUploadFile,
+        onTap: _pickAndUploadFile,
       ),
       _ComposerToolEntry(
         id: 'h2',
@@ -1452,8 +1257,6 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
                               _ToolbarButton(
                                 icon: entry.icon,
                                 onPressed: entry.onTap,
-                                isLoading: entry.isLoading,
-                                label: entry.badgeLabel,
                                 tooltip: entry.label,
                               ),
                             // 保留标题菜单快速入口
@@ -1556,45 +1359,20 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
 class _ToolbarButton extends StatelessWidget {
   final FaIconData icon;
   final VoidCallback? onPressed;
-  final bool isLoading;
   final String? tooltip;
-  final String? label;
 
   const _ToolbarButton({
     required this.icon,
     this.onPressed,
-    this.isLoading = false,
     this.tooltip,
-    this.label,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    Widget child;
-    if (isLoading && label != null) {
-      // 批量上传进度：显示 "3/22" 文本
-      child = Text(
-        label!,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
-          color: theme.colorScheme.primary,
-        ),
-      );
-    } else if (isLoading) {
-      child = const SizedBox(
-        width: 16,
-        height: 16,
-        child: CircularProgressIndicator(strokeWidth: 2),
-      );
-    } else {
-      child = FaIcon(icon, size: 16);
-    }
-
     return IconButton(
-      icon: child,
+      icon: FaIcon(icon, size: 16),
       onPressed: onPressed,
       tooltip: tooltip,
       style: IconButton.styleFrom(

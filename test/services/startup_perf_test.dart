@@ -7,13 +7,11 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxseek/constants.dart';
 import 'package:fluxseek/models/user.dart';
-import 'package:fluxseek/providers/message_bus/message_bus_service_provider.dart';
-import 'package:fluxseek/providers/message_bus/notification_providers.dart';
-import 'package:fluxseek/providers/nodeseek_providers.dart';
+import 'package:fluxseek/providers/core_providers.dart';
+import 'package:fluxseek/providers/notification_count_provider.dart';
 import 'package:fluxseek/services/fonts/font_catalog.dart';
 import 'package:fluxseek/services/fonts/font_download_service.dart';
 import 'package:fluxseek/services/log/logger_utils.dart';
-import 'package:fluxseek/services/message_bus_service.dart';
 import 'package:fluxseek/services/migration_service.dart';
 import 'package:fluxseek/services/network/cookie/csrf_token_service.dart';
 import 'package:fluxseek/services/network/doh/network_settings_service.dart';
@@ -21,63 +19,6 @@ import 'package:fluxseek/widgets/preheat_gate.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
-
-class _SpyMessageBusService implements MessageBusService {
-  final List<String> subscribedChannels = [];
-  final List<String> subscribedWithMessageIdChannels = [];
-  bool _polling = false;
-
-  @override
-  bool get isPolling => _polling;
-
-  @override
-  String get clientId => 'test-client-id';
-
-  @override
-  Stream<MessageBusMessage> get messageStream => const Stream.empty();
-
-  @override
-  void configure({String? baseUrl, String? sharedSessionKey}) {}
-
-  @override
-  void subscribe(
-    String channel,
-    MessageBusCallback callback, {
-    int lastMessageId = -1,
-  }) {
-    subscribedChannels.add(channel);
-    _polling = true;
-  }
-
-  @override
-  void subscribeWithMessageId(
-    String channel,
-    MessageBusCallback callback,
-    int messageId,
-  ) {
-    subscribedWithMessageIdChannels.add(channel);
-    _polling = true;
-  }
-
-  @override
-  void unsubscribe(String channel, [MessageBusCallback? callback]) {}
-
-  @override
-  void enterBackgroundMode() {}
-
-  @override
-  void exitBackgroundMode() {}
-
-  @override
-  void stopAll() {
-    _polling = false;
-  }
-
-  @override
-  void dispose() {
-    _polling = false;
-  }
-}
 
 class _FakeCurrentUserNotifier extends CurrentUserNotifier {
   _FakeCurrentUserNotifier(this._user);
@@ -234,28 +175,21 @@ void main() {
     });
   });
 
-  group('NotificationChannelNotifier official-host MessageBus guard', () {
-    test('identifies official NodeSeek host accurately', () {
-      expect(isOfficialNodeSeekBaseUrl('https://www.nodeseek.com'), isTrue);
-      expect(isOfficialNodeSeekBaseUrl('https://www.nodeseek.com/'), isTrue);
-      expect(isOfficialNodeSeekBaseUrl('https://forum.example.com'), isFalse);
-      expect(isOfficialNodeSeekBaseUrl(''), isFalse);
-    });
-
+  group('NotificationCountNotifier standalone unread badge state', () {
     test(
-      'skips MessageBus subscriptions and polling on www.nodeseek.com even when logged in',
+      'hydrates initial counts from currentUser and supports update / markAllRead',
       () {
-        final spyBus = _SpyMessageBusService();
         final loggedInUser = User(
           id: 42,
           username: 'perf_tester',
           trustLevel: 2,
-          notificationChannelPosition: 100,
+          allUnreadNotificationsCount: 7,
+          unreadNotifications: 5,
+          unreadHighPriorityNotifications: 2,
         );
 
         final container = ProviderContainer(
           overrides: [
-            messageBusServiceProvider.overrideWithValue(spyBus),
             currentUserProvider.overrideWith(
               () => _FakeCurrentUserNotifier(loggedInUser),
             ),
@@ -263,12 +197,48 @@ void main() {
         );
         addTearDown(container.dispose);
 
-        container.read(notificationChannelProvider);
-        container.read(notificationAlertChannelProvider);
+        // Reset static live update state from any previous test.
+        container.read(notificationCountStateProvider.notifier).markAllRead();
+        final loggedOutContainer = ProviderContainer(
+          overrides: [
+            currentUserProvider.overrideWith(
+              () => _FakeCurrentUserNotifier(null),
+            ),
+          ],
+        );
+        expect(
+          loggedOutContainer.read(notificationCountStateProvider).allUnread,
+          0,
+        );
+        loggedOutContainer.dispose();
 
-        expect(spyBus.subscribedChannels, isEmpty);
-        expect(spyBus.subscribedWithMessageIdChannels, isEmpty);
-        expect(spyBus.isPolling, isFalse);
+        final freshContainer = ProviderContainer(
+          overrides: [
+            currentUserProvider.overrideWith(
+              () => _FakeCurrentUserNotifier(loggedInUser),
+            ),
+          ],
+        );
+        addTearDown(freshContainer.dispose);
+
+        final initial = freshContainer.read(notificationCountStateProvider);
+        expect(initial.allUnread, 7);
+        expect(initial.unread, 5);
+        expect(initial.highPriority, 2);
+
+        freshContainer
+            .read(notificationCountProvider.notifier)
+            .update(allUnread: 3, unread: 3);
+        expect(
+          freshContainer.read(notificationCountStateProvider).allUnread,
+          3,
+        );
+
+        freshContainer.read(notificationCountStateProvider.notifier).markAllRead();
+        expect(
+          freshContainer.read(notificationCountStateProvider).allUnread,
+          0,
+        );
       },
     );
   });
@@ -469,7 +439,7 @@ void main() {
       final trackingPrefs = _TrackingSharedPreferences(rawPrefs);
       final fakeStorage = _ParallelBarrierSecureStorage(
         {
-          'linux_do_csrf_token': 'csrf_parallel_1',
+          'nodeseek_csrf_token': 'csrf_parallel_1',
           'nodeseek_security_token': 'sec_parallel_2',
         },
         expectedReads: 2,
@@ -484,7 +454,7 @@ void main() {
 
       expect(
         fakeStorage.startedKeys,
-        unorderedEquals(['linux_do_csrf_token', 'nodeseek_security_token']),
+        unorderedEquals(['nodeseek_csrf_token', 'nodeseek_security_token']),
       );
       expect(service.csrfToken, 'csrf_parallel_1');
       expect(service.securityToken, 'sec_parallel_2');

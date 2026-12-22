@@ -58,7 +58,6 @@ class NodeSeekService {
   _inFlightTopicDetailPage = {};
 
   static final Expando<NodeSeekService> _instances = Expando<NodeSeekService>();
-  static bool _nativeSsrBlocked = false;
   static bool _sortByVerified = false;
 
   /// SSR 页面长度超过阈值时切到后台 Isolate 解析，避免阻塞 UI 帧。
@@ -173,11 +172,6 @@ class NodeSeekService {
     {'key': 'sandbox', 'cn_text': '沙盒', 'icon': 'experiment'},
   ];
 
-  static bool get isOfficialHost {
-    final host = Uri.tryParse(AppConstants.baseUrl)?.host;
-    return host == 'www.nodeseek.com';
-  }
-
   static Map<String, dynamic> asJsonMap(Object? rawData) {
     final data = rawData is String ? _tryDecodeJson(rawData) : rawData;
     if (data is Map) return data.cast<String, dynamic>();
@@ -215,10 +209,9 @@ class NodeSeekService {
     ];
   }
 
-  Future<Response<dynamic>> _getSsrResponse(
+  Future<Response<dynamic>> getSsrResponse(
     String path, {
     bool acceptNotFound = false,
-    bool forceWebView = false,
   }) {
     return _dio.get(
       path,
@@ -228,7 +221,6 @@ class NodeSeekService {
           if (status == null) return false;
           if (status >= 200 && status < 400) return true;
           if (acceptNotFound && status == 404) return true;
-          if (!forceWebView && status == 403) return true;
           return false;
         },
         headers: {
@@ -239,39 +231,9 @@ class NodeSeekService {
         extra: {
           if (AppConstants.skipCsrfForHomeRequest) 'skipCsrf': true,
           'skipCfChallenge': true,
-          if (forceWebView)
-            'forceWebViewAdapter': true
-          else
-            'skipWebViewAdapter': true,
+          'forceWebViewAdapter': true,
         },
       ),
-    );
-  }
-
-  Future<Response<dynamic>> getSsrResponse(
-    String path, {
-    bool acceptNotFound = false,
-  }) async {
-    if (_nativeSsrBlocked || isOfficialHost) {
-      return _getSsrResponse(
-        path,
-        acceptNotFound: acceptNotFound,
-        forceWebView: true,
-      );
-    }
-
-    final response = await _getSsrResponse(
-      path,
-      acceptNotFound: acceptNotFound,
-    );
-    if (response.statusCode != 403) return response;
-
-    _nativeSsrBlocked = true;
-    debugPrint('[NodeSeek] Native SSR returned 403, falling back to WebView');
-    return _getSsrResponse(
-      path,
-      acceptNotFound: acceptNotFound,
-      forceWebView: true,
     );
   }
 

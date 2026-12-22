@@ -59,9 +59,6 @@ mixin _AuthMixin on _NodeSeekClientBase {
   static final RegExp _sentSessionCookieRegex = RegExp(
     r'(?:^|;\s*)session=([^;]*)',
   );
-  static final RegExp _sentLegacyTCookieRegex = RegExp(
-    r'(?:^|;\s*)_t=([^;]*)',
-  );
   static final RegExp _setCookieSplitRegex = RegExp('(?<=)(,)(?=[^;]+?=)');
 
   int _authStrikeCount = 0;
@@ -92,8 +89,8 @@ mixin _AuthMixin on _NodeSeekClientBase {
   }
 
   /// 统一的 auth invalid 信号入口。
-  /// [isStrong] 强信号：not_logged_in / 4xx + logged-out（1 次即触发 probe）
-  ///           弱信号：2xx + logged-out（需 2 次累积）
+  /// [isStrong] 强信号：NodeSeek USER NOT FOUND 等明确未登录信号（1 次即触发 probe）
+  ///           弱信号：疑似登录失效信号（需 2 次累积）
   Future<void> _reportAuthSignal({
     required bool isStrong,
     required String source,
@@ -147,10 +144,9 @@ mixin _AuthMixin on _NodeSeekClientBase {
     final jarSnapshot = await _readSessionCookieState(forceRefresh: true);
     final jarTToken = jarSnapshot.tToken;
     final sentCookieHeader = requestOptions.headers['cookie']?.toString() ?? '';
-    // 优先匹配 NodeSeek 的 session cookie，兼容旧 _t
-    final sentTMatch =
-        _sentSessionCookieRegex.firstMatch(sentCookieHeader) ??
-        _sentLegacyTCookieRegex.firstMatch(sentCookieHeader);
+    final sentSessionMatch = _sentSessionCookieRegex.firstMatch(
+      sentCookieHeader,
+    );
 
     LogWriter.instance.write({
       'timestamp': now.toIso8601String(),
@@ -168,7 +164,7 @@ mixin _AuthMixin on _NodeSeekClientBase {
       'statusCode': statusCode,
       'memHasToken': _tToken != null && _tToken!.isNotEmpty,
       'jarHasToken': jarTToken != null && jarTToken.isNotEmpty,
-      'sentHasT': sentTMatch != null,
+      'sentHasSession': sentSessionMatch != null,
     });
 
     if (_authStrikeCount >= threshold) {
@@ -176,7 +172,7 @@ mixin _AuthMixin on _NodeSeekClientBase {
     }
   }
 
-  /// 通过 GET /session/current.json 验证会话是否仍然有效。
+  /// 通过 GET /api/notification/unread-count 验证 NodeSeek 会话是否仍然有效。
   /// 返回值：true=有效, false=确认失效, null=无法判断
   Future<bool?> _probeSession({required String source, String? triggerInfo}) {
     final inFlight = _activeProbe;
@@ -196,182 +192,58 @@ mixin _AuthMixin on _NodeSeekClientBase {
     required String source,
     String? triggerInfo,
   }) async {
-    if (NodeSeekService.isOfficialHost) {
-      try {
-        final response = await _dio.get(
-          '/api/notification/unread-count',
-          options: Options(
-            headers: const {'X-Requested-With': 'XMLHttpRequest'},
-            extra: const {
-              'skipAuthCheck': true,
-              'skipCsrf': true,
-              'isSilent': true,
-            },
-          ),
-        );
-        final data = _decodeAuthJsonMap(response.data);
-        if (data != null &&
-            data['success'] == true &&
-            data['unreadCount'] is Map) {
-          LogWriter.instance.write({
-            'timestamp': DateTime.now().toIso8601String(),
-            'level': 'info',
-            'type': 'auth',
-            'event': 'auth_probe_success',
-            'message': 'NodeSeek unread-count probe 确认会话有效，保持登录',
-            'source': source,
-            'trigger': ?triggerInfo,
-          });
-          _resetStrikes();
-          return true;
-        }
-        LogWriter.instance.write({
-          'timestamp': DateTime.now().toIso8601String(),
-          'level': 'warning',
-          'type': 'auth',
-          'event': 'auth_probe_inconclusive',
-          'message': 'NodeSeek unread-count probe 返回非预期结构，暂不登出',
-          'source': source,
-          'trigger': ?triggerInfo,
-          'statusCode': response.statusCode,
-        });
-        _lastInconclusiveAt = DateTime.now();
-        return null;
-      } on DioException catch (e) {
-        final status = e.response?.statusCode;
-        if (isNodeSeekUserNotFoundResponse(
-          statusCode: status,
-          data: e.response?.data,
-        )) {
-          LogWriter.instance.write({
-            'timestamp': DateTime.now().toIso8601String(),
-            'level': 'warning',
-            'type': 'auth',
-            'event': 'auth_probe_failed',
-            'message': 'NodeSeek unread-count probe 返回 USER NOT FOUND，确认会话失效',
-            'source': source,
-            'trigger': ?triggerInfo,
-          });
-          await _handleAuthInvalid(
-            S.current.auth_loginExpiredRelogin,
-            source: 'probe_confirmed',
-            triggerInfo: triggerInfo,
-          );
-          return false;
-        }
-        LogWriter.instance.write({
-          'timestamp': DateTime.now().toIso8601String(),
-          'level': 'warning',
-          'type': 'auth',
-          'event': 'auth_probe_inconclusive',
-          'message': 'NodeSeek unread-count probe 请求失败，暂不登出',
-          'source': source,
-          'trigger': ?triggerInfo,
-          'statusCode': status,
-          'errorType': e.type.toString(),
-        });
-        _lastInconclusiveAt = DateTime.now();
-        return null;
-      } catch (e) {
-        debugPrint('[Auth] NodeSeek probe 异常: $e');
-        _lastInconclusiveAt = DateTime.now();
-        return null;
-      }
-    }
-
-    final strikeSnapshot = _authStrikeCount;
-
-    // probe 前只同步 cf_clearance，不同步 _t
-    // 避免在半失效态把坏 cookie 回灌到 CookieJar
-    try {
-      await BoundarySyncService.instance.syncFromWebView(
-        cookieNames: {'cf_clearance'},
-      );
-    } catch (e) {
-      debugPrint('[Auth] probe 前 cf_clearance 同步失败: $e');
-    }
-
     try {
       final response = await _dio.get(
-        '/session/current.json',
-        queryParameters: {'_': DateTime.now().millisecondsSinceEpoch},
+        '/api/notification/unread-count',
         options: Options(
-          extra: const {'skipAuthCheck': true, 'skipCsrf': true},
+          headers: const {'X-Requested-With': 'XMLHttpRequest'},
+          extra: const {
+            'skipAuthCheck': true,
+            'skipCsrf': true,
+            'isSilent': true,
+          },
         ),
       );
-
-      final data = response.data;
-      if (data is! Map<String, dynamic>) {
-        LogWriter.instance.write({
-          'timestamp': DateTime.now().toIso8601String(),
-          'level': 'warning',
-          'type': 'auth',
-          'event': 'auth_probe_inconclusive',
-          'message': 'probe 返回非预期数据结构，暂不登出',
-          'source': source,
-          'trigger': ?triggerInfo,
-          'statusCode': response.statusCode,
-        });
-        _lastInconclusiveAt = DateTime.now();
-        return null;
-      }
-
-      final currentUser = data['current_user'];
-      if (currentUser is Map<String, dynamic>) {
-        // 会话有效，恢复
-        final user = User.fromJson(currentUser);
-        currentUserNotifier.value = user;
-        if (user.username.isNotEmpty) {
-          _username = user.username;
-          await _storage.write(
-            key: NodeSeekClient._usernameKey,
-            value: user.username,
-          );
-        }
-        final liveToken = await _cookieJar.getTToken();
-        if (liveToken != null && liveToken.isNotEmpty) {
-          _tToken = liveToken;
-        }
+      final data = _decodeAuthJsonMap(response.data);
+      if (data != null &&
+          data['success'] == true &&
+          data['unreadCount'] is Map) {
         LogWriter.instance.write({
           'timestamp': DateTime.now().toIso8601String(),
           'level': 'info',
           'type': 'auth',
           'event': 'auth_probe_success',
-          'message': 'session probe 确认会话有效，保持登录',
+          'message': 'NodeSeek unread-count probe 确认会话有效，保持登录',
           'source': source,
           'trigger': ?triggerInfo,
-          'username': user.username,
         });
         _resetStrikes();
         return true;
       }
-
-      // 200 但无 current_user → 确认失效
       LogWriter.instance.write({
         'timestamp': DateTime.now().toIso8601String(),
         'level': 'warning',
         'type': 'auth',
-        'event': 'auth_probe_failed',
-        'message': 'session probe 确认 current_user 不存在，执行登出',
+        'event': 'auth_probe_inconclusive',
+        'message': 'NodeSeek unread-count probe 返回非预期结构，暂不登出',
         'source': source,
         'trigger': ?triggerInfo,
+        'statusCode': response.statusCode,
       });
-      await _handleAuthInvalid(
-        S.current.auth_loginExpiredRelogin,
-        source: 'probe_confirmed',
-        triggerInfo: triggerInfo,
-      );
-      return false;
+      _lastInconclusiveAt = DateTime.now();
+      return null;
     } on DioException catch (e) {
       final status = e.response?.statusCode;
-      // 404 = 无用户（session_controller.rb:676）
-      if (status == 404) {
+      if (isNodeSeekUserNotFoundResponse(
+        statusCode: status,
+        data: e.response?.data,
+      )) {
         LogWriter.instance.write({
           'timestamp': DateTime.now().toIso8601String(),
           'level': 'warning',
           'type': 'auth',
           'event': 'auth_probe_failed',
-          'message': 'session probe 返回 404，确认会话失效',
+          'message': 'NodeSeek unread-count probe 返回 USER NOT FOUND，确认会话失效',
           'source': source,
           'trigger': ?triggerInfo,
         });
@@ -382,40 +254,21 @@ mixin _AuthMixin on _NodeSeekClientBase {
         );
         return false;
       }
-      // 网络异常 → inconclusive
       LogWriter.instance.write({
         'timestamp': DateTime.now().toIso8601String(),
         'level': 'warning',
         'type': 'auth',
         'event': 'auth_probe_inconclusive',
-        'message': 'session probe 请求失败，暂不登出',
+        'message': 'NodeSeek unread-count probe 请求失败，暂不登出',
         'source': source,
         'trigger': ?triggerInfo,
         'statusCode': status,
         'errorType': e.type.toString(),
       });
-      // 如果累积 strike 较多，升级为登出
-      if (strikeSnapshot >= 2) {
-        LogWriter.instance.write({
-          'timestamp': DateTime.now().toIso8601String(),
-          'level': 'warning',
-          'type': 'auth',
-          'event': 'auth_inconclusive_escalated',
-          'message': 'probe 不确定但 strike 已累积 $strikeSnapshot 次，升级为登出',
-          'source': source,
-          'trigger': ?triggerInfo,
-        });
-        await _handleAuthInvalid(
-          S.current.auth_loginExpiredRelogin,
-          source: 'probe_escalated',
-          triggerInfo: triggerInfo,
-        );
-        return false;
-      }
       _lastInconclusiveAt = DateTime.now();
       return null;
     } catch (e) {
-      debugPrint('[Auth] probe 异常: $e');
+      debugPrint('[Auth] NodeSeek probe 异常: $e');
       _lastInconclusiveAt = DateTime.now();
       return null;
     }
@@ -539,8 +392,6 @@ mixin _AuthMixin on _NodeSeekClientBase {
             requestOptions: error.requestOptions,
           );
 
-          final isLegacyNotLoggedIn =
-              dataMap != null && dataMap['error_type'] == 'not_logged_in';
           final isNodeSeekNotLoggedIn =
               isNodeSeekUserNotFoundResponse(
                 statusCode: error.response?.statusCode,
@@ -549,36 +400,29 @@ mixin _AuthMixin on _NodeSeekClientBase {
               canTreatUserNotFoundAsAuthInvalid(error.requestOptions.uri) &&
               (isAuthenticated || currentUserNotifier.value != null);
 
-          if (!skipAuthCheck &&
-              (isLegacyNotLoggedIn || isNodeSeekNotLoggedIn)) {
-            final jarTToken = sessionState.tToken;
-            final reason = isNodeSeekNotLoggedIn
-                ? 'nodeseek_user_not_found'
-                : (dataMap?['error_type']?.toString() ?? 'not_logged_in');
+          if (!skipAuthCheck && isNodeSeekNotLoggedIn) {
+            final jarSessionToken = sessionState.tToken;
+            const reason = 'nodeseek_user_not_found';
             await AuthLogService().logAuthInvalid(
-              source: isNodeSeekNotLoggedIn
-                  ? 'nodeseek_user_not_found'
-                  : 'error_response',
+              source: 'nodeseek_user_not_found',
               reason: reason,
               extra: {
                 'method': error.requestOptions.method,
                 'url': error.requestOptions.uri.toString(),
                 'statusCode': error.response?.statusCode,
-                if (dataMap != null) 'errors': dataMap['errors'],
                 if (dataMap != null && dataMap['message'] != null)
                   'message': dataMap['message'],
-                'jarHasToken': jarTToken != null && jarTToken.isNotEmpty,
-                'jarTokenLength': jarTToken?.length,
+                'jarHasToken':
+                    jarSessionToken != null && jarSessionToken.isNotEmpty,
+                'jarTokenLength': jarSessionToken?.length,
                 'memHasToken': _tToken != null && _tToken!.isNotEmpty,
               },
             );
-            // 服务端明确返回未登录 / USER NOT FOUND 是强信号，进入保守复检流程
+            // 服务端明确返回 USER NOT FOUND 是强信号，进入保守复检流程
             unawaited(
               _reportAuthSignal(
                 isStrong: true,
-                source: isNodeSeekNotLoggedIn
-                    ? 'nodeseek_user_not_found'
-                    : 'error_response_body',
+                source: 'nodeseek_user_not_found',
                 triggerInfo:
                     '${error.requestOptions.method} ${error.requestOptions.uri} → ${error.response?.statusCode}, reason=$reason',
                 requestOptions: error.requestOptions,
@@ -613,8 +457,7 @@ mixin _AuthMixin on _NodeSeekClientBase {
     return snapshot;
   }
 
-  /// 单次 loadForRequest 遍历提取 session / _t / _forum_session，
-  /// 避免每次请求触发 2–3 次重复全量 CookieJar 扫描。
+  /// 单次 loadForRequest 遍历提取 NodeSeek `session` cookie。
   Future<SessionSnapshot> _loadSessionSnapshotSinglePass() async {
     try {
       if (!_cookieJar.isInitialized) {
@@ -622,33 +465,18 @@ mixin _AuthMixin on _NodeSeekClientBase {
       }
       final cookies = await _cookieJar.cookieJar.loadForRequest(_baseAuthUri);
       String? sessionValue;
-      String? legacyTValue;
-      String? forumSession;
 
       for (final cookie in cookies) {
-        final name = cookie.name;
-        if (name == 'session') {
-          if (sessionValue == null) {
-            final decoded = CookieValueCodec.decode(cookie.value);
-            if (decoded.isNotEmpty) sessionValue = decoded;
-          }
-        } else if (name == '_t') {
-          if (legacyTValue == null) {
-            final decoded = CookieValueCodec.decode(cookie.value);
-            if (decoded.isNotEmpty) legacyTValue = decoded;
-          }
-        } else if (name == '_forum_session') {
-          if (forumSession == null) {
-            final decoded = CookieValueCodec.decode(cookie.value);
-            if (decoded.isNotEmpty) forumSession = decoded;
+        if (cookie.name == 'session') {
+          final decoded = CookieValueCodec.decode(cookie.value);
+          if (decoded.isNotEmpty) {
+            sessionValue = decoded;
+            break;
           }
         }
       }
 
-      return SessionSnapshot.fromValues(
-        tToken: sessionValue ?? legacyTValue,
-        forumSession: forumSession,
-      );
+      return SessionSnapshot.fromValues(tToken: sessionValue);
     } catch (e) {
       debugPrint('[Auth] Failed to read session cookies: $e');
       return const SessionSnapshot();
@@ -715,7 +543,7 @@ mixin _AuthMixin on _NodeSeekClientBase {
       'level': 'info',
       'type': 'auth',
       'event': 'session_cookie_rotated',
-      'message': '检测到会话 Cookie 变化，后续请求将使用新的 _t',
+      'message': '检测到会话 Cookie 变化，后续请求将使用新的 session',
       'phase': phase,
       'method': requestOptions.method,
       'url': requestOptions.uri.toString(),
@@ -723,9 +551,8 @@ mixin _AuthMixin on _NodeSeekClientBase {
           beforeFingerprint != null && beforeFingerprint.isNotEmpty,
       'hasSessionAfter':
           afterFingerprint != null && afterFingerprint.isNotEmpty,
-      'beforeTLen': beforeFingerprint?.length,
-      'afterTLen': afterFingerprint?.length,
-      'hasForumSessionAfter': sessionState.hasForumSession,
+      'beforeSessionLen': beforeFingerprint?.length,
+      'afterSessionLen': afterFingerprint?.length,
     });
 
     return sessionState;
@@ -752,10 +579,8 @@ mixin _AuthMixin on _NodeSeekClientBase {
     }
 
     var hasSessionCookieUpdate = false;
-    var hasExplicitTDeletion = false;
-    String? tTokenFromResponse;
-    var hasForumSessionUpdate = false;
-    String? forumSessionFromResponse;
+    var hasExplicitSessionDeletion = false;
+    String? sessionFromResponse;
 
     for (final header in headers) {
       final lower = header.toLowerCase();
@@ -763,35 +588,16 @@ mixin _AuthMixin on _NodeSeekClientBase {
         hasSessionCookieUpdate = true;
         final value = header.substring('session='.length).split(';').first;
         if (value.isEmpty || value == 'del') {
-          tTokenFromResponse = null;
-          hasExplicitTDeletion = true;
+          sessionFromResponse = null;
+          hasExplicitSessionDeletion = true;
         } else {
-          tTokenFromResponse = value;
-          hasExplicitTDeletion = false;
+          sessionFromResponse = value;
+          hasExplicitSessionDeletion = false;
         }
-      } else if (lower.startsWith('_t=')) {
-        hasSessionCookieUpdate = true;
-        final value = header.substring('_t='.length).split(';').first;
-        if (value.isEmpty || value == 'del') {
-          tTokenFromResponse = null;
-          hasExplicitTDeletion = true;
-        } else {
-          tTokenFromResponse = value;
-          hasExplicitTDeletion = false;
-        }
-      } else if (lower.startsWith('_forum_session=')) {
-        hasForumSessionUpdate = true;
-        final value = header
-            .substring('_forum_session='.length)
-            .split(';')
-            .first;
-        forumSessionFromResponse = (value.isEmpty || value == 'del')
-            ? null
-            : value;
       }
     }
 
-    if (!hasSessionCookieUpdate && !hasForumSessionUpdate) {
+    if (!hasSessionCookieUpdate) {
       if (_cachedSessionSnapshot != null &&
           _cachedSessionAuthGeneration == currentAuthGen) {
         return _cachedSessionSnapshot!;
@@ -804,20 +610,8 @@ mixin _AuthMixin on _NodeSeekClientBase {
 
     _invalidateSessionSnapshotCache();
 
-    if (tTokenFromResponse != null || hasExplicitTDeletion) {
-      final String? resolvedForumSession;
-      if (hasForumSessionUpdate) {
-        resolvedForumSession = forumSessionFromResponse;
-      } else if (beforeSnapshot is SessionSnapshot) {
-        resolvedForumSession = beforeSnapshot.forumSession;
-      } else {
-        resolvedForumSession = (await _loadSessionSnapshotSinglePass())
-            .forumSession;
-      }
-      final updated = SessionSnapshot.fromValues(
-        tToken: tTokenFromResponse,
-        forumSession: resolvedForumSession,
-      );
+    if (sessionFromResponse != null || hasExplicitSessionDeletion) {
+      final updated = SessionSnapshot.fromValues(tToken: sessionFromResponse);
       _cachedSessionSnapshot = updated;
       _cachedSessionSnapshotAt = DateTime.now();
       _cachedSessionAuthGeneration = currentAuthGen;
@@ -953,8 +747,8 @@ mixin _AuthMixin on _NodeSeekClientBase {
     AuthSession().advance();
     _invalidateSessionSnapshotCache();
 
-    // 收集 _t cookie 诊断信息（不含实际值，仅状态）
-    final jarTToken = await _cookieJar.getTToken();
+    // 收集 session cookie 诊断信息（不含实际值，仅状态）
+    final jarSessionToken = await _cookieJar.getCookieValue('session');
     final csrfToken = _cookieSync.csrfToken;
     final jarSessionCookies = await _cookieJar
         .getSessionCookieDiagnosticsForRequest(
@@ -971,10 +765,10 @@ mixin _AuthMixin on _NodeSeekClientBase {
       'reason': message,
       'source': source,
       'trigger': triggerInfo,
-      // _t cookie 诊断（仅记录有无和长度，不记录实际值）
+      // session cookie 诊断（仅记录有无和长度，不记录实际值）
       'memHasToken': _tToken != null && _tToken!.isNotEmpty,
-      'jarHasToken': jarTToken != null && jarTToken.isNotEmpty,
-      'jarTokenLen': jarTToken?.length,
+      'jarHasToken': jarSessionToken != null && jarSessionToken.isNotEmpty,
+      'jarTokenLen': jarSessionToken?.length,
       'hasCsrf': csrfToken != null && csrfToken.isNotEmpty,
       'jarSessionCookies': jarSessionCookies,
       'sentHasT': sentHasT,
@@ -987,63 +781,18 @@ mixin _AuthMixin on _NodeSeekClientBase {
     _authErrorController.add(message);
   }
 
-  /// 检查是否已登录
-  ///
-  /// 除了检查本地 _t cookie，旧兼容路径还会做服务端验证。
-  /// 网络异常时保守返回 true（保留本地状态）。
+  /// 检查是否已登录（检查本地 NodeSeek `session` cookie 与已保存的用户名）
   Future<bool> isLoggedIn() async {
     final snapshot = await _readSessionCookieState(forceRefresh: true);
-    final sessionValue = snapshot.tToken ?? snapshot.forumSession;
+    final sessionValue = snapshot.tToken;
     if (sessionValue == null || sessionValue.isEmpty) return false;
 
-    final username = await _storage.read(key: NodeSeekClient._usernameKey);
+    final username = await _readStoredUsername();
     if (username == null || username.isEmpty) return false;
 
-    if (NodeSeekService.isOfficialHost) {
-      _tToken = sessionValue;
-      _username = username;
-      return true;
-    }
-
-    // 服务端验证
-    try {
-      final response = await _dio.get(
-        '/session/current.json',
-        queryParameters: {'_': DateTime.now().millisecondsSinceEpoch},
-        options: Options(
-          extra: const {'skipAuthCheck': true, 'skipCsrf': true},
-        ),
-      );
-      final data = response.data;
-      if (data is Map<String, dynamic> && data['current_user'] is Map) {
-        _tToken = sessionValue;
-        final liveUsername = (data['current_user'] as Map)['username']
-            ?.toString();
-        _username = (liveUsername != null && liveUsername.isNotEmpty)
-            ? liveUsername
-            : username;
-        _resetStrikes();
-        return true;
-      }
-      // 200 但无 current_user
-      await logout(callApi: false, refreshPreload: false);
-      return false;
-    } on DioException catch (e) {
-      final status = e.response?.statusCode;
-      // 404 = 无用户 / 401/403 = 明确拒绝
-      if (status == 404 || status == 401 || status == 403) {
-        await logout(callApi: false, refreshPreload: false);
-        return false;
-      }
-      // 网络异常/CF 验证等 → 保守保留本地状态
-      _tToken = sessionValue;
-      _username = username;
-      return true;
-    } catch (_) {
-      _tToken = sessionValue;
-      _username = username;
-      return true;
-    }
+    _tToken = sessionValue;
+    _username = username;
+    return true;
   }
 
   /// 仅设置 token，不触发状态广播（登录流程中先设置 token，等数据就绪后再广播）
@@ -1066,7 +815,7 @@ mixin _AuthMixin on _NodeSeekClientBase {
   /// 保存用户名
   Future<void> saveUsername(String username) async {
     _username = username;
-    await _storage.write(key: NodeSeekClient._usernameKey, value: username);
+    await _writeStoredUsername(username);
   }
 
   /// 从用户在系统浏览器复制的 Cookie 字符串导入 NodeSeek 登录态。
@@ -1088,13 +837,13 @@ mixin _AuthMixin on _NodeSeekClientBase {
         url: AppConstants.baseUrl,
         path: '/',
         secure: true,
-        httpOnly: entry.key == 'session' || entry.key == '_t',
+        httpOnly: entry.key == 'session',
       );
       await _writeImportedCookieToWebView(
         baseUri,
         entry.key,
         entry.value,
-        httpOnly: entry.key == 'session' || entry.key == '_t',
+        httpOnly: entry.key == 'session',
       );
     }
 
@@ -1116,10 +865,7 @@ mixin _AuthMixin on _NodeSeekClientBase {
     }
 
     _username = user.username;
-    await _storage.write(
-      key: NodeSeekClient._usernameKey,
-      value: user.username,
-    );
+    await _writeStoredUsername(user.username);
     currentUserNotifier.value = user;
     onLoginSuccess(token);
     return user;
@@ -1128,7 +874,7 @@ mixin _AuthMixin on _NodeSeekClientBase {
   Map<String, String> _extractBrowserCookies(String rawCookieText) {
     final result = <String, String>{};
     final acceptedNames = {
-      ...CookieJarService.sessionCookieNames,
+      'session',
       ...CookieJarService.antiBotCookieNames,
       'cf_clearance',
       'colorscheme',
@@ -1179,17 +925,9 @@ mixin _AuthMixin on _NodeSeekClientBase {
   MapEntry<String, String>? _selectImportedSessionCookie(
     Map<String, String> cookies,
   ) {
-    for (final name in const ['session', '_t', '_forum_session']) {
-      final value = cookies[name];
-      if (value != null && value.isNotEmpty) {
-        return MapEntry(name, value);
-      }
-    }
-    for (final name in CookieJarService.sessionCookieNames) {
-      final value = cookies[name];
-      if (value != null && value.isNotEmpty) {
-        return MapEntry(name, value);
-      }
+    final value = cookies['session'];
+    if (value != null && value.isNotEmpty) {
+      return MapEntry('session', value);
     }
     return null;
   }
@@ -1283,31 +1021,21 @@ mixin _AuthMixin on _NodeSeekClientBase {
     AuthSession().advance();
 
     // ===== 第二步：主动停止后台 Service =====
-    MessageBusService().stopAll();
     CfClearanceRefreshService().stop();
 
     // ===== 第三步：调用登出 API（可选，用新的 generation） =====
     if (callApi) {
       try {
-        if (NodeSeekService.isOfficialHost) {
-          // NodeSeek 使用 POST /api/account/signOut + x-csrf-challenge + content-type
-          await _dio.post(
-            '/api/account/signOut',
-            options: Options(
-              headers: {
-                'x-csrf-challenge': 'simple-token',
-                Headers.contentTypeHeader: Headers.jsonContentType,
-              },
-            ),
-          );
-        } else {
-          final usernameForLogout =
-              _username ??
-              await _storage.read(key: NodeSeekClient._usernameKey);
-          if (usernameForLogout != null && usernameForLogout.isNotEmpty) {
-            await _dio.delete('/session/$usernameForLogout');
-          }
-        }
+        // NodeSeek 使用 POST /api/account/signOut + x-csrf-challenge + content-type
+        await _dio.post(
+          '/api/account/signOut',
+          options: Options(
+            headers: {
+              'x-csrf-challenge': 'simple-token',
+              Headers.contentTypeHeader: Headers.jsonContentType,
+            },
+          ),
+        );
       } catch (e) {
         debugPrint('[NodeSeekClient] Logout API failed: $e');
       }
@@ -1319,7 +1047,7 @@ mixin _AuthMixin on _NodeSeekClientBase {
     _cachedUserSummary = null;
     _cachedUserSummaryUsername = null;
     _userSummaryCacheTime = null;
-    await _storage.delete(key: NodeSeekClient._usernameKey);
+    await _deleteStoredUsername();
     _credentialsLoaded = false;
     _invalidateSessionSnapshotCache();
     NodeSeekService(_dio).clearTopicCache();

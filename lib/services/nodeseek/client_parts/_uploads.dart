@@ -69,11 +69,9 @@ class UploadResult {
   bool get isVideo => _videoExts.hasMatch(originalFilename);
   bool get isAudio => _audioExts.hasMatch(originalFilename);
 
-  /// 生成 NodeSeek 兼容格式的 Markdown 图片语法
-  /// 格式: ![alt|widthxheight](url)
+  /// 生成 Markdown 图片语法
   String toMarkdown({String? alt}) {
     final displayAlt = alt ?? originalFilename;
-    // 优先使用缩略图尺寸，否则使用原图尺寸
     final w = thumbnailWidth ?? width;
     final h = thumbnailHeight ?? height;
 
@@ -89,12 +87,11 @@ class UploadResult {
     final name = alt ?? originalFilename;
     if (isVideo) return '![$name|video]($shortUrl)';
     if (isAudio) return '![$name|audio]($shortUrl)';
-    // 附件格式: [filename|attachment](short_url) (human_filesize)
     final sizeStr = filesize != null ? formatFileSize(filesize!) : '';
     return '[$originalFilename|attachment]($shortUrl)${sizeStr.isNotEmpty ? ' ($sizeStr)' : ''}';
   }
 
-  /// 客户端本地化文件大小格式化（对齐网页端 i18n）
+  /// 客户端本地化文件大小格式化
   static String formatFileSize(int bytes) {
     if (bytes < 1024) {
       return S.current.common_sizeBytes(bytes.toString());
@@ -121,7 +118,7 @@ class UploadResult {
   }
 }
 
-/// 上传相关
+/// 媒体下载与上传占位（NodeSeek 不提供图床上传接口）
 mixin _UploadsMixin on _NodeSeekClientBase {
   /// 获取图片请求头
   Future<Map<String, String>> getHeaders() async {
@@ -236,147 +233,17 @@ mixin _UploadsMixin on _NodeSeekClientBase {
     return false;
   }
 
-  /// 上传文件（内置速率限制重试，支持图片和附件）
+  /// 上传文件（NodeSeek 无服务端直传接口）
   Future<UploadResult> uploadFile(String filePath) async {
-    if (NodeSeekService.isOfficialHost) {
-      _unsupportedNodeSeekFeature('文件上传');
-    }
-    const maxRetries = 3;
-
-    for (int attempt = 0; attempt <= maxRetries; attempt++) {
-      try {
-        final fileName = filePath.split('/').last;
-
-        final formData = FormData.fromMap({
-          'upload_type': 'composer',
-          'synchronous': true,
-          'file': await MultipartFile.fromFile(filePath, filename: fileName),
-        });
-
-        final response = await _dio.post(
-          '/uploads.json',
-          data: formData,
-          options: Options(
-            extra: {'showErrorToast': attempt >= maxRetries},
-          ), // 仅最后一次尝试才弹 toast
-        );
-
-        final data = response.data;
-        if (data is Map) {
-          final shortUrl = data['short_url'] as String?;
-          if (shortUrl != null) {
-            return UploadResult(
-              shortUrl: shortUrl,
-              url: data['url'] as String?,
-              originalFilename:
-                  data['original_filename'] as String? ?? fileName,
-              width: data['width'] as int?,
-              height: data['height'] as int?,
-              thumbnailWidth: data['thumbnail_width'] as int?,
-              thumbnailHeight: data['thumbnail_height'] as int?,
-              filesize: data['filesize'] as int?,
-              humanFilesize: data['human_filesize'] as String?,
-              extension: data['extension'] as String?,
-            );
-          }
-          // 兜底：使用完整 URL
-          final url = data['url'] as String?;
-          if (url != null) {
-            return UploadResult(
-              shortUrl: url,
-              url: url,
-              originalFilename:
-                  data['original_filename'] as String? ?? fileName,
-              width: data['width'] as int?,
-              height: data['height'] as int?,
-              thumbnailWidth: data['thumbnail_width'] as int?,
-              thumbnailHeight: data['thumbnail_height'] as int?,
-              filesize: data['filesize'] as int?,
-              humanFilesize: data['human_filesize'] as String?,
-              extension: data['extension'] as String?,
-            );
-          }
-        }
-
-        throw Exception(S.current.error_uploadNoUrl);
-      } on DioException catch (e) {
-        debugPrint('[NodeSeekClient] Upload image failed: $e');
-
-        // ErrorInterceptor 将 429 throw 为 RateLimitException，
-        // Dio 会将其包装在 DioException.error 中
-        final innerError = e.error;
-        if (innerError is RateLimitException && attempt < maxRetries) {
-          final waitSeconds = innerError.retryAfterSeconds ?? 10;
-          debugPrint(
-            '[NodeSeekClient] 速率限制，等待 ${waitSeconds}s 后重试 '
-            '(${attempt + 1}/$maxRetries)',
-          );
-          await Future.delayed(Duration(seconds: waitSeconds));
-          continue;
-        }
-
-        if (e.response?.statusCode == 413) {
-          throw Exception(S.current.error_imageTooBig);
-        }
-        if (e.response?.statusCode == 422) {
-          final data = e.response?.data;
-          if (data is Map && data['errors'] != null) {
-            throw Exception((data['errors'] as List).join('\n'));
-          }
-          throw Exception(S.current.error_imageFormatUnsupported);
-        }
-        rethrow;
-      } catch (e) {
-        debugPrint('[NodeSeekClient] Upload image failed: $e');
-        rethrow;
-      }
-    }
-
-    // 不可达，但编译器需要
-    throw Exception(S.current.error_uploadNoUrl);
+    _unsupportedNodeSeekFeature('文件上传');
   }
 
-  /// 上传图片（uploadFile 的别名，保持向后兼容）
+  /// 上传图片（uploadFile 的别名）
   Future<UploadResult> uploadImage(String filePath) => uploadFile(filePath);
 
-  /// 批量解析 short_url
+  /// 批量解析 short_url（NodeSeek 无此接口）
   Future<List<Map<String, dynamic>>> lookupUrls(List<String> shortUrls) async {
-    if (NodeSeekService.isOfficialHost) {
-      _unsupportedNodeSeekFeature('文件上传');
-    }
-    final missingUrls = shortUrls
-        .where((url) => !_urlCache.containsKey(url))
-        .toList();
-
-    if (missingUrls.isEmpty) return [];
-
-    try {
-      final response = await _dio.post(
-        '/uploads/lookup-urls',
-        data: {'short_urls': missingUrls},
-      );
-
-      final List<dynamic> uploads = response.data;
-      final result = <Map<String, dynamic>>[];
-
-      for (final item in uploads) {
-        if (item is Map<String, dynamic>) {
-          result.add(item);
-          final shortUrl = item['short_url'] as String?;
-          final url = item['url'] as String?;
-          if (shortUrl != null && url != null) {
-            _urlCache[shortUrl] = ResolvedUploadUrl(
-              url: url,
-              shortPath: item['short_path'] as String?,
-            );
-          }
-        }
-      }
-      return result;
-    } catch (e) {
-      debugPrint('[NodeSeekClient] lookupUrls failed: $e');
-      return [];
-    }
+    _unsupportedNodeSeekFeature('文件上传');
   }
 
   /// 解析单个 short_url
@@ -385,11 +252,6 @@ mixin _UploadsMixin on _NodeSeekClientBase {
       return ResolvedUploadUrl(url: shortUrl, shortPath: shortUrl);
     }
 
-    if (_urlCache.containsKey(shortUrl)) {
-      return _urlCache[shortUrl];
-    }
-
-    await lookupUrls([shortUrl]);
     return _urlCache[shortUrl];
   }
 

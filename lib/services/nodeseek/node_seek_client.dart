@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart' hide Category;
-import 'package:material_ui/material_ui.dart' hide Badge;
+import 'package:material_ui/material_ui.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -7,18 +7,15 @@ import 'dart:math';
 import 'package:dio/dio.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../models/topic.dart';
-import '../../models/nested_topic.dart';
 import '../../models/user.dart';
 import '../../models/user_action.dart';
 import '../../models/notification.dart';
 import '../../models/category.dart';
 import '../../models/search_result.dart';
 import '../../models/emoji.dart';
-import '../../models/badge.dart';
 import '../../models/tag_search_result.dart';
 import '../../models/mention_user.dart';
 import '../../models/draft.dart';
-import '../../models/invite_link.dart';
 
 import '../../constants.dart';
 import '../auth_session.dart';
@@ -26,17 +23,14 @@ import '../auth_issue_notice_service.dart';
 import '../cf_clearance_refresh_service.dart';
 import '../network/cookie/csrf_token_service.dart';
 import '../network/cookie/cookie_jar_service.dart';
-import '../network/cookie/boundary_sync_service.dart';
 import '../network/cookie/session_snapshot.dart';
 import '../cf_challenge_service.dart';
-import '../message_bus_service.dart';
 import '../network/node_seek_dio.dart';
 import '../network/header_utils.dart';
 import 'node_seek_service.dart';
 import '../preloaded_data_service.dart';
 import '../auth_log_service.dart';
 import '../log/log_writer.dart';
-import '../network/exceptions/api_exception.dart';
 import '../storage/resilient_secure_storage.dart';
 import '../../l10n/s.dart';
 import '../../utils/url_helper.dart';
@@ -51,13 +45,36 @@ part 'client_parts/_uploads.dart';
 part 'client_parts/_categories.dart';
 part 'client_parts/_utils.dart';
 part 'client_parts/_drafts.dart';
-part 'client_parts/_nested.dart';
 part 'client_parts/_nodeseek_apis.dart';
+
+/// 从安全存储读取已保存的 NodeSeek 用户名，并对历史 `'linux_do_username'` 做无损双读迁移。
+///
+/// 若新键 `'nodeseek_username'` 缺失而旧键 `'linux_do_username'` 存在，
+/// 会自动回写到新键并删除旧键，确保老版本升级不会强制登出。
+@visibleForTesting
+Future<String?> readAndMigrateStoredUsername(
+  ResilientSecureStorage storage,
+) async {
+  final current = await storage.read(key: NodeSeekClient.usernameStorageKey);
+  if (current != null && current.isNotEmpty) {
+    return current;
+  }
+
+  final legacy = await storage.read(
+    key: NodeSeekClient.legacyUsernameStorageKey,
+  );
+  if (legacy != null && legacy.isNotEmpty) {
+    await storage.write(key: NodeSeekClient.usernameStorageKey, value: legacy);
+    await storage.delete(key: NodeSeekClient.legacyUsernameStorageKey);
+    return legacy;
+  }
+
+  return null;
+}
 
 /// 基类，包含所有共享字段
 abstract class _NodeSeekClientBase {
   Dio get _dio;
-  ResilientSecureStorage get _storage;
   CsrfTokenService get _cookieSync;
   CookieJarService get _cookieJar;
   CfChallengeService get _cfChallenge;
@@ -90,15 +107,14 @@ abstract class _NodeSeekClientBase {
   bool get isAuthenticated;
 
   // 共享工具方法
-  Exception _handleDioError(DioException error);
-  Never _throwApiError(DioException e);
   Never _unsupportedNodeSeekFeature(String feature);
   Future<void> _loadStoredCredentials();
+  Future<String?> _readStoredUsername();
+  Future<void> _writeStoredUsername(String username);
+  Future<void> _deleteStoredUsername();
 }
 
-/// NodeSeek 客户端门面。
-///
-/// 这里保留旧 UI 调用面需要的方法，底层逐步迁到 NodeSeek 专用实现。
+/// NodeSeek 客户端门面（纯 NodeSeek 协议实现）。
 class NodeSeekClient extends _NodeSeekClientBase
     with
         _AuthMixin,
@@ -111,15 +127,14 @@ class NodeSeekClient extends _NodeSeekClientBase
         _CategoriesMixin,
         _UtilsMixin,
         _DraftsMixin,
-        _NestedMixin,
         _NodeSeekApisMixin {
   static const String baseUrl = AppConstants.baseUrl;
-  static const String _usernameKey = 'linux_do_username';
+  static const String usernameStorageKey = 'nodeseek_username';
+  static const String legacyUsernameStorageKey = 'linux_do_username';
   static const _summaryCacheDuration = Duration(minutes: 5);
 
   @override
   final Dio _dio;
-  @override
   final ResilientSecureStorage _storage;
   @override
   final CsrfTokenService _cookieSync = CsrfTokenService();
@@ -190,49 +205,35 @@ class NodeSeekClient extends _NodeSeekClientBase
 
   // ========== 共享工具方法 ==========
 
-  /// 处理 Dio 错误
-  @override
-  Exception _handleDioError(DioException error) {
-    if (error.type == DioExceptionType.connectionTimeout ||
-        error.type == DioExceptionType.receiveTimeout ||
-        error.type == DioExceptionType.sendTimeout) {
-      return TimeoutException(error.message);
-    }
-    if (error.response != null) {
-      final statusCode = error.response!.statusCode;
-      final errorMessage = error.response!.data.toString();
-      return Exception('HTTP $statusCode: $errorMessage');
-    }
-    return Exception(error.message ?? 'Unknown Dio error');
-  }
-
-  /// 从 DioException 中提取 API 错误消息并抛出
-  @override
-  Never _throwApiError(DioException e) {
-    if (e.response?.data is Map) {
-      final data = e.response!.data as Map;
-      if (data['errors'] != null && data['errors'] is List) {
-        throw Exception((data['errors'] as List).join('\n'));
-      }
-    }
-    throw e;
-  }
-
   @override
   Never _unsupportedNodeSeekFeature(String feature) {
     throw UnsupportedError('NodeSeek 暂不支持$feature');
   }
 
+  @override
+  Future<String?> _readStoredUsername() {
+    return readAndMigrateStoredUsername(_storage);
+  }
+
+  @override
+  Future<void> _writeStoredUsername(String username) async {
+    await _storage.write(key: usernameStorageKey, value: username);
+    await _storage.delete(key: legacyUsernameStorageKey);
+  }
+
+  @override
+  Future<void> _deleteStoredUsername() async {
+    await _storage.delete(key: usernameStorageKey);
+    await _storage.delete(key: legacyUsernameStorageKey);
+  }
+
   /// 加载存储的凭证
   @override
   Future<void> _loadStoredCredentials() async {
-    for (final name in CookieJarService.sessionCookieNames) {
-      final value = await _cookieJar.getCookieValue(name);
-      if (value != null && value.isNotEmpty) {
-        _tToken = value;
-        break;
-      }
+    final value = await _cookieJar.getCookieValue('session');
+    if (value != null && value.isNotEmpty) {
+      _tToken = value;
     }
-    _username = await _storage.read(key: _usernameKey);
+    _username = await _readStoredUsername();
   }
 }

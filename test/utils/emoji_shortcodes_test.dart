@@ -96,10 +96,10 @@ void main() {
       expect(result.selection, const TextSelection.collapsed(offset: 1));
     });
 
-    test('builds tone emoji urls with discourse path format', () {
+    test('resolves NodeSeek sticker shortcodes via EmojiHandler', () {
       expect(
-        EmojiHandler().getEmojiUrl('wave:t3'),
-        endsWith('/images/emoji/twitter/wave/t3.png?v=12'),
+        EmojiHandler().getEmojiUrl('ac01'),
+        endsWith('/static/image/sticker/ac/01.png'),
       );
     });
   });

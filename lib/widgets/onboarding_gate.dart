@@ -3,8 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../pages/onboarding_page.dart';
 import '../providers/category_provider.dart';
 import '../providers/core_providers.dart';
-import '../providers/message_bus/notification_providers.dart';
-import '../providers/message_bus/topic_tracking_providers.dart';
+import '../providers/notification_count_provider.dart';
 import '../providers/notification_list_provider.dart';
 import '../providers/pinned_categories_provider.dart';
 import '../providers/theme_provider.dart';
@@ -45,8 +44,6 @@ class _OnboardingGateState extends ConsumerState<OnboardingGate> {
   void _refreshAfterOnboarding(ProviderContainer container) {
     container.invalidate(currentUserProvider);
     container.invalidate(categoriesProvider);
-    container.invalidate(topicTrackingStateMetaProvider);
-    container.invalidate(topicTrackingStateProvider);
 
     final currentCategoryId = container.read(currentTabCategoryIdProvider);
     container.invalidate(topicListProvider(currentCategoryId));
@@ -72,10 +69,6 @@ class _OnboardingGateState extends ConsumerState<OnboardingGate> {
       container.invalidate(bookmarksProvider);
       container.invalidate(myTopicsProvider);
       container.invalidate(notificationCountStateProvider);
-      container.invalidate(notificationChannelProvider);
-      container.invalidate(notificationAlertChannelProvider);
-      container.invalidate(latestChannelProvider);
-      container.invalidate(messageBusInitProvider);
     });
   }
 
