@@ -48,12 +48,12 @@ bool isNodeSeekListCategoriesPath(String path) {
 /// - `POST /api/content/{new-discussion,new-comment,edit-discussion,edit-comment}`：
 ///   `x-csrf-challenge: simple-token` + 16 位随机 `csrf-token`（小写、无 `x-` 前缀）
 /// - `POST /api/invite/buyOne`：`x-csrf-challenge: simple-token` + 持久化的 `x-csrf-token`
-/// - 其他非 GET 请求：`x-csrf-challenge: simple-token`（非 NodeSeek host 才附带遗留 `X-CSRF-Token`）
+/// - 其他非 GET 请求：`x-csrf-challenge: simple-token`
 class RequestHeaderInterceptor extends Interceptor {
   RequestHeaderInterceptor(
     CsrfTokenService csrfTokenService, {
     String? Function()? readCsrfToken,
-    // 保留参数签名以兼容旧调用方/测试，NodeSeek 不再请求 /session/csrf
+    // 保留参数签名以兼容旧调用方/测试，NodeSeek 不再主动刷新独立 CSRF 接口
     Future<void> Function()? updateCsrfToken,
     String Function()? generateContentCsrfToken,
   }) : _readCsrfToken = readCsrfToken ?? (() => csrfTokenService.csrfToken),
@@ -104,11 +104,6 @@ class RequestHeaderInterceptor extends Interceptor {
         if (csrfToken != null && csrfToken.isNotEmpty) {
           options.headers['x-csrf-token'] = csrfToken;
         }
-      } else if (!_isNodeSeekHost(options.uri)) {
-        final csrfToken = _readCsrfToken();
-        if (csrfToken != null && csrfToken.isNotEmpty) {
-          options.headers['X-CSRF-Token'] = csrfToken;
-        }
       }
     }
 
@@ -151,14 +146,5 @@ class RequestHeaderInterceptor extends Interceptor {
       }
     }
     return null;
-  }
-
-  bool _isNodeSeekHost(Uri uri) {
-    final host = uri.host.toLowerCase();
-    if (host.isEmpty) return true;
-    final baseHost = Uri.parse(AppConstants.baseUrl).host.toLowerCase();
-    return host == baseHost ||
-        host == 'nodeseek.com' ||
-        host.endsWith('.nodeseek.com');
   }
 }

@@ -20,11 +20,11 @@ fluxseek 是 Flutter workspace 单仓：
 
 - `lib/pages/`：屏幕级页面；复杂页面拆分为同名子目录下的 `widgets/`、`controllers/`、`actions/`（例如 `lib/pages/topic_detail_page/`）。
 - `lib/widgets/`：跨页面复用组件，按领域分组（如 `widgets/topic/`、`widgets/post/`、`widgets/content/html_content/`、`widgets/layout/`、`widgets/common/`）。
-- `lib/providers/`：Riverpod 状态与聚合导出；领域子目录包括 `topic_list/`、`topic_detail/`、`message_bus/`。
+- `lib/providers/`：Riverpod 状态与聚合导出；领域子目录包括 `topic_list/`、`topic_detail/`。
 - `lib/services/`：业务服务、网络层、平台能力与持久化服务。
 - `lib/models/`：纯数据模型与 JSON 映射。
 - `lib/utils/`：无状态工具（URL、时间、分页、平台判断、响应式断点等）。
-- `lib/modules/<feature>/`：边界清晰的功能模块（如 `lib/modules/ldc_reward/`）。
+- `lib/modules/<feature>/`：边界清晰的功能模块。
 
 ## 关键入口
 

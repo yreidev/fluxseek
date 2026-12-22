@@ -36,8 +36,9 @@ class CsrfTokenService {
     prefs: prefs,
   );
 
-  static const String _csrfTokenKey = 'linux_do_csrf_token';
-  static const String _securityTokenKey = 'nodeseek_security_token';
+  static const String csrfTokenKey = 'nodeseek_csrf_token';
+  static const String legacyCsrfTokenKey = 'linux_do_csrf_token';
+  static const String securityTokenKey = 'nodeseek_security_token';
   static const String _fallbackPrefix = '__secure_fallback__';
   static const String _tokenAlphabet =
       'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -67,8 +68,8 @@ class CsrfTokenService {
       _injectedPrefs = prefs;
     }
     final results = await Future.wait<String?>([
-      _readToken(_csrfTokenKey),
-      _readToken(_securityTokenKey),
+      _readCsrfTokenWithMigration(),
+      _readToken(securityTokenKey),
     ]);
     final rawCsrf = results[0]?.trim();
     if (rawCsrf != null && rawCsrf.isNotEmpty) {
@@ -80,28 +81,57 @@ class CsrfTokenService {
     }
   }
 
+  /// 读取 CSRF token；若新键不存在则自动从旧键 `linux_do_csrf_token` 迁移并清理旧键。
+  Future<String?> _readCsrfTokenWithMigration() async {
+    final current = await _readToken(csrfTokenKey);
+    final trimmedCurrent = current?.trim();
+    if (trimmedCurrent != null && trimmedCurrent.isNotEmpty) {
+      return trimmedCurrent;
+    }
+
+    final legacy = await _readToken(legacyCsrfTokenKey);
+    if (legacy == null) return null;
+
+    final trimmedLegacy = legacy.trim();
+    if (trimmedLegacy.isEmpty) {
+      await _deleteToken(legacyCsrfTokenKey);
+      return null;
+    }
+
+    final persisted = await _writeToken(csrfTokenKey, trimmedLegacy);
+    if (persisted) {
+      await _deleteToken(legacyCsrfTokenKey);
+    }
+    return trimmedLegacy;
+  }
+
   void setCsrfToken(String? token) {
     final trimmed = token?.trim();
     if (trimmed == null || trimmed.isEmpty) return;
     _csrfToken = trimmed;
-    unawaited(_writeToken(_csrfTokenKey, trimmed));
+    unawaited(_writeToken(csrfTokenKey, trimmed));
   }
 
   void clearCsrfToken() {
     _csrfToken = null;
-    unawaited(_deleteToken(_csrfTokenKey));
+    unawaited(
+      Future.wait([
+        _deleteToken(csrfTokenKey),
+        _deleteToken(legacyCsrfTokenKey),
+      ]),
+    );
   }
 
   void setSecurityToken(String? token) {
     final trimmed = token?.trim();
     if (trimmed == null || trimmed.isEmpty) return;
     _securityToken = trimmed;
-    unawaited(_writeToken(_securityTokenKey, trimmed));
+    unawaited(_writeToken(securityTokenKey, trimmed));
   }
 
   void clearSecurityToken() {
     _securityToken = null;
-    unawaited(_deleteToken(_securityTokenKey));
+    unawaited(_deleteToken(securityTokenKey));
   }
 
   /// 生成 NodeSeek 内容写接口使用的随机 `csrf-token`（`[A-Za-z0-9]`）。
@@ -114,7 +144,7 @@ class CsrfTokenService {
     return buffer.toString();
   }
 
-  /// NodeSeek 不存在 Discourse 的 `GET /session/csrf`，保留安全空实现以兼容旧调用方。
+  /// NodeSeek 无需额外拉取独立 CSRF 接口，保留安全空实现以兼容旧调用方。
   ///
   /// - `x-csrf-token` 与 `x-security-token` 仅从登录/注册/改密等响应头持久化
   /// - 内容写接口使用 [generateContentCsrfToken] 生成前端随机 `csrf-token`
@@ -125,8 +155,9 @@ class CsrfTokenService {
     _csrfToken = null;
     _securityToken = null;
     await Future.wait([
-      _deleteToken(_csrfTokenKey),
-      _deleteToken(_securityTokenKey),
+      _deleteToken(csrfTokenKey),
+      _deleteToken(legacyCsrfTokenKey),
+      _deleteToken(securityTokenKey),
     ]);
   }
 
@@ -170,18 +201,20 @@ class CsrfTokenService {
     return _readFallback(key);
   }
 
-  Future<void> _writeToken(String key, String value) async {
+  Future<bool> _writeToken(String key, String value) async {
     if (!_secureStorageUnavailable) {
       try {
         await _secureStorage.write(key: key, value: value);
         await _removeFallbackIfPresent(key);
-        return;
+        return true;
       } catch (error) {
         _markFallback('write', key, error);
       }
     }
     final prefs = await _getPrefs();
-    await prefs?.setString(_fallbackKey(key), value);
+    if (prefs == null) return false;
+    await prefs.setString(_fallbackKey(key), value);
+    return true;
   }
 
   Future<void> _deleteToken(String key) async {

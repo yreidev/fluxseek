@@ -203,4 +203,6 @@ RFC 6265bis (Section 5.7, Step 23) 定义 cookie identity 包含 `host-only-flag
 | `cookie_clean_slate_v2` | v0.2.0 | `EnhancedPersistCookieJar` 切换迁移 |
 | `cookie_clean_slate_v3` | v0.2.3 | 浏览器优先双通道切换迁移 |
 | `android_native_cdp_default_off_v1` | v0.2.3 | Android CDP 默认关闭 |
-| `cookie_relaxed_key_v4` | 当前 | storageKey 放宽，清理旧 cookie |
+| `cookie_relaxed_key_v4` | v0.2.x | storageKey 放宽，清理旧 cookie |
+| `nodeseek_secure_keys_v1` | 当前 | 无损迁移安全存储 `linux_do_username` / `linux_do_csrf_token` 至 `nodeseek_*` |
+| `cleanup_legacy_ldc_cdk_prefs_v1` | 当前 | 清理已下线 LDC/CDK 遗留的明文 SharedPreferences 键 |

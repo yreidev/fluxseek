@@ -7,7 +7,7 @@ Future<void> main() async {
     store: FileCookieStore('.dart_tool/example_enhanced_cookie_jar'),
   );
 
-  final uri = Uri.parse('https://www.nodeseek.com/latest');
+  final uri = Uri.parse('https://www.nodeseek.com/');
   await jar.saveFromResponse(uri, [
     Cookie('session', 'token')
       ..domain = '.nodeseek.com'

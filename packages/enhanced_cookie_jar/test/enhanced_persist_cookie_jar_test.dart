@@ -30,7 +30,7 @@ void main() {
       );
 
       final cookies = await jar.loadForRequest(
-        Uri.parse('https://connect.nodeseek.com/oauth2/authorize'),
+        Uri.parse('https://sub.nodeseek.com/api/v1/status'),
       );
 
       expect(cookies.map((e) => e.name), contains('cf_clearance'));
@@ -38,22 +38,21 @@ void main() {
 
     test('host-only cookie only matches exact host', () async {
       await jar.saveFromSetCookieHeaders(
-        Uri.parse('https://connect.nodeseek.com/oauth2/authorize'),
-        ['auth.session-token=token123; Path=/; Secure; HttpOnly; SameSite=Lax'],
+        Uri.parse('https://auth.nodeseek.com/signIn'),
+        ['host_session=token123; Path=/; Secure; HttpOnly; SameSite=Lax'],
       );
 
       final exactHostCookies = await jar.loadForRequest(
-        Uri.parse('https://connect.nodeseek.com/discourse/sso_callback'),
+        Uri.parse('https://auth.nodeseek.com/callback'),
       );
       final siblingHostCookies = await jar.loadForRequest(
-        Uri.parse('https://cdk.nodeseek.com/callback'),
+        Uri.parse('https://cdn.nodeseek.com/callback'),
       );
 
-      expect(
-          exactHostCookies.map((e) => e.name), contains('auth.session-token'));
+      expect(exactHostCookies.map((e) => e.name), contains('host_session'));
       expect(
         siblingHostCookies.map((e) => e.name),
-        isNot(contains('auth.session-token')),
+        isNot(contains('host_session')),
       );
     });
 
@@ -91,7 +90,7 @@ void main() {
           Uri.parse('https://www.nodeseek.com'),
           [
             CanonicalCookie(
-              name: '_t',
+              name: 'session',
               value: 'old',
               domain: '.nodeseek.com',
               path: '/',
@@ -106,7 +105,7 @@ void main() {
           Uri.parse('https://www.nodeseek.com'),
           [
             CanonicalCookie(
-              name: '_t',
+              name: 'session',
               value: 'new',
               domain: 'nodeseek.com',
               path: '/',
@@ -117,10 +116,10 @@ void main() {
         );
 
         final all = await jar.readAllCookies();
-        final tCookies = all.where((c) => c.name == '_t').toList();
-        expect(tCookies.length, 1, reason: '同名 cookie 只保留一份');
-        expect(tCookies.first.value, 'new');
-        expect(tCookies.first.hostOnly, true);
+        final sessionCookies = all.where((c) => c.name == 'session').toList();
+        expect(sessionCookies.length, 1, reason: '同名 cookie 只保留一份');
+        expect(sessionCookies.first.value, 'new');
+        expect(sessionCookies.first.hostOnly, true);
       });
 
       test('A1.2: hostOnly=true → hostOnly=false 替换', () async {
@@ -128,7 +127,7 @@ void main() {
           Uri.parse('https://www.nodeseek.com'),
           [
             CanonicalCookie(
-              name: '_t',
+              name: 'session',
               value: 'host_only',
               domain: 'nodeseek.com',
               path: '/',
@@ -142,7 +141,7 @@ void main() {
           Uri.parse('https://www.nodeseek.com'),
           [
             CanonicalCookie(
-              name: '_t',
+              name: 'session',
               value: 'domain',
               domain: '.nodeseek.com',
               path: '/',
@@ -153,10 +152,10 @@ void main() {
         );
 
         final all = await jar.readAllCookies();
-        final tCookies = all.where((c) => c.name == '_t').toList();
-        expect(tCookies.length, 1);
-        expect(tCookies.first.value, 'domain');
-        expect(tCookies.first.hostOnly, false);
+        final sessionCookies = all.where((c) => c.name == 'session').toList();
+        expect(sessionCookies.length, 1);
+        expect(sessionCookies.first.value, 'domain');
+        expect(sessionCookies.first.hostOnly, false);
       });
 
       test('A1.3: 不同 domain 不互相覆盖', () async {
@@ -164,7 +163,7 @@ void main() {
           Uri.parse('https://www.nodeseek.com'),
           [
             CanonicalCookie(
-              name: '_t',
+              name: 'session',
               value: 'main',
               domain: 'nodeseek.com',
               path: '/',
@@ -178,7 +177,7 @@ void main() {
           Uri.parse('https://cdn.nodeseek.com'),
           [
             CanonicalCookie(
-              name: '_t',
+              name: 'session',
               value: 'cdn',
               domain: 'cdn.nodeseek.com',
               path: '/',
@@ -189,8 +188,8 @@ void main() {
         );
 
         final all = await jar.readAllCookies();
-        final tCookies = all.where((c) => c.name == '_t').toList();
-        expect(tCookies.length, 2, reason: '不同域名各自独立');
+        final sessionCookies = all.where((c) => c.name == 'session').toList();
+        expect(sessionCookies.length, 2, reason: '不同域名各自独立');
       });
 
       test('A1.4: 不同 path 不互相覆盖', () async {
@@ -230,7 +229,7 @@ void main() {
           Uri.parse('https://www.nodeseek.com'),
           [
             CanonicalCookie(
-              name: '_t',
+              name: 'session',
               value: 'no_pk',
               domain: 'nodeseek.com',
               path: '/',
@@ -244,7 +243,7 @@ void main() {
           Uri.parse('https://www.nodeseek.com'),
           [
             CanonicalCookie(
-              name: '_t',
+              name: 'session',
               value: 'with_pk',
               domain: 'nodeseek.com',
               path: '/',
@@ -255,8 +254,8 @@ void main() {
         );
 
         final all = await jar.readAllCookies();
-        final tCookies = all.where((c) => c.name == '_t').toList();
-        expect(tCookies.length, 2, reason: '不同 partitionKey 各自独立');
+        final sessionCookies = all.where((c) => c.name == 'session').toList();
+        expect(sessionCookies.length, 2, reason: '不同 partitionKey 各自独立');
       });
 
       test('A1.6: 完全相同 storageKey 正常覆盖', () async {
@@ -264,7 +263,7 @@ void main() {
           Uri.parse('https://www.nodeseek.com'),
           [
             CanonicalCookie(
-              name: '_t',
+              name: 'session',
               value: 'old',
               domain: 'nodeseek.com',
               path: '/',
@@ -278,7 +277,7 @@ void main() {
           Uri.parse('https://www.nodeseek.com'),
           [
             CanonicalCookie(
-              name: '_t',
+              name: 'session',
               value: 'new',
               domain: 'nodeseek.com',
               path: '/',
@@ -289,9 +288,9 @@ void main() {
         );
 
         final all = await jar.readAllCookies();
-        final tCookies = all.where((c) => c.name == '_t').toList();
-        expect(tCookies.length, 1);
-        expect(tCookies.first.value, 'new');
+        final sessionCookies = all.where((c) => c.name == 'session').toList();
+        expect(sessionCookies.length, 1);
+        expect(sessionCookies.first.value, 'new');
       });
     });
 
@@ -305,7 +304,7 @@ void main() {
           Uri.parse('https://www.nodeseek.com'),
           [
             CanonicalCookie(
-              name: '_t',
+              name: 'session',
               value: 'with_dot',
               domain: '.nodeseek.com',
               path: '/',
@@ -319,7 +318,7 @@ void main() {
           Uri.parse('https://www.nodeseek.com'),
           [
             CanonicalCookie(
-              name: '_t',
+              name: 'session',
               value: 'without_dot',
               domain: 'nodeseek.com',
               path: '/',
@@ -330,9 +329,9 @@ void main() {
         );
 
         final all = await jar.readAllCookies();
-        final tCookies = all.where((c) => c.name == '_t').toList();
-        expect(tCookies.length, 1, reason: '归一化后是同一个 storageKey');
-        expect(tCookies.first.value, 'without_dot');
+        final sessionCookies = all.where((c) => c.name == 'session').toList();
+        expect(sessionCookies.length, 1, reason: '归一化后是同一个 storageKey');
+        expect(sessionCookies.first.value, 'without_dot');
       });
     });
 
@@ -342,49 +341,49 @@ void main() {
 
     group('saveFromResponse hostOnly 解析', () {
       test('A4.1: domain=null → hostOnly=true', () async {
-        final cookie = Cookie('_t', 'token')..path = '/';
+        final cookie = Cookie('session', 'token')..path = '/';
         await jar
             .saveFromResponse(Uri.parse('https://www.nodeseek.com'), [cookie]);
 
         final all = await jar.readAllCookies();
-        final t = all.firstWhere((c) => c.name == '_t');
-        expect(t.hostOnly, true);
+        final session = all.firstWhere((c) => c.name == 'session');
+        expect(session.hostOnly, true);
       });
 
       test('A4.2: domain=".nodeseek.com" → hostOnly=false', () async {
-        final cookie = Cookie('_t', 'token')
+        final cookie = Cookie('session', 'token')
           ..domain = '.nodeseek.com'
           ..path = '/';
         await jar
             .saveFromResponse(Uri.parse('https://www.nodeseek.com'), [cookie]);
 
         final all = await jar.readAllCookies();
-        final t = all.firstWhere((c) => c.name == '_t');
-        expect(t.hostOnly, false);
+        final session = all.firstWhere((c) => c.name == 'session');
+        expect(session.hostOnly, false);
       });
 
       test('A4.3: domain="nodeseek.com" → hostOnly=false', () async {
-        final cookie = Cookie('_t', 'token')
+        final cookie = Cookie('session', 'token')
           ..domain = 'nodeseek.com'
           ..path = '/';
         await jar
             .saveFromResponse(Uri.parse('https://www.nodeseek.com'), [cookie]);
 
         final all = await jar.readAllCookies();
-        final t = all.firstWhere((c) => c.name == '_t');
-        expect(t.hostOnly, false);
+        final session = all.firstWhere((c) => c.name == 'session');
+        expect(session.hostOnly, false);
       });
 
       test('A4.4: domain="" → hostOnly=true', () async {
-        final cookie = Cookie('_t', 'token')
+        final cookie = Cookie('session', 'token')
           ..domain = ''
           ..path = '/';
         await jar
             .saveFromResponse(Uri.parse('https://www.nodeseek.com'), [cookie]);
 
         final all = await jar.readAllCookies();
-        final t = all.firstWhere((c) => c.name == '_t');
-        expect(t.hostOnly, true);
+        final session = all.firstWhere((c) => c.name == 'session');
+        expect(session.hostOnly, true);
       });
     });
 
@@ -396,25 +395,25 @@ void main() {
       test('A3.1: host-only cookie 不匹配子域名', () async {
         await jar.saveFromSetCookieHeaders(
           Uri.parse('https://www.nodeseek.com'),
-          ['_t=token; Path=/; Secure; HttpOnly'],
+          ['session=token; Path=/; Secure; HttpOnly'],
         );
 
         final cookies = await jar.loadForRequest(
           Uri.parse('https://cdn.nodeseek.com/image.png'),
         );
-        expect(cookies.map((e) => e.name), isNot(contains('_t')));
+        expect(cookies.map((e) => e.name), isNot(contains('session')));
       });
 
       test('A3.3: host-only cookie 精确匹配主域名', () async {
         await jar.saveFromSetCookieHeaders(
           Uri.parse('https://www.nodeseek.com'),
-          ['_t=token; Path=/; Secure; HttpOnly'],
+          ['session=token; Path=/; Secure; HttpOnly'],
         );
 
         final cookies = await jar.loadForRequest(
-          Uri.parse('https://www.nodeseek.com/latest.json'),
+          Uri.parse('https://www.nodeseek.com/api/notification/unread-count'),
         );
-        expect(cookies.map((e) => e.name), contains('_t'));
+        expect(cookies.map((e) => e.name), contains('session'));
       });
 
       test('A3.4: 过期 cookie 不返回', () async {
@@ -526,31 +525,26 @@ void main() {
     // 原有测试
     // =========================================================================
 
-    test('redirect oauth cookie stays available for same host', () async {
+    test('redirect auth cookie stays available for same host', () async {
       await jar.saveFromSetCookieHeaders(
-        Uri.parse(
-          'https://connect.nodeseek.com/oauth2/authorize?client_id=test',
-        ),
-        [
-          'auth.session-token=oauth-token; Path=/; Secure; HttpOnly; SameSite=Lax',
-        ],
+        Uri.parse('https://auth.nodeseek.com/signIn?next=home'),
+        ['host_session=auth-token; Path=/; Secure; HttpOnly; SameSite=Lax'],
       );
 
       final cookies = await jar.loadForRequest(
-        Uri.parse('https://connect.nodeseek.com/oauth2/approve/test'),
+        Uri.parse('https://auth.nodeseek.com/callback/test'),
       );
 
       expect(
         cookies.any(
           (cookie) =>
-              cookie.name == 'auth.session-token' &&
-              cookie.value == 'oauth-token',
+              cookie.name == 'host_session' && cookie.value == 'auth-token',
         ),
         isTrue,
       );
     });
     test('saveFromResponse domain cookie → loadForRequest 能读到', () async {
-      final cookie = Cookie('_t', 'token123')
+      final cookie = Cookie('session', 'token123')
         ..domain = '.nodeseek.com'
         ..path = '/'
         ..secure = false
@@ -562,8 +556,8 @@ void main() {
       final loaded =
           await jar.loadForRequest(Uri.parse('https://www.nodeseek.com'));
 
-      expect(loaded.any((c) => c.name == '_t'), true,
-          reason: '_t should be loadable');
+      expect(loaded.any((c) => c.name == 'session'), true,
+          reason: 'session should be loadable');
     });
   });
 }

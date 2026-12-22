@@ -34,16 +34,15 @@ class ErrorInterceptor extends Interceptor {
         ? extra['showErrorToast'] == true
         : _mutationMethods.contains(method);
 
-    // 提取错误信息（兼容 Map 与 JSON String 响应体、Discourse error/errors 与 NodeSeek message）
+    // 提取错误信息（兼容 Map 与 JSON String 响应体中的 message / error 字段）
     String? errorMessage;
     final data = err.response?.data;
     final dataMap = _decodeJsonMap(data);
     final isNodeSeekUserNotFound = _isNodeSeekUserNotFound(statusCode, dataMap);
     if (dataMap != null) {
       errorMessage =
-          _nonEmptyString(dataMap['error']) ??
           _nonEmptyString(dataMap['message']) ??
-          _nonEmptyString((dataMap['errors'] as List?)?.firstOrNull?.toString());
+          _nonEmptyString(dataMap['error']);
     }
 
     // NodeSeek 未登录/会话失效返回 HTTP 500 + USER NOT FOUND，
@@ -171,35 +170,15 @@ class ErrorInterceptor extends Interceptor {
   int? _extractRetryAfterFromData(dynamic data) {
     final dataMap = _decodeJsonMap(data);
     if (dataMap != null) {
-      final extras = dataMap['extras'];
-      if (extras is Map) {
-        final waitSecondsRaw = extras['wait_seconds'] ?? extras['time_left'];
-        final waitSeconds = int.tryParse(waitSecondsRaw?.toString() ?? '');
-        if (waitSeconds != null && waitSeconds > 0) {
-          return waitSeconds;
-        }
-      }
-
-      final error = dataMap['error'];
-      if (error is String) {
-        final parsed = _parseWaitSecondsFromText(error);
-        if (parsed != null) return parsed;
-      }
-
       final message = dataMap['message'];
       if (message is String) {
         final parsed = _parseWaitSecondsFromText(message);
         if (parsed != null) return parsed;
       }
 
-      final errors = dataMap['errors'];
-      if (errors is List) {
-        for (final item in errors) {
-          final parsed = _parseWaitSecondsFromText(item.toString());
-          if (parsed != null) return parsed;
-        }
-      } else if (errors is String) {
-        final parsed = _parseWaitSecondsFromText(errors);
+      final error = dataMap['error'];
+      if (error is String) {
+        final parsed = _parseWaitSecondsFromText(error);
         if (parsed != null) return parsed;
       }
     }

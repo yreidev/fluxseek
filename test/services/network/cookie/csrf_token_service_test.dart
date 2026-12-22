@@ -12,10 +12,12 @@ void main() {
   });
 
   group('CookieJarService cookie classification', () {
-    test('excludes anti-bot cookies from sessionCookieNames', () {
+    test('uses session as sole sessionCookieNames entry and excludes anti-bot cookies', () {
+      expect(CookieJarService.sessionCookieNames, equals(const {'session'}));
+      expect(CookieJarService.sessionCookieNames, isNot(contains('_t')));
       expect(
         CookieJarService.sessionCookieNames,
-        containsAll(const ['session', '_t', '_forum_session']),
+        isNot(contains('_forum_session')),
       );
       for (final name in const ['smac', 'hmti_', 'fog']) {
         expect(CookieJarService.sessionCookieNames, isNot(contains(name)));

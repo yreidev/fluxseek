@@ -8,9 +8,7 @@ import '../../../constants.dart';
 /// 开启后，主站 API 请求通过 WebView 内核发送（真正的 Chrome TLS 指纹），
 /// 可改善因 TLS 指纹被 Cloudflare 识别为非浏览器客户端导致的登录失效问题。
 ///
-/// 仅对主域名的 API 请求生效，排除：
-/// - CDN 图片请求（www.nodeseek.com 等子域名）
-/// - MessageBus 长轮询（/message-bus/ 路径）
+/// 仅对主域名的请求生效，排除 CDN 等其他子域名请求。
 class WebViewAdapterSettingsService {
   WebViewAdapterSettingsService._internal();
 
@@ -43,9 +41,6 @@ class WebViewAdapterSettingsService {
     if (!enabled) return false;
     final baseHost = Uri.parse(AppConstants.baseUrl).host;
     // 仅主域名（排除 CDN、ping 等子域名）
-    if (uri.host != baseHost) return false;
-    // 排除 MessageBus 长轮询
-    if (uri.path.startsWith('/message-bus/')) return false;
-    return true;
+    return uri.host == baseHost;
   }
 }

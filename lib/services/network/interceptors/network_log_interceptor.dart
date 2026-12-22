@@ -31,8 +31,8 @@ class NetworkLogInterceptor extends Interceptor {
         err.type == DioExceptionType.connectionTimeout ||
         err.type == DioExceptionType.sendTimeout;
 
-    // cancel: 长轮询频繁 cancel 是正常行为，记录为 debug
-    // isSilent + 超时: MessageBus 长轮询超时是正常行为，记录为 debug
+    // cancel: 主动取消的请求记录为 debug
+    // isSilent + 超时: 静默后台请求超时记录为 debug
     // 其他错误: 记录为 warning
     final level =
         (err.type == DioExceptionType.cancel || (isSilent && isTimeout))

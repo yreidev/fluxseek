@@ -9,27 +9,10 @@ import 'config/site_customization.dart';
 import 'config/sites/nodeseek.dart';
 import 'services/windows_webview_environment_service.dart';
 
-/// 站点能力开关
-class SiteFeatures {
-  const SiteFeatures({
-    required this.nodeSeekRewards,
-    required this.connectStats,
-  });
-
-  final bool nodeSeekRewards;
-  final bool connectStats;
-}
-
 /// 应用常量
 class AppConstants {
   /// 当前站点自定义配置
   static final SiteCustomization siteCustomization = nodeseekCustomization;
-
-  /// 当前站点能力
-  static const SiteFeatures siteFeatures = SiteFeatures(
-    nodeSeekRewards: false,
-    connectStats: false,
-  );
 
   static const String appName = 'FluxSeek';
   static const String siteName = 'NodeSeek';
@@ -457,6 +440,6 @@ class AppConstants {
   /// NodeSeek 域名
   static const String baseUrl = 'https://www.nodeseek.com';
 
-  /// 请求首页时是否跳过 X-CSRF-Token（用于预热）
+  /// 请求首页时是否跳过 CSRF 请求头（用于预热）
   static const bool skipCsrfForHomeRequest = true;
 }

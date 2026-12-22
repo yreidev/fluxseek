@@ -10,7 +10,7 @@
 | --- | --- | --- | --- |
 | `core/` Rust Workspace（`fluxdo_core`） | **暂不引入** | `native_dio_adapter 1.8.0` + `WebViewHttpAdapter` + `re_highlight 0.0.3` + `jovial_svg 1.1.32` | Rust `1.96` / edition 2024 + BoringSSL + 4 个 vendored `rama-*` crate + 五端原生构建分发 |
 | `packages/fluxdo_render` | **暂不引入** | `flutter_widget_from_html 0.18.0` + 45 个定制渲染文件 | `discourse-GPL-2.0.txt` 许可证兼容性未核实 + 14 类 Discourse 宿主回调耦合 |
-| Linux.do / Discourse 专属模块 | **不移植，清理存量残留** | 无 QuickJS/`rfw`/Chat/User API Key；残留 `metaverse_page.dart`、`cdk_*`、`ldc_*` 等空壳 | NodeSeek 无对应接口；存量代码误将 `baseUrl` 替换为 `nodeseek.com` |
+| Linux.do / Discourse 专属模块 | **不移植（存量残留已清理）** | 无 QuickJS/`rfw`/Chat/User API Key；历史空壳（`metaverse_page.dart`、`cdk_*`、`ldc_*`、`connect_stats` 等）已移除 | NodeSeek 无对应接口 |
 | 五端 Runner 与 CI 差距 | **当前仅支持 Android CI** | 仓库仅含 `android/`、`linux/`；缺 `ios/`、`macos/`、`windows/` | `flutter_inappwebview_windows` UAF、CocoaPods、LiteRT、`libmpv`/`mimalloc`、Web 资产清理与签名 |
 | 延后/排除项（见 §5） | **按触发条件复评** | 未启用 Crashlytics 符号上传、未 patch `dio 5.11.1`、排除节日主题与 `mise.toml` | 避免为未复现问题提前背负长期维护成本 |
 
@@ -102,9 +102,9 @@
 
 | 模块 | 上游定位 | `fluxseek` 现状（`c45e450`） | 建议 | 重评触发条件 |
 | --- | --- | --- | --- | --- |
-| `metaverse` QuickJS / `rfw` 与 mini-apps | Linux.do 生态小应用运行时；Linux 依赖 `quickjs_engine_plugin`（需 `FLUTTER_PLUGIN_EXPORT` 宏补丁） | **未接入** QuickJS/`rfw`；但存量保留未被引用的 `lib/pages/metaverse_page.dart`、`lib/l10n/modules/metaverse/*`（`profile_page.dart` / `settings_page.dart` 均无入口） | **不移植**；后续单独 PR 清理空壳页面与 l10n | NodeSeek 推出官方小程序/插件平台且有明确安全沙箱需求 |
+| `metaverse` QuickJS / `rfw` 与 mini-apps | Linux.do 生态小应用运行时；Linux 依赖 `quickjs_engine_plugin`（需 `FLUTTER_PLUGIN_EXPORT` 宏补丁） | **未接入** QuickJS/`rfw`；历史空壳页面与 l10n 已清理 | **不移植** | NodeSeek 推出官方小程序/插件平台且有明确安全沙箱需求 |
 | Discourse Chat（`chat_transcript` / 频道聊天） | Discourse 实时聊天与引用转录 | **未接入**（`lib/pages/topic_detail_page/widgets/ai_chat_*` 为本地 AI 对话，非论坛聊天） | **不移植** | NodeSeek 上线官方实时聊天 API |
-| CDK / Connect（OAuth / 积分打赏生态） | Linux.do Connect、CDK、LDC 打赏 | 存量保留 `lib/services/{cdk,ldc}_oauth_service.dart`、`lib/modules/ldc_reward/`、`lib/models/{cdk,ldc}_user_info.dart`、`lib/providers/{cdk,ldc}_providers.dart`、`lib/widgets/{cdk,ldc}_balance_card.dart`，其中 `baseUrl` 被机械替换为 `https://www.nodeseek.com`（指向不存在的 `/api/v1/oauth/login`、`/epay/pay/distribute`）。**注**：`lib/models/connect_stats.dart` 仍被 `profile_stats_edit_page.dart`、`directory_providers.dart`、`profile_stats_card.dart` 引用，属独立资料统计模型，勿与 OAuth 混淆 | **不移植**；排期清理 `cdk_*` / `ldc_*` / `metaverse_*` 死代码（清理前先核对 `connect_stats` 归属） | NodeSeek 官方开放对应 OAuth / 积分或打赏 API |
+| CDK / Connect（OAuth / 积分打赏生态） | Linux.do Connect、CDK、LDC 打赏 | **未接入**；历史 `cdk_*` / `ldc_*` / `ldc_reward` / `connect_stats` 死代码及明文 SharedPreferences 残留键已清理 | **不移植** | NodeSeek 官方开放对应 OAuth / 积分或打赏 API |
 | User API Key | Discourse 客户端 RSA 加密授权协议 | **未接入**（NodeSeek 使用 Cookie + CSRF + 动态签名，见 [network-and-nodeseek.md](network-and-nodeseek.md)） | **不移植** | NodeSeek 支持官方用户 API Key 授权，或 `fluxseek` 转型为多论坛/兼容 Discourse 客户端 |
 
 ---

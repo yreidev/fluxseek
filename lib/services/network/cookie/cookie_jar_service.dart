@@ -27,20 +27,27 @@ class CookieJarService {
   factory CookieJarService() => _instance;
   CookieJarService._internal();
 
+  @visibleForTesting
+  factory CookieJarService.forTesting({required CookieJar cookieJar}) {
+    final service = CookieJarService._internal();
+    service._cookieJar = cookieJar;
+    service._initialized = true;
+    service._strategy = PlatformCookieStrategy.create();
+    return service;
+  }
+
   CookieJar? _cookieJar;
   bool _initialized = false;
   late final PlatformCookieStrategy _strategy;
 
-  /// 会话 cookie 名集合。
+  /// NodeSeek 会话 cookie 名称。
+  static const String sessionCookieName = 'session';
+
+  /// 会话 cookie 名集合（NodeSeek 登录态唯一主 cookie 为 `session`）。
   ///
-  /// NodeSeek 当前站点登录态以 `session` 为主；`_t` / `_forum_session`
-  /// 仅保留旧兼容。反爬辅助 cookie（`smac` / `hmti_` / `fog`）见
-  /// [antiBotCookieNames]，避免被误判为登录态。
-  static const Set<String> sessionCookieNames = {
-    'session',
-    '_t',
-    '_forum_session',
-  };
+  /// 反爬辅助 cookie（`smac` / `hmti_` / `fog`）见 [antiBotCookieNames]，
+  /// 避免被误判为登录态。
+  static const Set<String> sessionCookieNames = {sessionCookieName};
 
   /// 同站反爬/风控辅助 cookie（不代表登录态，但边界同步时仍需保留）。
   static const Set<String> antiBotCookieNames = {'smac', 'hmti_', 'fog'};
@@ -362,27 +369,24 @@ class CookieJarService {
   // 便捷方法
   // ---------------------------------------------------------------------------
 
-  /// 获取会话 token（优先 NodeSeek 的 `session` cookie，回退到旧 `_t`）
-  Future<String?> getTToken() async {
-    // NodeSeek 主 session cookie
-    final session = await getCookieValue('session');
-    if (session != null && session.isNotEmpty) return session;
-    // 旧 Discourse 兼容
-    return getCookieValue('_t');
-  }
+  /// 获取 NodeSeek 会话 token（`session` cookie）
+  Future<String?> getSessionToken() => getCookieValue(sessionCookieName);
 
-  /// 获取 _t 的诊断信息
-  Future<Map<String, dynamic>> getTTokenDiagnostics() async {
+  /// 兼容别名：返回 NodeSeek `session` cookie
+  Future<String?> getTToken() => getSessionToken();
+
+  /// 获取 `session` cookie 的诊断信息
+  Future<Map<String, dynamic>> getSessionTokenDiagnostics() async {
     if (!_initialized) await initialize();
     try {
       final uri = Uri.parse(AppConstants.baseUrl);
       final cookies = await _cookieJar!.loadForRequest(uri);
-      final tCookies = cookies
-          .where((c) => c.name == 'session' || c.name == '_t')
+      final sessionCookies = cookies
+          .where((c) => c.name == sessionCookieName)
           .toList();
       return {
-        'count': tCookies.length,
-        'variants': tCookies
+        'count': sessionCookies.length,
+        'variants': sessionCookies
             .map(
               (c) => {
                 'name': c.name,
@@ -398,6 +402,10 @@ class CookieJarService {
       return {'error': e.toString()};
     }
   }
+
+  /// 兼容别名：返回 `session` cookie 的诊断信息
+  Future<Map<String, dynamic>> getTTokenDiagnostics() =>
+      getSessionTokenDiagnostics();
 
   /// 获取 cf_clearance
   Future<String?> getCfClearance() => getCookieValue('cf_clearance');

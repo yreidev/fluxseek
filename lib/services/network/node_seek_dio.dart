@@ -24,7 +24,7 @@ class NodeSeekDio {
     Map<String, dynamic>? defaultHeaders,
     String? baseUrl,
 
-    /// null 表示不限制（用于下载、MessageBus 等），非 null 启用调度器。
+    /// null 表示不限制（用于下载等场景），非 null 启用调度器。
     /// 实际并发数和速率从 [RequestSchedulerConfig] 动态读取。
     int? maxConcurrent = 3,
     bool enableRetry = true,

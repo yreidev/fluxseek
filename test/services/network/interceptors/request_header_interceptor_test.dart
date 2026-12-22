@@ -140,24 +140,26 @@ void main() {
       expect(adapter.options?.headers, isNot(contains('X-CSRF-Token')));
     });
 
-    test('non-NodeSeek writes keep X-CSRF-Token only when already present', () async {
+    test('non-invite writes never inject legacy Discourse X-CSRF-Token', () async {
       var refreshCount = 0;
       final adapter = _CapturingAdapter();
-      final dio = Dio(BaseOptions(baseUrl: 'https://legacy.example.com'))
+      final dio = Dio(BaseOptions(baseUrl: 'https://custom.example.com'))
         ..httpClientAdapter = adapter
         ..interceptors.add(
           RequestHeaderInterceptor(
             CsrfTokenService(),
-            readCsrfToken: () => 'legacy-token',
+            readCsrfToken: () => 'stored-token',
             updateCsrfToken: () async => refreshCount++,
           ),
         );
 
-      await dio.post('/posts', data: const {});
+      await dio.post('/api/statistics/collection', data: const {});
 
       expect(refreshCount, 0);
       expect(adapter.options?.headers['x-csrf-challenge'], 'simple-token');
-      expect(adapter.options?.headers['X-CSRF-Token'], 'legacy-token');
+      expect(adapter.options?.headers, isNot(contains('X-CSRF-Token')));
+      expect(adapter.options?.headers, isNot(contains('x-csrf-token')));
+      expect(adapter.options?.headers, isNot(contains('csrf-token')));
     });
 
     test('skipCsrf suppresses CSRF headers', () async {

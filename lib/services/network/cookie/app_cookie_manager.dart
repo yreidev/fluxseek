@@ -13,7 +13,11 @@ import 'raw_set_cookie_queue.dart';
 /// App-specific CookieManager.
 /// Avoids saving Set-Cookie into redirect target domains by default.
 class AppCookieManager extends Interceptor {
-  AppCookieManager(this.cookieJar, {this.saveRedirectedCookies = false});
+  AppCookieManager(
+    this.cookieJar, {
+    this.saveRedirectedCookies = false,
+    @visibleForTesting this.onDiagnosticLog,
+  });
 
   /// The cookie jar used to load and save cookies.
   final CookieJar cookieJar;
@@ -22,14 +26,22 @@ class AppCookieManager extends Interceptor {
   /// followRedirects is false. Default false to avoid cross-domain pollution.
   final bool saveRedirectedCookies;
 
+  @visibleForTesting
+  final void Function(Map<String, dynamic> entry)? onDiagnosticLog;
+
   static final _setCookieReg = RegExp('(?<=)(,)(?=[^;]+?=)');
+
+  void _logDiagnostic(Map<String, dynamic> entry) {
+    onDiagnosticLog?.call(entry);
+    LogWriter.instance.write(entry);
+  }
 
   /// Select cookies for a request.
   /// Cookies with longer paths are listed before cookies with shorter paths.
   /// 同名 cookie 去重：优先保留 host-only cookie，避免重复发送。
   ///
   /// host-only cookie 来自服务器 Set-Cookie 响应（无 domain 属性），
-  /// 代表服务器最新轮换的值（如 _t 会话 token）。
+  /// 代表服务器最新轮换的值（如 session 会话 token）。
   /// domain cookie 来自 syncFromWebView（WKWebView 自动添加 domain），
   /// 可能是旧值。优先 host-only 确保发送服务器最新认可的值。
   static List<Cookie> _selectCookies(List<Cookie> cookies, Uri uri) {
@@ -237,30 +249,33 @@ class AppCookieManager extends Interceptor {
       );
     }
 
-    // 诊断：记录 _t cookie 的 host-only/domain 变体
-    final tCookies = requestCookies.where((c) => c.name == '_t').toList();
-    if (tCookies.length > 1) {
-      final hostOnly = tCookies
+    // 诊断：记录 NodeSeek session cookie 的 host-only/domain 变体
+    final sessionCookies = requestCookies
+        .where((c) => CookieJarService.sessionCookieNames.contains(c.name))
+        .toList();
+    if (sessionCookies.length > 1) {
+      final hostOnly = sessionCookies
           .where((c) => c.domain == null)
           .map((c) => c.value.length);
-      final domain = tCookies
+      final domain = sessionCookies
           .where((c) => c.domain != null)
           .map((c) => '${c.domain}:${c.value.length}');
       debugPrint(
-        '[CookieManager] _t 多副本: hostOnly=$hostOnly, domain=$domain, '
+        '[CookieManager] session 多副本: hostOnly=$hostOnly, domain=$domain, '
         'uri=${options.uri.host}${options.uri.path}',
       );
-      LogWriter.instance.write({
+      _logDiagnostic({
         'timestamp': DateTime.now().toIso8601String(),
         'level': 'warning',
         'type': 'cookie_conflict',
-        'event': 'duplicate_t_cookie_on_request',
-        'message': '_t 在请求前存在多副本',
+        'event': 'duplicate_session_cookie_on_request',
+        'message': 'session 在请求前存在多副本',
         'host': options.uri.host,
         'path': options.uri.path,
-        'cookies': tCookies
+        'cookies': sessionCookies
             .map(
               (cookie) => {
+                'name': cookie.name,
                 'domain': cookie.domain,
                 'path': cookie.path,
                 'valueLength': cookie.value.length,
@@ -277,26 +292,30 @@ class AppCookieManager extends Interceptor {
           (cookie) => '${cookie.name}=${CookieValueCodec.decode(cookie.value)}',
         )
         .join('; ');
-    if (tCookies.isNotEmpty) {
-      final selectedTCookies = selectedCookies
-          .where((cookie) => cookie.name == '_t')
+    if (sessionCookies.isNotEmpty) {
+      final selectedSessionCookies = selectedCookies
+          .where(
+            (cookie) =>
+                CookieJarService.sessionCookieNames.contains(cookie.name),
+          )
           .toList(growable: false);
-      LogWriter.instance.write({
+      _logDiagnostic({
         'timestamp': DateTime.now().toIso8601String(),
-        'level': tCookies.length > 1 ? 'warning' : 'info',
+        'level': sessionCookies.length > 1 ? 'warning' : 'info',
         'type': 'cookie_conflict',
-        'event': 't_cookie_selected_for_request',
-        'message': '请求发送前已完成 _t 选优',
+        'event': 'session_cookie_selected_for_request',
+        'message': '请求发送前已完成 session 选优',
         'host': options.uri.host,
         'path': options.uri.path,
-        'duplicateCount': tCookies.length,
-        'selectedCount': selectedTCookies.length,
-        'selectedTokenLengths': selectedTCookies
+        'duplicateCount': sessionCookies.length,
+        'selectedCount': selectedSessionCookies.length,
+        'selectedTokenLengths': selectedSessionCookies
             .map((cookie) => cookie.value.length)
             .toList(growable: false),
-        'selectedCookies': selectedTCookies
+        'selectedCookies': selectedSessionCookies
             .map(
               (cookie) => {
+                'name': cookie.name,
                 'domain': cookie.domain,
                 'path': cookie.path,
                 'hostOnly': cookie.domain == null,
@@ -345,25 +364,6 @@ class AppCookieManager extends Interceptor {
         .where((cookie) => cookie.isNotEmpty)
         .toList(growable: false);
 
-    final locationHeader = response.headers.value(HttpHeaders.locationHeader);
-    final requestUri = response.requestOptions.uri;
-    final hasAuthSessionToken = flattenedSetCookies.any(
-      (header) => header.toLowerCase().startsWith('auth.session-token='),
-    );
-    if (hasAuthSessionToken) {
-      debugPrint(
-        '[CookieManager] auth.session-token Set-Cookie from '
-        '${response.requestOptions.method} ${requestUri.toString()} '
-        '(status=${response.statusCode}, location=$locationHeader, '
-        'allowRedirectSetCookie=${response.requestOptions.extra['allowRedirectSetCookie'] == true})',
-      );
-      for (final header in flattenedSetCookies.where(
-        (item) => item.toLowerCase().startsWith('auth.session-token='),
-      )) {
-        debugPrint('[CookieManager] auth.session-token raw: $header');
-      }
-    }
-
     final List<Cookie> cookies = flattenedSetCookies
         .map((str) => Cookie.fromSetCookieValue(str))
         .toList();
@@ -383,8 +383,9 @@ class AppCookieManager extends Interceptor {
         continue;
       }
 
-      final isSessionCookie =
-          cookie.name == '_t' || cookie.name == '_forum_session';
+      final isSessionCookie = CookieJarService.sessionCookieNames.contains(
+        cookie.name,
+      );
       if (isSessionCookie) {
         final isExpired =
             cookie.expires != null && cookie.expires!.isBefore(DateTime.now());
@@ -398,11 +399,14 @@ class AppCookieManager extends Interceptor {
           '(status=${response.statusCode}, len=${cookie.value.length}, '
           'domain=${cookie.domain})',
         );
-        LogWriter.instance.write({
+        _logDiagnostic({
           'timestamp': DateTime.now().toIso8601String(),
           'level': isDeletion ? 'warning' : 'info',
           'type': 'cookie_change',
-          'event': isDeletion ? 'token_cookie_deleted' : 'token_cookie_updated',
+          'event': isDeletion
+              ? 'session_cookie_deleted'
+              : 'session_cookie_updated',
+          'cookieName': cookie.name,
           'message': isDeletion
               ? '${cookie.name} cookie 被删除'
               : '${cookie.name} cookie 被更新',
@@ -434,13 +438,6 @@ class AppCookieManager extends Interceptor {
       await cookieJar.saveFromResponse(resolvedUri, filteredCookies);
     }
 
-    if (hasAuthSessionToken) {
-      debugPrint(
-        '[CookieManager] auth.session-token primary save uri: '
-        '${resolvedUri.toString()}',
-      );
-    }
-
     // 将原始 Set-Cookie 头逐条入队，供后续处理使用
     for (final rawHeader in filteredSetCookieHeaders) {
       RawSetCookieQueue.instance.enqueue(resolvedUri.toString(), rawHeader);
@@ -461,12 +458,6 @@ class AppCookieManager extends Interceptor {
       await Future.wait(
         locations.map((location) async {
           final redirectUri = baseUri.resolve(location);
-          if (hasAuthSessionToken) {
-            debugPrint(
-              '[CookieManager] auth.session-token redirect save uri: '
-              '${redirectUri.toString()}',
-            );
-          }
           await cookieJar.saveFromResponse(redirectUri, filteredCookies);
         }),
       );
