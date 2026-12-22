@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -399,7 +400,7 @@ class CfVerificationDialog extends StatelessWidget {
             ),
           ),
           IconButton(
-            icon: const Icon(Icons.close_rounded),
+            icon: const Icon(Symbols.close_rounded),
             tooltip: l10n.common_close as String,
             onPressed: view == CfDialogView.confirmExit
                 ? onCancelExit
@@ -445,7 +446,7 @@ class CfVerificationDialog extends StatelessWidget {
               child: Row(
                 children: [
                   Icon(
-                    Icons.error_outline_rounded,
+                    Symbols.error_rounded,
                     size: 18,
                     color: scheme.onErrorContainer,
                   ),
@@ -495,7 +496,7 @@ class CfVerificationDialog extends StatelessWidget {
               child: Row(
                 children: [
                   Icon(
-                    Icons.warning_amber_rounded,
+                    Symbols.warning_rounded,
                     size: 18,
                     color: scheme.onTertiaryContainer,
                   ),
@@ -529,7 +530,7 @@ class CfVerificationDialog extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(Icons.help_outline_rounded, color: scheme.primary),
+              Icon(Symbols.help_rounded, color: scheme.primary),
               const SizedBox(width: 8),
               Text(
                 l10n.cf_helpTitle as String,
@@ -571,7 +572,7 @@ class CfVerificationDialog extends StatelessWidget {
                 shape: BoxShape.circle,
               ),
               child: Icon(
-                Icons.warning_amber_rounded,
+                Symbols.warning_rounded,
                 size: 32,
                 color: scheme.error,
               ),
@@ -608,12 +609,12 @@ class CfVerificationDialog extends StatelessWidget {
       CfDialogView.verify => <Widget>[
         TextButton.icon(
           onPressed: onShowHelp,
-          icon: const Icon(Icons.help_outline_rounded, size: 18),
+          icon: const Icon(Symbols.help_rounded, size: 18),
           label: Text(l10n.cfDialog_help as String),
         ),
         TextButton.icon(
           onPressed: state.isError ? onRetry : onRefresh,
-          icon: const Icon(Icons.refresh_rounded, size: 18),
+          icon: const Icon(Symbols.refresh_rounded, size: 18),
           label: Text(
             (state.isError ? l10n.cfDialog_retry : l10n.common_refresh)
                 as String,
@@ -621,7 +622,7 @@ class CfVerificationDialog extends StatelessWidget {
         ),
         TextButton.icon(
           onPressed: onRequestExit,
-          icon: Icon(Icons.exit_to_app_rounded, size: 18, color: scheme.error),
+          icon: Icon(Symbols.exit_to_app_rounded, size: 18, color: scheme.error),
           label: Text(
             l10n.common_exit as String,
             style: TextStyle(color: scheme.error),
@@ -631,7 +632,7 @@ class CfVerificationDialog extends StatelessWidget {
       CfDialogView.help => <Widget>[
         FilledButton.tonalIcon(
           onPressed: onBackToVerify,
-          icon: const Icon(Icons.arrow_back_rounded, size: 18),
+          icon: const Icon(Symbols.arrow_back_rounded, size: 18),
           label: Text(l10n.cfDialog_backToVerify as String),
         ),
       ],

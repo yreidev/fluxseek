@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:native_animated_image/native_animated_image.dart';
 import 'package:visibility_detector/visibility_detector.dart';
@@ -271,7 +272,7 @@ class _LazyImageState extends State<LazyImage> {
             borderRadius: BorderRadius.circular(8),
           ),
           child: Icon(
-            Icons.broken_image,
+            Symbols.broken_image_rounded,
             color: theme.colorScheme.outline,
             size: 32,
           ),

@@ -1,3 +1,5 @@
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
+import 'package:app_icons/app_icons.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -60,7 +62,7 @@ Future<ImagePrivacyMaskResult?> showImagePrivacyMaskPageWithResult(
   bool saveOnlyMode = false,
   String? suggestedFilename,
 }) => Navigator.of(context).push<ImagePrivacyMaskResult>(
-  MaterialPageRoute(
+  InteractionPageRoute(
     builder: (_) => ImagePrivacyMaskPage(
       bytes: bytes,
       encodePng: encodePng,
@@ -663,7 +665,7 @@ class _ImagePrivacyMaskPageState extends State<ImagePrivacyMaskPage> {
             backgroundColor: theme.colorScheme.surface,
             appBar: AppBar(
               leading: IconButton(
-                icon: const Icon(Icons.arrow_back),
+                icon: const Icon(Symbols.arrow_back_rounded),
                 onPressed: () => Navigator.of(context).pop(),
               ),
               title: Column(
@@ -685,7 +687,7 @@ class _ImagePrivacyMaskPageState extends State<ImagePrivacyMaskPage> {
                 IconButton(
                   tooltip: l10n.imageMask_undo,
                   onPressed: _undoStack.isEmpty || _applying ? null : _undo,
-                  icon: const Icon(Icons.undo_rounded),
+                  icon: const Icon(Symbols.undo_rounded),
                 ),
                 if (_regions.isNotEmpty)
                   IconButton(
@@ -695,8 +697,8 @@ class _ImagePrivacyMaskPageState extends State<ImagePrivacyMaskPage> {
                     onPressed: _applying ? null : _toggleAllDetected,
                     icon: Icon(
                       enabledCount > 0
-                          ? Icons.deselect_rounded
-                          : Icons.select_all_rounded,
+                          ? Symbols.deselect_rounded
+                          : Symbols.select_all_rounded,
                     ),
                   ),
                 if (!widget.saveOnlyMode)
@@ -705,7 +707,7 @@ class _ImagePrivacyMaskPageState extends State<ImagePrivacyMaskPage> {
                     onPressed: enabledCount == 0 || _applying || _initializing
                         ? null
                         : _saveMaskedToGallery,
-                    icon: const Icon(Icons.save_alt_rounded),
+                    icon: const Icon(Symbols.save_alt_rounded),
                   ),
                 Padding(
                   padding: const EdgeInsets.only(right: 12, left: 4),
@@ -745,7 +747,7 @@ class _ImagePrivacyMaskPageState extends State<ImagePrivacyMaskPage> {
                     child: Row(
                       children: [
                         Icon(
-                          Icons.save_alt_rounded,
+                          Symbols.save_alt_rounded,
                           size: 16,
                           color: theme.colorScheme.onSecondaryContainer,
                         ),
@@ -811,7 +813,7 @@ class _ImagePrivacyMaskPageState extends State<ImagePrivacyMaskPage> {
       child: Row(
         children: [
           Icon(
-            Icons.info_outline_rounded,
+            Symbols.info_rounded,
             size: 18,
             color: theme.colorScheme.onSurfaceVariant,
           ),
@@ -868,7 +870,7 @@ class _ImagePrivacyMaskPageState extends State<ImagePrivacyMaskPage> {
           : Row(
               children: [
                 Icon(
-                  Icons.info_rounded,
+                  Symbols.info_rounded,
                   size: 18,
                   color: theme.colorScheme.onSecondaryContainer,
                 ),
@@ -1134,12 +1136,12 @@ class _ImagePrivacyMaskPageState extends State<ImagePrivacyMaskPage> {
                     segments: [
                       ButtonSegment(
                         value: _MaskToolMode.auto,
-                        icon: const Icon(Icons.touch_app_rounded, size: 16),
+                        icon: const Icon(Symbols.touch_app_rounded, size: 16),
                         label: Text(l10n.imageMask_modeAuto),
                       ),
                       ButtonSegment(
                         value: _MaskToolMode.manual,
-                        icon: const Icon(Icons.crop_free_rounded, size: 16),
+                        icon: const Icon(Symbols.crop_free_rounded, size: 16),
                         label: Text(l10n.imageMask_modeManual),
                       ),
                     ],

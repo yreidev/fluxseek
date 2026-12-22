@@ -1,3 +1,4 @@
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/notification.dart';
@@ -14,7 +15,7 @@ NavigatorState? _rootNavigator(BuildContext context) {
 
 void _pushOnRootNavigator(BuildContext context, Widget page) {
   NotificationQuickPanel.dismiss();
-  _rootNavigator(context)?.push(MaterialPageRoute(builder: (_) => page));
+  _rootNavigator(context)?.push(InteractionPageRoute(builder: (_) => page));
 }
 
 /// 处理通知点击：标记已读 + 按类型跳转

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:app_links/app_links.dart';
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../constants.dart';
@@ -116,7 +117,7 @@ class DeepLinkService {
     final userInfo = NodeSeekUrlParser.parseUser(uri.path);
     if (userInfo != null) {
       Navigator.of(context).push(
-        MaterialPageRoute(
+        InteractionPageRoute(
           builder: (_) =>
               UserProfilePage(username: userInfo.username, uid: userInfo.uid),
         ),
@@ -129,7 +130,7 @@ class DeepLinkService {
       final queryUsername = uri.queryParameters['q']?.trim();
       if (queryUsername != null && queryUsername.isNotEmpty) {
         Navigator.of(context).push(
-          MaterialPageRoute(
+          InteractionPageRoute(
             builder: (_) => UserProfilePage(username: queryUsername),
           ),
         );
@@ -141,7 +142,7 @@ class DeepLinkService {
     final topicInfo = NodeSeekUrlParser.parseTopic(uri.path);
     if (topicInfo != null) {
       Navigator.of(context).push(
-        MaterialPageRoute(
+        InteractionPageRoute(
           builder: (_) => TopicDetailPage(
             topicId: topicInfo.topicId,
             scrollToPostNumber: topicInfo.postNumber,
@@ -202,7 +203,7 @@ class DeepLinkService {
     if (matched == null) return false;
     final category = matched;
     Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => CategoryTopicsPage(category: category)),
+      InteractionPageRoute(builder: (_) => CategoryTopicsPage(category: category)),
     );
     return true;
   }
@@ -233,7 +234,7 @@ class DeepLinkService {
 
           if (topicId != null) {
             Navigator.of(context).push(
-              MaterialPageRoute(
+              InteractionPageRoute(
                 builder: (_) => TopicDetailPage(
                   topicId: topicId,
                   scrollToPostNumber: postNumber,
@@ -261,7 +262,7 @@ class DeepLinkService {
           final uid = int.tryParse(pathSegments[1]);
           final username = uid == null ? pathSegments[1] : 'user$uid';
           Navigator.of(context).push(
-            MaterialPageRoute(
+            InteractionPageRoute(
               builder: (_) => UserProfilePage(username: username, uid: uid),
             ),
           );
@@ -279,7 +280,7 @@ class DeepLinkService {
   Future<void> _handleWebLogin(BuildContext context, String url) async {
     debugPrint('DeepLinkService: 处理登录链接: $url');
     final result = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => WebViewLoginPage(initialUrl: url)),
+      InteractionPageRoute(builder: (_) => WebViewLoginPage(initialUrl: url)),
     );
     if (result == true) {
       onEmailLoginSuccess?.call();

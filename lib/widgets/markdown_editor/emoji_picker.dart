@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -206,7 +207,7 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(
-                    Icons.error_outline,
+                    Symbols.error_rounded,
                     size: 48,
                     color: Theme.of(context).colorScheme.outline,
                   ),
@@ -299,7 +300,7 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
     return Row(
       children: [
         IconButton(
-          icon: Icon(Icons.search, size: 20, color: theme.colorScheme.primary),
+          icon: Icon(Symbols.search_rounded, size: 20, color: theme.colorScheme.primary),
           onPressed: () => _showSearchDialog(context, emojiGroups),
           tooltip: S.current.emoji_searchTooltip,
         ),
@@ -343,7 +344,7 @@ class _EmojiPickerState extends ConsumerState<EmojiPicker>
                         Widget icon;
                         if (hasRecent && index == 0) {
                           icon = Icon(
-                            Icons.access_time,
+                            Symbols.schedule_rounded,
                             size: 20,
                             color: activeIndex == index
                                 ? theme.colorScheme.primary
@@ -610,13 +611,13 @@ class _EmojiSearchSheetState extends State<_EmojiSearchSheet> {
                               right: 12,
                             ),
                             prefixIcon: Icon(
-                              Icons.search,
+                              Symbols.search_rounded,
                               size: 20,
                               color: theme.colorScheme.onSurface,
                             ),
                             suffixIcon: _query.isNotEmpty
                                 ? IconButton(
-                                    icon: const Icon(Icons.cancel, size: 18),
+                                    icon: const Icon(Symbols.cancel_rounded, size: 18),
                                     color: theme.colorScheme.onSurfaceVariant,
                                     onPressed: () => _searchController.clear(),
                                   )
@@ -649,7 +650,7 @@ class _EmojiSearchSheetState extends State<_EmojiSearchSheet> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Icon(
-                          Icons.emoji_emotions_outlined,
+                          Symbols.emoji_emotions_rounded,
                           size: 48,
                           color: theme.colorScheme.outline.withValues(
                             alpha: 0.5,

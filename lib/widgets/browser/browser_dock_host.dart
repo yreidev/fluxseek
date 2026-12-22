@@ -1,3 +1,11 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart'
+    show
+        GlassRecipe,
+        GlassSettingsScope,
+        GlassSurfaceFrame,
+        InteractionPageRoute,
+        UiShapesContext;
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
@@ -34,7 +42,7 @@ class BrowserDockHost extends StatefulWidget {
     final nav = navigatorKey.currentState;
     if (nav == null) return;
     nav.push<void>(
-      MaterialPageRoute(
+      InteractionPageRoute(
         builder: (_) => WebViewPage(
           url: tab.url,
           title: tab.title,
@@ -205,108 +213,128 @@ class _MinimizedDockBarState extends State<_MinimizedDockBar> {
       },
       child: Transform.translate(
         offset: Offset(0, _dragUp * 0.4),
-        child: Material(
-          key: const ValueKey('browser_dock_bar'),
-          color: cs.surfaceContainerHigh,
-          elevation: 6,
-          shadowColor: cs.shadow.withValues(alpha: 0.25),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(28),
-            side: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.5)),
+        child: DecoratedBox(
+          decoration: ShapeDecoration(
+            shape: RoundedSuperellipseBorder(
+              borderRadius: context.shapes.borderRadius(28),
+            ),
+            shadows: GlassSettingsScope.of(context).shadows
+                ? [
+                    BoxShadow(
+                      color: Colors.black.withValues(
+                        alpha: theme.brightness == Brightness.dark
+                            ? 0.28
+                            : 0.10,
+                      ),
+                      blurRadius: 20,
+                      spreadRadius: -4,
+                      offset: const Offset(0, 8),
+                    ),
+                  ]
+                : null,
           ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: widget.onTapRestore,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (widget.tab.isLoading)
-                  LinearProgressIndicator(
-                    value: widget.tab.progress > 0 ? widget.tab.progress : null,
-                    minHeight: 2,
-                  ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 10,
-                  ),
-                  child: Row(
-                    children: [
-                      // 圆角托柄/图标
-                      Container(
-                        width: 30,
-                        height: 30,
-                        decoration: BoxDecoration(
-                          color: cs.primaryContainer,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          Icons.language_rounded,
-                          size: 16,
-                          color: cs.onPrimaryContainer,
-                        ),
+          child: GlassSurfaceFrame(
+            key: const ValueKey('browser_dock_bar'),
+            radius: 28,
+            recipe: GlassRecipe.toolbar,
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                onTap: widget.onTapRestore,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.tab.isLoading)
+                      LinearProgressIndicator(
+                        value: widget.tab.progress > 0
+                            ? widget.tab.progress
+                            : null,
+                        minHeight: 2,
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              widget.tab.displayTitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            Text(
-                              widget.tabCount > 1
-                                  ? l10n.settingsExportUx_openTabsCount(
-                                      widget.tabCount,
-                                    )
-                                  : l10n.settingsExportUx_restoreTab,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
                       ),
-                      if (widget.tabCount > 1)
-                        IconButton(
-                          key: const ValueKey('browser_dock_overview_btn'),
-                          onPressed: widget.onOpenOverview,
-                          icon: Container(
-                            width: 24,
-                            height: 24,
-                            alignment: Alignment.center,
+                      child: Row(
+                        children: [
+                          // 圆角托柄/图标
+                          Container(
+                            width: 30,
+                            height: 30,
                             decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(
-                                color: cs.onSurfaceVariant,
-                                width: 1.5,
-                              ),
+                              color: cs.primaryContainer,
+                              shape: BoxShape.circle,
                             ),
-                            child: Text(
-                              '${widget.tabCount}',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
+                            child: Icon(
+                              Symbols.language_rounded,
+                              size: 16,
+                              color: cs.onPrimaryContainer,
                             ),
                           ),
-                        ),
-                      IconButton(
-                        key: const ValueKey('browser_dock_close_btn'),
-                        icon: const Icon(Icons.close_rounded, size: 18),
-                        onPressed: widget.onClose,
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  widget.tab.displayTitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                Text(
+                                  widget.tabCount > 1
+                                      ? l10n.settingsExportUx_openTabsCount(
+                                          widget.tabCount,
+                                        )
+                                      : l10n.settingsExportUx_restoreTab,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (widget.tabCount > 1)
+                            IconButton(
+                              key: const ValueKey('browser_dock_overview_btn'),
+                              onPressed: widget.onOpenOverview,
+                              icon: Container(
+                                width: 24,
+                                height: 24,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(
+                                    color: cs.onSurfaceVariant,
+                                    width: 1.5,
+                                  ),
+                                ),
+                                child: Text(
+                                  '${widget.tabCount}',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          IconButton(
+                            key: const ValueKey('browser_dock_close_btn'),
+                            icon: const Icon(Symbols.close_rounded, size: 18),
+                            onPressed: widget.onClose,
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),

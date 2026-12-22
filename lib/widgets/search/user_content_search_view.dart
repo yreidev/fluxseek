@@ -1,3 +1,5 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/s.dart';
@@ -104,7 +106,7 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(
-                    Icons.search,
+                    Symbols.search_rounded,
                     size: 64,
                     color: theme.colorScheme.outline,
                   ),
@@ -144,7 +146,7 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(
-                    Icons.error_outline,
+                    Symbols.error_rounded,
                     size: 48,
                     color: theme.colorScheme.error,
                   ),
@@ -180,7 +182,7 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(
-                    Icons.search_off,
+                    Symbols.search_off_rounded,
                     size: 64,
                     color: theme.colorScheme.outline,
                   ),
@@ -252,7 +254,7 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
                   if (topic != null) {
                     Navigator.push(
                       context,
-                      MaterialPageRoute(
+                      InteractionPageRoute(
                         builder: (_) => TopicDetailPage(
                           topicId: topic.id,
                           scrollToPostNumber: post.postNumber,
@@ -270,7 +272,7 @@ class _UserContentSearchViewState extends ConsumerState<UserContentSearchView> {
                           if (topic != null) {
                             Navigator.push(
                               context,
-                              MaterialPageRoute(
+                              InteractionPageRoute(
                                 builder: (_) => TopicDetailPage(
                                   topicId: topic.id,
                                   scrollToPostNumber: post.postNumber,

@@ -1,3 +1,5 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -42,12 +44,12 @@ class ThemeGalleryPage extends ConsumerWidget {
         actions: [
           IconButton(
             tooltip: l10n.themeGallery_importTheme,
-            icon: const Icon(Icons.file_download_outlined),
+            icon: const Icon(Symbols.file_download_rounded),
             onPressed: () => _showImportDialog(context, ref),
           ),
           IconButton(
             tooltip: l10n.themeGallery_createTheme,
-            icon: const Icon(Icons.add_rounded),
+            icon: const Icon(Symbols.add_rounded),
             onPressed: () => _createFromCurrent(context, ref),
           ),
         ],
@@ -104,7 +106,7 @@ class ThemeGalleryPage extends ConsumerWidget {
                             child: Row(
                               children: [
                                 Icon(
-                                  Icons.palette_outlined,
+                                  Symbols.palette_rounded,
                                   color: cs.onSurfaceVariant,
                                 ),
                                 const SizedBox(width: 12),
@@ -233,7 +235,7 @@ class ThemeGalleryPage extends ConsumerWidget {
     if (!context.mounted) return;
     await Navigator.push<void>(
       context,
-      MaterialPageRoute(
+      InteractionPageRoute(
         builder: (_) => CustomThemeEditorPage(initialSpec: draft, isNew: true),
       ),
     );
@@ -242,7 +244,7 @@ class ThemeGalleryPage extends ConsumerWidget {
   Future<void> _openEditor(BuildContext context, ThemeSpec spec) async {
     await Navigator.push<void>(
       context,
-      MaterialPageRoute(
+      InteractionPageRoute(
         builder: (_) => CustomThemeEditorPage(initialSpec: spec, isNew: false),
       ),
     );
@@ -424,7 +426,7 @@ class _AccentSelectorCard extends StatelessWidget {
                   ChoiceChip(
                     avatar: customColor != null
                         ? CircleAvatar(backgroundColor: customColor, radius: 8)
-                        : const Icon(Icons.colorize_rounded, size: 16),
+                        : const Icon(Symbols.colorize_rounded, size: 16),
                     label: Text(l10n.themeGallery_customAccent),
                     selected: isCustomHex,
                     onSelected: (_) async {

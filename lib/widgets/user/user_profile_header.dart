@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'dart:collection';
 import 'dart:math' as math;
 
@@ -101,7 +102,7 @@ class CopyableUsername extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 4),
-          Icon(Icons.copy_rounded, size: 12, color: effectiveColor),
+          Icon(Symbols.content_copy_rounded, size: 12, color: effectiveColor),
         ],
       ),
     );
@@ -375,7 +376,7 @@ class UserProfileHeader extends StatelessWidget {
               children: [
                 if (currentUser.isSuspended) ...[
                   _RestrictionBanner(
-                    icon: Icons.block_rounded,
+                    icon: Symbols.block_rounded,
                     label: currentUser.isSuspendedForever
                         ? context.l10n.userProfile_suspendedBannerForever
                         : context.l10n.userProfile_suspendedBannerUntil(
@@ -388,7 +389,7 @@ class UserProfileHeader extends StatelessWidget {
                 ],
                 if (currentUser.isSilenced)
                   _RestrictionBanner(
-                    icon: Icons.mic_off_rounded,
+                    icon: Symbols.mic_off_rounded,
                     label: currentUser.isSilencedForever
                         ? context.l10n.userProfile_silencedBannerForever
                         : context.l10n.userProfile_silencedBannerUntil(
@@ -440,7 +441,7 @@ class UserProfileHeader extends StatelessWidget {
                   if (hasInfo) ...[
                     const SizedBox(width: 8),
                     Icon(
-                      Icons.chevron_right,
+                      Symbols.chevron_right_rounded,
                       size: 16,
                       color: Colors.white.withValues(alpha: 0.6),
                     ),
@@ -539,7 +540,7 @@ class UserProfileHeader extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Icon(
-                  Icons.flash_on_rounded,
+                  Symbols.flash_on_rounded,
                   size: 12,
                   color: Colors.white70,
                 ),

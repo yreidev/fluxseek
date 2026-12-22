@@ -1,4 +1,6 @@
-import 'package:m3e_ui/m3e_ui.dart' show UiShapesContext;
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart'
+    show GlassRecipe, GlassSettingsScope, GlassSurface, UiShapesContext;
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
@@ -13,6 +15,7 @@ enum AppSheetForm { edge, card }
 ///
 /// 统一处理：
 /// - `edge` / `card` 双形态圆角、外边距与拖拽条；
+/// - [GlassSurface]（[GlassRecipe.sheet]）柔光玻璃材质与关闭时实色自动回退；
 /// - 统一标题栏、副标题、操作区与关闭按钮；
 /// - 滚动内容驱动的顶部渐隐 [_SheetHeaderFade]；
 /// - 键盘避让（`viewInsets.bottom`）与底部固定操作栏 [footer]。
@@ -36,6 +39,7 @@ class AppSheetScaffold extends StatefulWidget {
     this.backgroundColor,
     this.avoidKeyboard = true,
     this.maxHeightFactor = 0.9,
+    this.enableGlass = true,
   });
 
   final Widget child;
@@ -61,6 +65,9 @@ class AppSheetScaffold extends StatefulWidget {
   final Color? backgroundColor;
   final bool avoidKeyboard;
   final double maxHeightFactor;
+
+  /// 是否启用 [GlassSurface]（关闭或全局玻璃关闭时平滑回退为实色）。
+  final bool enableGlass;
 
   @override
   State<AppSheetScaffold> createState() => _AppSheetScaffoldState();
@@ -103,22 +110,21 @@ class _AppSheetScaffoldState extends State<AppSheetScaffold> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
     final mediaQuery = MediaQuery.of(context);
-    final keyboardInset = widget.avoidKeyboard ? mediaQuery.viewInsets.bottom : 0.0;
+    final keyboardInset = widget.avoidKeyboard
+        ? mediaQuery.viewInsets.bottom
+        : 0.0;
     final bottomSafe = keyboardInset > 0 ? 0.0 : mediaQuery.padding.bottom;
     final maxHeight =
         (mediaQuery.size.height - mediaQuery.padding.top - keyboardInset) *
         widget.maxHeightFactor;
 
-    final surfaceColor =
-        widget.backgroundColor ??
-        (_isCard
-            ? colorScheme.surfaceContainerHigh
-            : colorScheme.surfaceContainerLow);
-
+    final resolvedTint = widget.backgroundColor ?? GlassRecipe.tintFor(colorScheme);
     final radius = _isCard
         ? context.shapes.borderRadius(28)
         : BorderRadius.vertical(top: context.shapes.radius(28));
+    final shape = RoundedSuperellipseBorder(borderRadius: radius);
 
     final fadeOpacity = (_scrollOffset / 24.0).clamp(0.0, 1.0);
 
@@ -130,82 +136,111 @@ class _AppSheetScaffoldState extends State<AppSheetScaffold> {
           )
         : Padding(padding: widget.contentPadding, child: widget.child);
 
-    final surface = Material(
-      color: surfaceColor,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedSuperellipseBorder(borderRadius: radius),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: maxHeight.clamp(120.0, double.infinity)),
-        child: NotificationListener<ScrollNotification>(
-          onNotification: _onScrollNotification,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (_showHandle)
-                Center(
-                  child: Container(
-                    margin: const EdgeInsets.only(top: 10, bottom: 2),
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: colorScheme.onSurfaceVariant.withValues(alpha: 0.35),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                  ),
+    final glassSettings = GlassSettingsScope.of(context);
+    final surface = DecoratedBox(
+      decoration: ShapeDecoration(
+        shape: shape,
+        shadows: glassSettings.shadows
+            ? [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.24 : 0.08),
+                  blurRadius: 24,
+                  spreadRadius: -4,
+                  offset: const Offset(0, -4),
                 ),
-              if (_hasHeader)
-                _SheetHeader(
-                  title: widget.title,
-                  subtitle: widget.subtitle,
-                  leading: widget.leading,
-                  actions: widget.actions,
-                  showCloseButton: widget.showCloseButton,
-                  padding: widget.headerPadding,
-                  onClose: _handleClose,
-                ),
-              Flexible(
-                fit: FlexFit.loose,
-                child: Stack(
+              ]
+            : null,
+      ),
+      child: ClipRSuperellipse(
+        borderRadius: radius,
+        child: GlassSurface(
+          recipe: GlassRecipe.sheet,
+          shape: shape,
+          tintColor: widget.backgroundColor,
+          enabled: widget.enableGlass,
+          child: Material(
+            type: MaterialType.transparency,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: maxHeight.clamp(120.0, double.infinity),
+              ),
+              child: NotificationListener<ScrollNotification>(
+                onNotification: _onScrollNotification,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    contentBody,
-                    Positioned(
-                      top: 0,
-                      left: 0,
-                      right: 0,
-                      child: IgnorePointer(
-                        child: _SheetHeaderFade(
-                          color: surfaceColor,
-                          opacity: fadeOpacity,
+                    if (_showHandle)
+                      Center(
+                        child: Container(
+                          margin: const EdgeInsets.only(top: 10, bottom: 2),
+                          width: 36,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: colorScheme.onSurfaceVariant.withValues(
+                              alpha: 0.35,
+                            ),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
                         ),
                       ),
+                    if (_hasHeader)
+                      _SheetHeader(
+                        title: widget.title,
+                        subtitle: widget.subtitle,
+                        leading: widget.leading,
+                        actions: widget.actions,
+                        showCloseButton: widget.showCloseButton,
+                        padding: widget.headerPadding,
+                        onClose: _handleClose,
+                      ),
+                    Flexible(
+                      fit: FlexFit.loose,
+                      child: Stack(
+                        children: [
+                          contentBody,
+                          Positioned(
+                            top: 0,
+                            left: 0,
+                            right: 0,
+                            child: IgnorePointer(
+                              child: _SheetHeaderFade(
+                                color: resolvedTint,
+                                opacity: fadeOpacity,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
+                    if (widget.footer != null)
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          border: Border(
+                            top: BorderSide(
+                              color: colorScheme.outlineVariant.withValues(
+                                alpha: 0.5,
+                              ),
+                              width: 0.5,
+                            ),
+                          ),
+                        ),
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            16,
+                            12,
+                            16,
+                            12 + (_isCard ? 0.0 : bottomSafe),
+                          ),
+                          child: widget.footer!,
+                        ),
+                      )
+                    else if (!_isCard && bottomSafe > 0)
+                      SizedBox(height: bottomSafe),
                   ],
                 ),
               ),
-              if (widget.footer != null)
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    border: Border(
-                      top: BorderSide(
-                        color: colorScheme.outlineVariant.withValues(alpha: 0.5),
-                        width: 0.5,
-                      ),
-                    ),
-                  ),
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      16,
-                      12,
-                      16,
-                      12 + (_isCard ? 0.0 : bottomSafe),
-                    ),
-                    child: widget.footer!,
-                  ),
-                )
-              else if (!_isCard && bottomSafe > 0)
-                SizedBox(height: bottomSafe),
-            ],
+            ),
           ),
         ),
       ),
@@ -213,7 +248,12 @@ class _AppSheetScaffoldState extends State<AppSheetScaffold> {
 
     if (_isCard) {
       return Padding(
-        padding: EdgeInsets.fromLTRB(12, 12, 12, 12 + keyboardInset + bottomSafe),
+        padding: EdgeInsets.fromLTRB(
+          12,
+          12,
+          12,
+          12 + keyboardInset + bottomSafe,
+        ),
         child: surface,
       );
     }
@@ -284,7 +324,7 @@ class _SheetHeader extends StatelessWidget {
           ...actions,
           if (showCloseButton)
             IconButton(
-              icon: const Icon(Icons.close_rounded, size: 20),
+              icon: const Icon(Symbols.close_rounded, size: 20),
               tooltip: context.l10n.common_close,
               onPressed: onClose,
             ),

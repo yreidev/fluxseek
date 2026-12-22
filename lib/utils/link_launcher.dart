@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -139,7 +140,7 @@ Future<void> launchContentLink(
   final userInfo = NodeSeekUrlParser.parseUser(url);
   if (userInfo != null && isInternalUrlString(url)) {
     Navigator.of(context).push(
-      MaterialPageRoute(
+      InteractionPageRoute(
         builder: (_) =>
             UserProfilePage(username: userInfo.username, uid: userInfo.uid),
       ),

@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'dart:convert';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -281,7 +282,7 @@ class _CaptchaPanelState extends State<CaptchaPanel> {
                 ),
               ),
               IconButton(
-                icon: const Icon(Icons.close_rounded),
+                icon: const Icon(Symbols.close_rounded),
                 tooltip: l10n.common_close,
                 onPressed: () => Navigator.of(context).pop(),
               ),
@@ -428,7 +429,7 @@ class _CaptchaPanelState extends State<CaptchaPanel> {
                 if (_phase == CaptchaPhase.failed)
                   FilledButton.tonalIcon(
                     onPressed: _reload,
-                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                    icon: const Icon(Symbols.refresh_rounded, size: 18),
                     label: Text(l10n.authCf_captchaRetry),
                   ),
               ],

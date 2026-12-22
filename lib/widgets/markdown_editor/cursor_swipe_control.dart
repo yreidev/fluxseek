@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
@@ -263,15 +264,15 @@ class _CursorSwipeControlState extends State<CursorSwipeControl> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.chevron_left_rounded, size: 15, color: fgColor),
+                  Icon(Symbols.chevron_left_rounded, size: 15, color: fgColor),
                   Icon(
                     _expandSelection
-                        ? Icons.select_all_rounded
-                        : Icons.text_fields_rounded,
+                        ? Symbols.select_all_rounded
+                        : Symbols.text_fields_rounded,
                     size: 14,
                     color: fgColor,
                   ),
-                  Icon(Icons.chevron_right_rounded, size: 15, color: fgColor),
+                  Icon(Symbols.chevron_right_rounded, size: 15, color: fgColor),
                 ],
               ),
             ),

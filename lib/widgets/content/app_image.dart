@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:jovial_svg/jovial_svg.dart';
@@ -240,7 +241,7 @@ class _AppImageState extends State<AppImage> {
       ),
       child: Center(
         child: Icon(
-          Icons.broken_image_outlined,
+          Symbols.broken_image_rounded,
           color: theme.colorScheme.outline,
           size: 24,
         ),

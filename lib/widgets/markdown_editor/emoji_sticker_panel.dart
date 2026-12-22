@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -202,7 +203,8 @@ class _EmojiStickerPanelState extends ConsumerState<EmojiStickerPanel> {
             children: [
               ListTile(
                 leading: Icon(
-                  favorited ? Icons.star_rounded : Icons.star_outline_rounded,
+                  Symbols.star_rounded,
+                  fill: favorited ? 1 : 0,
                 ),
                 title: Text(
                   favorited
@@ -215,7 +217,7 @@ class _EmojiStickerPanelState extends ConsumerState<EmojiStickerPanel> {
                 },
               ),
               ListTile(
-                leading: const Icon(Icons.copy_rounded),
+                leading: const Icon(Symbols.content_copy_rounded),
                 title: Text(l10n.readerEditorUx_pickerCopyMarkdown),
                 onTap: () {
                   Navigator.pop(ctx);
@@ -228,7 +230,7 @@ class _EmojiStickerPanelState extends ConsumerState<EmojiStickerPanel> {
               if (isRecent)
                 ListTile(
                   leading: Icon(
-                    Icons.remove_circle_outline_rounded,
+                    Symbols.remove_circle_rounded,
                     color: Theme.of(ctx).colorScheme.error,
                   ),
                   title: Text(
@@ -365,10 +367,10 @@ class _EmojiStickerPanelState extends ConsumerState<EmojiStickerPanel> {
           style: theme.textTheme.bodySmall,
           decoration: InputDecoration(
             hintText: context.l10n.readerEditorUx_pickerSearchHint,
-            prefixIcon: const Icon(Icons.search_rounded, size: 17),
+            prefixIcon: const Icon(Symbols.search_rounded, size: 17),
             suffixIcon: _searchQuery.isNotEmpty
                 ? IconButton(
-                    icon: const Icon(Icons.close_rounded, size: 15),
+                    icon: const Icon(Symbols.close_rounded, size: 15),
                     padding: EdgeInsets.zero,
                     onPressed: () {
                       _searchController.clear();
@@ -521,7 +523,8 @@ class _EmojiStickerPanelState extends ConsumerState<EmojiStickerPanel> {
                             top: 2,
                             right: 2,
                             child: Icon(
-                              Icons.star_rounded,
+                              Symbols.star_rounded,
+                              fill: 1,
                               size: 13,
                               color: cs.primary,
                             ),
@@ -566,7 +569,7 @@ class _EmojiStickerPanelState extends ConsumerState<EmojiStickerPanel> {
               width: 44,
               height: 40,
               child: Icon(
-                Icons.backspace_outlined,
+                Symbols.backspace_rounded,
                 size: 19,
                 color: cs.onSurfaceVariant,
               ),
@@ -626,8 +629,8 @@ class _EmojiStickerPanelState extends ConsumerState<EmojiStickerPanel> {
                     _buildTabLabel(
                       theme: theme,
                       icon: _currentPage == 0
-                          ? Icons.emoji_emotions
-                          : Icons.emoji_emotions_outlined,
+                          ? Symbols.emoji_emotions_rounded
+                          : Symbols.emoji_emotions_rounded,
                       label: S.current.emoji_tab,
                       selected: _currentPage == 0,
                       width: buttonWidth,
@@ -641,8 +644,8 @@ class _EmojiStickerPanelState extends ConsumerState<EmojiStickerPanel> {
                     _buildTabLabel(
                       theme: theme,
                       icon: _currentPage == 1
-                          ? Icons.sticky_note_2
-                          : Icons.sticky_note_2_outlined,
+                          ? Symbols.sticky_note_2_rounded
+                          : Symbols.sticky_note_2_rounded,
                       label: S.current.sticker_tab,
                       selected: _currentPage == 1,
                       width: buttonWidth,

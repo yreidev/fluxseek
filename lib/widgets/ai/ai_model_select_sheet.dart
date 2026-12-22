@@ -1,4 +1,5 @@
 import 'package:ai_model_manager/ai_model_manager.dart';
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scroll_to_index/scroll_to_index.dart';
 
@@ -90,14 +91,14 @@ class _AiModelSelectSheetState extends State<_AiModelSelectSheet> {
                 decoration: InputDecoration(
                   hintText: S.current.ai_modelSearchHint,
                   prefixIcon: Icon(
-                    Icons.search,
+                    Symbols.search_rounded,
                     size: 20,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                   suffixIcon: _query.isEmpty
                       ? null
                       : IconButton(
-                          icon: const Icon(Icons.close, size: 18),
+                          icon: const Icon(Symbols.close_rounded, size: 18),
                           visualDensity: VisualDensity.compact,
                           onPressed: () {
                             _searchController.clear();
@@ -163,7 +164,7 @@ class _AiModelSelectSheetState extends State<_AiModelSelectSheet> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            Icons.search_off,
+            Symbols.search_off_rounded,
             size: 40,
             color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
           ),
@@ -379,14 +380,14 @@ class _ModelRow extends StatelessWidget {
                         children: [
                           if (isImageOut)
                             _CapabilityBadge(
-                              icon: Icons.image_outlined,
+                              icon: Symbols.image_rounded,
                               label: 'image',
                               color: const Color(0xFFEA580C),
                             ),
                           // vision = 模型 input 含 image（多模态识图能力）
                           if (item.model.input.contains(Modality.image))
                             _CapabilityBadge(
-                              icon: Icons.visibility_outlined,
+                              icon: Symbols.visibility_rounded,
                               label: 'vision',
                               color: theme.colorScheme.tertiary,
                             ),
@@ -394,13 +395,13 @@ class _ModelRow extends StatelessWidget {
                             ModelAbility.reasoning,
                           ))
                             _CapabilityBadge(
-                              icon: Icons.psychology_alt_outlined,
+                              icon: Symbols.psychology_alt_rounded,
                               label: 'reasoning',
                               color: theme.colorScheme.secondary,
                             ),
                           if (item.model.abilities.contains(ModelAbility.tool))
                             _CapabilityBadge(
-                              icon: Icons.build_outlined,
+                              icon: Symbols.build_rounded,
                               label: 'tool',
                               color: theme.colorScheme.primary,
                             ),
@@ -412,7 +413,8 @@ class _ModelRow extends StatelessWidget {
               ),
               if (isCurrent)
                 Icon(
-                  Icons.check_circle,
+                  Symbols.check_circle_rounded,
+                  fill: 1,
                   size: 20,
                   color: theme.colorScheme.primary,
                 ),

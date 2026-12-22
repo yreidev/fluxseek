@@ -1,3 +1,6 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart'
+    show GlassRecipe, GlassSurfaceFrame;
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
@@ -40,16 +43,21 @@ class BrowserTabOverview extends StatelessWidget {
             alignment: Alignment.bottomCenter,
             child: GestureDetector(
               onTap: () {},
-              child: Container(
-                margin: const EdgeInsets.all(12),
-                constraints: const BoxConstraints(maxWidth: 640, maxHeight: 520),
-                decoration: BoxDecoration(
-                  color: cs.surface,
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: 640,
+                    maxHeight: 520,
+                  ),
+                  child: GlassSurfaceFrame(
+                    radius: 24,
+                    recipe: GlassRecipe.sheet,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
                     Padding(
                       padding: const EdgeInsets.fromLTRB(18, 14, 10, 10),
                       child: Row(
@@ -88,12 +96,12 @@ class BrowserTabOverview extends StatelessWidget {
                               ),
                             ),
                           IconButton(
-                            icon: const Icon(Icons.add_rounded),
+                            icon: const Icon(Symbols.add_rounded),
                             tooltip: l10n.settingsExportUx_newTab,
                             onPressed: onNewTab,
                           ),
                           IconButton(
-                            icon: const Icon(Icons.close_rounded),
+                            icon: const Icon(Symbols.close_rounded),
                             onPressed: onDismiss,
                           ),
                         ],
@@ -132,7 +140,7 @@ class BrowserTabOverview extends StatelessWidget {
                                   borderRadius: BorderRadius.circular(16),
                                 ),
                                 child: Icon(
-                                  Icons.close_rounded,
+                                  Symbols.close_rounded,
                                   color: cs.onErrorContainer,
                                 ),
                               ),
@@ -144,7 +152,7 @@ class BrowserTabOverview extends StatelessWidget {
                                   borderRadius: BorderRadius.circular(16),
                                 ),
                                 child: Icon(
-                                  Icons.close_rounded,
+                                  Symbols.close_rounded,
                                   color: cs.onErrorContainer,
                                 ),
                               ),
@@ -161,6 +169,9 @@ class BrowserTabOverview extends StatelessWidget {
                   ],
                 ),
               ),
+            ),
+            ),
+            ),
             ),
           ),
         ),
@@ -222,7 +233,7 @@ class _TabCard extends StatelessWidget {
                       : Container(
                           color: cs.surfaceContainerHighest,
                           child: Icon(
-                            Icons.public_rounded,
+                            Symbols.public_rounded,
                             size: 20,
                             color: cs.onSurfaceVariant,
                           ),
@@ -262,7 +273,7 @@ class _TabCard extends StatelessWidget {
                 ),
               ),
               IconButton(
-                icon: const Icon(Icons.close_rounded, size: 18),
+                icon: const Icon(Symbols.close_rounded, size: 18),
                 onPressed: onClose,
               ),
             ],

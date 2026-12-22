@@ -1,3 +1,6 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart'
+    show GlassRecipe, GlassSettingsScope, GlassSurface;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:m3e_ui/m3e_ui.dart';
@@ -151,10 +154,34 @@ class _BrowserAddressPanelState extends ConsumerState<BrowserAddressPanel> {
     final l10n = context.l10n;
     final suggestions = _buildSuggestions();
 
-    return Material(
-      color: cs.surface,
-      elevation: 4,
-      child: SafeArea(
+    final bottomRadius = BorderRadius.vertical(
+      bottom: context.shapes.radius(24),
+    );
+    final shape = RoundedSuperellipseBorder(borderRadius: bottomRadius);
+    final isDark = theme.brightness == Brightness.dark;
+
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        shape: shape,
+        shadows: GlassSettingsScope.of(context).shadows
+            ? [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.24 : 0.08),
+                  blurRadius: 18,
+                  spreadRadius: -4,
+                  offset: const Offset(0, 6),
+                ),
+              ]
+            : null,
+      ),
+      child: ClipRSuperellipse(
+        borderRadius: bottomRadius,
+        child: GlassSurface(
+          recipe: GlassRecipe.toolbar,
+          shape: shape,
+          child: Material(
+            type: MaterialType.transparency,
+            child: SafeArea(
         bottom: false,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -176,10 +203,10 @@ class _BrowserAddressPanelState extends ConsumerState<BrowserAddressPanel> {
                       onSubmitted: _submit,
                       decoration: InputDecoration(
                         hintText: l10n.settingsExportUx_searchOrUrlHint,
-                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                        prefixIcon: const Icon(Symbols.search_rounded, size: 20),
                         suffixIcon: _controller.text.isNotEmpty
                             ? IconButton(
-                                icon: const Icon(Icons.clear_rounded, size: 18),
+                                icon: const Icon(Symbols.close_rounded, size: 18),
                                 onPressed: () {
                                   _controller.clear();
                                   setState(() => _query = '');
@@ -259,7 +286,7 @@ class _BrowserAddressPanelState extends ConsumerState<BrowserAddressPanel> {
                     ListTile(
                       dense: true,
                       leading: Icon(
-                        Icons.language_rounded,
+                        Symbols.language_rounded,
                         color: cs.primary,
                       ),
                       title: Text(
@@ -278,7 +305,7 @@ class _BrowserAddressPanelState extends ConsumerState<BrowserAddressPanel> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           IconButton(
-                            icon: const Icon(Icons.copy_rounded, size: 18),
+                            icon: const Icon(Symbols.content_copy_rounded, size: 18),
                             tooltip: l10n.common_copyLink,
                             onPressed: () {
                               Clipboard.setData(
@@ -291,7 +318,7 @@ class _BrowserAddressPanelState extends ConsumerState<BrowserAddressPanel> {
                           ),
                           IconButton(
                             icon: const Icon(
-                              Icons.keyboard_return_rounded,
+                              Symbols.keyboard_return_rounded,
                               size: 18,
                             ),
                             tooltip: l10n.settingsExportUx_returnToPage,
@@ -330,8 +357,9 @@ class _BrowserAddressPanelState extends ConsumerState<BrowserAddressPanel> {
                         dense: true,
                         leading: Icon(
                           item.isBookmark
-                              ? Icons.star_rounded
-                              : Icons.history_rounded,
+                              ? Symbols.star_rounded
+                              : Symbols.history_rounded,
+                          fill: item.isBookmark ? 1 : 0,
                           size: 18,
                           color: item.isBookmark
                               ? Colors.amber
@@ -357,6 +385,9 @@ class _BrowserAddressPanelState extends ConsumerState<BrowserAddressPanel> {
           ],
         ),
       ),
+    ),
+    ),
+    ),
     );
   }
 }

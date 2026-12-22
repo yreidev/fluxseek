@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -392,7 +393,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         icon: Icon(
-          Icons.warning_amber_rounded,
+          Symbols.warning_rounded,
           color: theme.colorScheme.error,
           size: 36,
         ),
@@ -411,7 +412,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Icon(
-                    Icons.error_outline_rounded,
+                    Symbols.error_rounded,
                     size: 20,
                     color: theme.colorScheme.onErrorContainer,
                   ),
@@ -620,7 +621,8 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
               Row(
                 children: [
                   Icon(
-                    Icons.check_circle_rounded,
+                    Symbols.check_circle_rounded,
+                    fill: 1,
                     color: theme.colorScheme.primary,
                     size: 28,
                   ),
@@ -644,7 +646,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                         Clipboard.setData(ClipboardData(text: code));
                         ToastService.showSuccess(S.current.invite_codeCopied);
                       },
-                      icon: const Icon(Icons.copy_rounded),
+                      icon: const Icon(Symbols.content_copy_rounded),
                       label: Text(S.current.invite_copyCode),
                     ),
                   ),
@@ -659,7 +661,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                           ),
                         );
                       },
-                      icon: const Icon(Icons.share_rounded),
+                      icon: const Icon(Symbols.share_rounded),
                       label: Text(S.current.common_share),
                     ),
                   ),
@@ -763,7 +765,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                               height: 16,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Icon(Icons.expand_more_rounded),
+                          : const Icon(Symbols.expand_more_rounded),
                       label: Text(
                         _isLoadingMore
                             ? '加载中...'
@@ -816,7 +818,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
             Row(
               children: [
                 Icon(
-                  Icons.confirmation_number_rounded,
+                  Symbols.confirmation_number_rounded,
                   color: theme.colorScheme.primary,
                 ),
                 const SizedBox(width: 8),
@@ -880,12 +882,12 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                     segments: [
                       ButtonSegment<String>(
                         value: _paymentCoin,
-                        icon: const Icon(Icons.restaurant_menu_rounded),
+                        icon: const Icon(Symbols.restaurant_menu_rounded),
                         label: Text('鸡腿 (${_coinOption.cost})'),
                       ),
                       ButtonSegment<String>(
                         value: _paymentStardust,
-                        icon: const Icon(Icons.auto_awesome_rounded),
+                        icon: const Icon(Symbols.auto_awesome_rounded),
                         label: Text('星辰 (${_stardustOption.cost})'),
                       ),
                     ],
@@ -931,7 +933,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Icon(
-                        Icons.info_outline_rounded,
+                        Symbols.info_rounded,
                         size: 18,
                         color: (rank != null && rank < 3)
                             ? theme.colorScheme.onTertiaryContainer
@@ -971,8 +973,8 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                   children: [
                     Icon(
                       isStardust
-                          ? Icons.auto_awesome_rounded
-                          : Icons.restaurant_menu_rounded,
+                          ? Symbols.auto_awesome_rounded
+                          : Symbols.restaurant_menu_rounded,
                       size: 18,
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -1043,7 +1045,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                           height: 18,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Icons.shopping_cart_rounded),
+                      : const Icon(Symbols.shopping_cart_rounded),
                   label: Text(
                     _isBuying
                         ? context.l10n.invite_buying
@@ -1080,7 +1082,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
           const SizedBox(height: 8),
           TextButton.icon(
             onPressed: _isLoadingConfig ? null : _loadConfig,
-            icon: const Icon(Icons.refresh_rounded, size: 18),
+            icon: const Icon(Symbols.refresh_rounded, size: 18),
             label: const Text('重试'),
           ),
         ],
@@ -1103,7 +1105,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
       child: Row(
         children: [
           Icon(
-            Icons.error_outline_rounded,
+            Symbols.error_rounded,
             size: 18,
             color: theme.colorScheme.onErrorContainer,
           ),
@@ -1198,7 +1200,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
               children: [
                 if (createdAtText.isNotEmpty) ...[
                   Icon(
-                    Icons.schedule_rounded,
+                    Symbols.schedule_rounded,
                     size: 14,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -1213,7 +1215,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                 if (isUsed && usedByName.isNotEmpty) ...[
                   const SizedBox(width: 12),
                   Icon(
-                    Icons.person_rounded,
+                    Symbols.person_rounded,
                     size: 14,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -1233,7 +1235,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                   IconButton(
                     visualDensity: VisualDensity.compact,
                     tooltip: context.l10n.invite_copyCode,
-                    icon: const Icon(Icons.copy_rounded, size: 18),
+                    icon: const Icon(Symbols.content_copy_rounded, size: 18),
                     onPressed: () {
                       Clipboard.setData(ClipboardData(text: code));
                       ToastService.showSuccess(S.current.invite_codeCopied);
@@ -1242,7 +1244,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
                   IconButton(
                     visualDensity: VisualDensity.compact,
                     tooltip: S.current.common_share,
-                    icon: const Icon(Icons.share_rounded, size: 18),
+                    icon: const Icon(Symbols.share_rounded, size: 18),
                     onPressed: () {
                       SharePlus.instance.share(
                         ShareParams(
@@ -1278,7 +1280,7 @@ class _InviteLinksPageState extends ConsumerState<InviteLinksPage> {
             const SizedBox(height: 12),
             OutlinedButton.icon(
               onPressed: () => _loadInvites(page: 1),
-              icon: const Icon(Icons.refresh_rounded, size: 18),
+              icon: const Icon(Symbols.refresh_rounded, size: 18),
               label: const Text('重试'),
             ),
           ],

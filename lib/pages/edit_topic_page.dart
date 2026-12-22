@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fluxseek/widgets/common/loading_spinner.dart';
@@ -720,7 +721,7 @@ class _EditTopicPageState extends ConsumerState<EditTopicPage> {
             child: FloatingActionButton.small(
               onPressed: _togglePreview,
               tooltip: context.l10n.common_exitPreview,
-              child: const Icon(Icons.edit_outlined),
+              child: const Icon(Symbols.edit_rounded),
             ),
           ),
       ],

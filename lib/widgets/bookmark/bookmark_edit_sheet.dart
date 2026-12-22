@@ -1,3 +1,6 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart'
+    show GlassRecipe, GlassSurfaceFrame;
 import 'package:material_ui/material_ui.dart';
 import '../../models/bookmark.dart';
 import '../../services/nodeseek/node_seek_client.dart';
@@ -211,28 +214,33 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
     final theme = Theme.of(context);
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
-    return Container(
-      margin: EdgeInsets.only(
+    return Padding(
+      padding: EdgeInsets.only(
         left: 16,
         right: 16,
         top: 16,
         bottom: 16 + bottomInset,
       ),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // 标题栏
-              Row(
+      child: GlassSurfaceFrame(
+        radius: 16,
+        recipe: GlassRecipe.sheet,
+        child: Material(
+          type: MaterialType.transparency,
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.bookmark, color: theme.colorScheme.primary),
+                  // 标题栏
+                  Row(
+                    children: [
+                      Icon(
+                        Symbols.bookmark_rounded,
+                        fill: 1,
+                        color: theme.colorScheme.primary,
+                      ),
                   const SizedBox(width: 8),
                   Text(
                     S.current.bookmark_editBookmark,
@@ -243,7 +251,7 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
                   const Spacer(),
                   IconButton(
                     onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close, size: 20),
+                    icon: const Icon(Symbols.close_rounded, size: 20),
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(),
                   ),
@@ -262,7 +270,7 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
                     borderRadius: BorderRadius.circular(12),
                   ),
                   counterText: '',
-                  prefixIcon: const Icon(Icons.label_outline, size: 20),
+                  prefixIcon: const Icon(Symbols.label_rounded, size: 20),
                 ),
               ),
               const SizedBox(height: 16),
@@ -293,7 +301,7 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
                   child: Row(
                     children: [
                       Icon(
-                        Icons.alarm,
+                        Symbols.alarm_rounded,
                         size: 16,
                         color: _currentReminderAt!.isAfter(DateTime.now())
                             ? theme.colorScheme.onPrimaryContainer
@@ -321,7 +329,7 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
                           });
                         },
                         child: Icon(
-                          Icons.close,
+                          Symbols.close_rounded,
                           size: 16,
                           color: _currentReminderAt!.isAfter(DateTime.now())
                               ? theme.colorScheme.onPrimaryContainer
@@ -363,7 +371,7 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
                     child: Row(
                       children: [
                         Icon(
-                          Icons.alarm,
+                          Symbols.alarm_rounded,
                           size: 16,
                           color: theme.colorScheme.onPrimaryContainer,
                         ),
@@ -379,7 +387,7 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
                         GestureDetector(
                           onTap: _pickCustomDateTime,
                           child: Icon(
-                            Icons.edit,
+                            Symbols.edit_rounded,
                             size: 16,
                             color: theme.colorScheme.onPrimaryContainer,
                           ),
@@ -404,7 +412,7 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : Icon(
-                            Icons.delete_outline,
+                            Symbols.delete_rounded,
                             color: theme.colorScheme.error,
                           ),
                     label: Text(
@@ -438,6 +446,8 @@ class _BookmarkEditSheetState extends State<BookmarkEditSheet> {
             ],
           ),
         ),
+      ),
+      ),
       ),
     );
   }
@@ -585,27 +595,31 @@ class _LocalBookmarkEditSheetState extends State<LocalBookmarkEditSheet> {
     final l10n = context.l10n;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
-    return Container(
-      margin: EdgeInsets.only(
+    return Padding(
+      padding: EdgeInsets.only(
         left: 16,
         right: 16,
         top: 16,
         bottom: 16 + bottomInset,
       ),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+      child: GlassSurfaceFrame(
+        radius: 16,
+        recipe: GlassRecipe.sheet,
+        child: Material(
+          type: MaterialType.transparency,
+          child: SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.bookmarks_rounded, color: theme.colorScheme.primary),
+                  Row(
+                    children: [
+                      Icon(
+                        Symbols.bookmarks_rounded,
+                        color: theme.colorScheme.primary,
+                      ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -617,7 +631,7 @@ class _LocalBookmarkEditSheetState extends State<LocalBookmarkEditSheet> {
                   ),
                   IconButton(
                     onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close, size: 20),
+                    icon: const Icon(Symbols.close_rounded, size: 20),
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(),
                   ),
@@ -638,7 +652,7 @@ class _LocalBookmarkEditSheetState extends State<LocalBookmarkEditSheet> {
                 decoration: InputDecoration(
                   labelText: l10n.localBookmark_categoryLabel,
                   hintText: l10n.localBookmark_categoryHint,
-                  prefixIcon: const Icon(Icons.folder_outlined, size: 20),
+                  prefixIcon: const Icon(Symbols.folder_rounded, size: 20),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
@@ -650,7 +664,7 @@ class _LocalBookmarkEditSheetState extends State<LocalBookmarkEditSheet> {
                 decoration: InputDecoration(
                   labelText: l10n.localBookmark_tagsLabel,
                   hintText: l10n.localBookmark_tagsHint,
-                  prefixIcon: const Icon(Icons.tag_rounded, size: 20),
+                  prefixIcon: const Icon(Symbols.tag_rounded, size: 20),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
@@ -664,7 +678,7 @@ class _LocalBookmarkEditSheetState extends State<LocalBookmarkEditSheet> {
                 decoration: InputDecoration(
                   labelText: l10n.localBookmark_noteLabel,
                   hintText: l10n.localBookmark_noteHint,
-                  prefixIcon: const Icon(Icons.notes_rounded, size: 20),
+                  prefixIcon: const Icon(Symbols.notes_rounded, size: 20),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
@@ -675,7 +689,8 @@ class _LocalBookmarkEditSheetState extends State<LocalBookmarkEditSheet> {
                 contentPadding: EdgeInsets.zero,
                 title: Text(l10n.localBookmark_pin),
                 secondary: Icon(
-                  _pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+                  Symbols.push_pin_rounded,
+                  fill: _pinned ? 1 : 0,
                 ),
                 value: _pinned,
                 onChanged: (v) => setState(() => _pinned = v),
@@ -686,7 +701,7 @@ class _LocalBookmarkEditSheetState extends State<LocalBookmarkEditSheet> {
                   TextButton.icon(
                     onPressed: _confirmDelete,
                     icon: Icon(
-                      Icons.delete_outline,
+                      Symbols.delete_rounded,
                       color: theme.colorScheme.error,
                     ),
                     label: Text(
@@ -709,6 +724,8 @@ class _LocalBookmarkEditSheetState extends State<LocalBookmarkEditSheet> {
             ],
           ),
         ),
+      ),
+      ),
       ),
     );
   }

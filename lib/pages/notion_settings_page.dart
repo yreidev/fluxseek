@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -263,15 +264,15 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                           decoration: InputDecoration(
                             labelText: l10n.notion_tokenLabel,
                             hintText: l10n.notion_tokenHint,
-                            prefixIcon: const Icon(Icons.key_outlined),
+                            prefixIcon: const Icon(Symbols.key_rounded),
                             suffixIcon: IconButton(
                               onPressed: () => setState(
                                 () => _obscureToken = !_obscureToken,
                               ),
                               icon: Icon(
                                 _obscureToken
-                                    ? Icons.visibility_off_outlined
-                                    : Icons.visibility_outlined,
+                                    ? Symbols.visibility_off_rounded
+                                    : Symbols.visibility_rounded,
                               ),
                             ),
                             border: const OutlineInputBorder(),
@@ -283,7 +284,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                           decoration: InputDecoration(
                             labelText: l10n.notion_databaseIdLabel,
                             hintText: l10n.notion_databaseIdHint,
-                            prefixIcon: const Icon(Icons.table_chart_outlined),
+                            prefixIcon: const Icon(Symbols.table_chart_rounded),
                             border: const OutlineInputBorder(),
                           ),
                         ),
@@ -314,7 +315,7 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                               height: 16,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Icon(Icons.network_check_rounded),
+                          : const Icon(Symbols.network_check_rounded),
                       label: Text(l10n.notion_testConnection),
                     ),
                     FilledButton.icon(
@@ -328,13 +329,13 @@ class _NotionSettingsPageState extends ConsumerState<NotionSettingsPage> {
                                 color: Colors.white,
                               ),
                             )
-                          : const Icon(Icons.sync_rounded),
+                          : const Icon(Symbols.sync_rounded),
                       label: Text(l10n.notion_syncNow),
                     ),
                     TextButton.icon(
                       onPressed: _clearToken,
                       icon: Icon(
-                        Icons.delete_outline,
+                        Symbols.delete_rounded,
                         color: theme.colorScheme.error,
                       ),
                       label: Text(

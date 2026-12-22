@@ -1,3 +1,5 @@
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
+import 'package:app_icons/app_icons.dart';
 import 'dart:io';
 
 import 'package:ai_model_manager/ai_model_manager.dart'
@@ -25,7 +27,7 @@ class DownloadListPage extends ConsumerStatefulWidget {
   /// 全局导航到下载列表页面
   static void navigateTo({String? highlightItemId}) {
     navigatorKey.currentState?.push(
-      MaterialPageRoute(
+      InteractionPageRoute(
         builder: (_) => DownloadListPage(highlightItemId: highlightItemId),
       ),
     );
@@ -85,7 +87,7 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
         actions: [
           if (downloads.any((e) => e.status == DownloadItemStatus.completed))
             IconButton(
-              icon: const Icon(Icons.delete_sweep_rounded),
+              icon: const Icon(Symbols.delete_sweep_rounded),
               tooltip: context.l10n.myBrowser_clearCompleted,
               onPressed: () => _confirmClear(context),
             ),
@@ -97,7 +99,7 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(
-                    Icons.download_rounded,
+                    Symbols.download_rounded,
                     size: 64,
                     color: theme.colorScheme.onSurfaceVariant.withValues(
                       alpha: 0.4,
@@ -131,13 +133,13 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
                       trailingActions: [
                         if (item.status == DownloadItemStatus.completed)
                           SwipeAction(
-                            icon: Icons.share_rounded,
+                            icon: Symbols.share_rounded,
                             color: Colors.blue,
                             label: S.current.common_share,
                             onPressed: () => _shareFile(item),
                           ),
                         SwipeAction(
-                          icon: Icons.delete_outline,
+                          icon: Symbols.delete_rounded,
                           color: theme.colorScheme.error,
                           label: S.current.myBrowser_delete,
                           onPressed: () => ref
@@ -211,7 +213,7 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
             const Divider(height: 1),
             if (completed) ...[
               ListTile(
-                leading: const Icon(Icons.open_in_new_rounded),
+                leading: const Icon(Symbols.open_in_new_rounded),
                 title: Text(l10n.settingsExportUx_actionOpen),
                 onTap: () {
                   Navigator.pop(sheetCtx);
@@ -220,7 +222,7 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
               ),
               if (ShareUtils.canSaveToPublicDownloads())
                 ListTile(
-                  leading: const Icon(Icons.save_alt_rounded),
+                  leading: const Icon(Symbols.save_alt_rounded),
                   title: Text(l10n.settingsExportUx_actionSave),
                   onTap: () {
                     Navigator.pop(sheetCtx);
@@ -229,7 +231,7 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
                 ),
               if (ShareUtils.supportsSeparateSaveAs())
                 ListTile(
-                  leading: const Icon(Icons.drive_file_move_outlined),
+                  leading: const Icon(Symbols.drive_file_move_rounded),
                   title: Text(l10n.settingsExportUx_actionSaveAs),
                   onTap: () {
                     Navigator.pop(sheetCtx);
@@ -237,7 +239,7 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
                   },
                 ),
               ListTile(
-                leading: const Icon(Icons.share_rounded),
+                leading: const Icon(Symbols.share_rounded),
                 title: Text(l10n.settingsExportUx_actionShare),
                 onTap: () {
                   Navigator.pop(sheetCtx);
@@ -247,7 +249,7 @@ class _DownloadListPageState extends ConsumerState<DownloadListPage> {
             ],
             ListTile(
               leading: Icon(
-                Icons.delete_outline_rounded,
+                Symbols.delete_rounded,
                 color: theme.colorScheme.error,
               ),
               title: Text(
@@ -457,22 +459,22 @@ class _DownloadCard extends StatelessWidget {
   IconData get _statusIcon {
     switch (item.status) {
       case DownloadItemStatus.downloading:
-        return Icons.downloading_rounded;
+        return Symbols.downloading_rounded;
       case DownloadItemStatus.completed:
-        return Icons.download_done_rounded;
+        return Symbols.download_done_rounded;
       case DownloadItemStatus.failed:
-        return Icons.error_outline_rounded;
+        return Symbols.error_rounded;
     }
   }
 
   IconData get _trailingIcon {
     switch (item.status) {
       case DownloadItemStatus.downloading:
-        return Icons.close_rounded;
+        return Symbols.close_rounded;
       case DownloadItemStatus.completed:
-        return Icons.more_vert_rounded;
+        return Symbols.more_vert_rounded;
       case DownloadItemStatus.failed:
-        return Icons.refresh_rounded;
+        return Symbols.refresh_rounded;
     }
   }
 

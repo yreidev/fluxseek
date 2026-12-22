@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart'
+    show GlassRecipe, GlassSurface, InteractionPageRoute, UiShapesContext;
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
-import 'package:m3e_ui/m3e_ui.dart' show UiShapesContext;
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
@@ -75,7 +77,7 @@ bool isCfChallengeError(Object? error) {
 void _openNetworkSettings(BuildContext context) {
   Navigator.of(
     context,
-  ).push(MaterialPageRoute(builder: (_) => const NetworkSettingsPage()));
+  ).push(InteractionPageRoute(builder: (_) => const NetworkSettingsPage()));
 }
 
 Future<void> _triggerCfVerify(
@@ -173,19 +175,19 @@ class ErrorView extends StatelessWidget {
                     onPressed:
                         onVerifyCf ??
                         () => _triggerCfVerify(context, onVerified: onRetry),
-                    icon: const Icon(Icons.verified_user_outlined, size: 18),
+                    icon: const Icon(Symbols.verified_user_rounded, size: 18),
                     label: Text(context.l10n.shellMotionUx_errorVerifyCf),
                   ),
                 if (onRetry != null)
                   cfErr
                       ? OutlinedButton.icon(
                           onPressed: onRetry,
-                          icon: const Icon(Icons.refresh, size: 18),
+                          icon: const Icon(Symbols.refresh_rounded, size: 18),
                           label: Text(context.l10n.common_retry),
                         )
                       : FilledButton.icon(
                           onPressed: onRetry,
-                          icon: const Icon(Icons.refresh, size: 18),
+                          icon: const Icon(Symbols.refresh_rounded, size: 18),
                           label: Text(context.l10n.common_retry),
                         ),
                 if (networkErr)
@@ -193,7 +195,7 @@ class ErrorView extends StatelessWidget {
                     onPressed:
                         onOpenNetworkSettings ??
                         () => _openNetworkSettings(context),
-                    icon: const Icon(Icons.settings_ethernet_rounded, size: 18),
+                    icon: const Icon(Symbols.settings_ethernet_rounded, size: 18),
                     label: Text(
                       context.l10n.shellMotionUx_errorNetworkSettings,
                     ),
@@ -201,7 +203,7 @@ class ErrorView extends StatelessWidget {
                 if (showDetails)
                   OutlinedButton.icon(
                     onPressed: () => _showErrorDetails(context),
-                    icon: const Icon(Icons.info_outline, size: 18),
+                    icon: const Icon(Symbols.info_rounded, size: 18),
                     label: Text(context.l10n.common_viewDetails),
                   ),
               ],
@@ -219,6 +221,7 @@ class ErrorView extends StatelessWidget {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      backgroundColor: Colors.transparent,
       builder: (context) => ErrorDetailsSheet(details: details),
     );
   }
@@ -290,7 +293,7 @@ class InlineErrorView extends StatelessWidget {
             )
           else if (networkErr)
             IconButton(
-              icon: const Icon(Icons.settings_ethernet_rounded, size: 18),
+              icon: const Icon(Symbols.settings_ethernet_rounded, size: 18),
               tooltip: context.l10n.shellMotionUx_errorNetworkSettings,
               visualDensity: VisualDensity.compact,
               onPressed:
@@ -320,72 +323,88 @@ class ErrorDetailsSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final radius = BorderRadius.vertical(top: context.shapes.radius(24));
+    final shape = RoundedSuperellipseBorder(borderRadius: radius);
 
     return DraggableScrollableSheet(
       initialChildSize: 0.5,
       minChildSize: 0.3,
       maxChildSize: 0.9,
       expand: false,
-      builder: (context, scrollController) => Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surface,
-              border: Border(
-                bottom: BorderSide(
-                  color: theme.colorScheme.outlineVariant,
-                  width: 0.5,
-                ),
-              ),
-            ),
-            child: Row(
+      builder: (context, scrollController) => ClipRSuperellipse(
+        borderRadius: radius,
+        child: GlassSurface(
+          recipe: GlassRecipe.sheet,
+          shape: shape,
+          child: Material(
+            type: MaterialType.transparency,
+            child: Column(
               children: [
-                Icon(
-                  Icons.bug_report_outlined,
-                  size: 20,
-                  color: theme.colorScheme.error,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  context.l10n.common_errorDetails,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      bottom: BorderSide(
+                        color: theme.colorScheme.outlineVariant.withValues(
+                          alpha: 0.5,
+                        ),
+                        width: 0.5,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Symbols.bug_report_rounded,
+                        size: 20,
+                        color: theme.colorScheme.error,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        context.l10n.common_errorDetails,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        icon: const Icon(Symbols.content_copy_rounded, size: 20),
+                        tooltip: context.l10n.common_copy,
+                        onPressed: () {
+                          Clipboard.setData(ClipboardData(text: details));
+                          ToastService.showSuccess(
+                            S.current.common_copiedToClipboard,
+                          );
+                        },
+                      ),
+                      IconButton(
+                        icon: const Icon(Symbols.close_rounded, size: 20),
+                        tooltip: context.l10n.common_close,
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                    ],
                   ),
                 ),
-                const Spacer(),
-                IconButton(
-                  icon: const Icon(Icons.copy, size: 20),
-                  tooltip: context.l10n.common_copy,
-                  onPressed: () {
-                    Clipboard.setData(ClipboardData(text: details));
-                    ToastService.showSuccess(
-                      S.current.common_copiedToClipboard,
-                    );
-                  },
-                ),
-                IconButton(
-                  icon: const Icon(Icons.close, size: 20),
-                  tooltip: context.l10n.common_close,
-                  onPressed: () => Navigator.pop(context),
+                Expanded(
+                  child: SingleChildScrollView(
+                    controller: scrollController,
+                    padding: const EdgeInsets.all(16),
+                    child: SelectableText(
+                      details,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontFamily: 'monospace',
+                        height: 1.5,
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ),
           ),
-          Expanded(
-            child: SingleChildScrollView(
-              controller: scrollController,
-              padding: const EdgeInsets.all(16),
-              child: SelectableText(
-                details,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  fontFamily: 'monospace',
-                  height: 1.5,
-                ),
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

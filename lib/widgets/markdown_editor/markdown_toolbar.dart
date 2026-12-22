@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -1018,10 +1019,10 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
                   style: theme.textTheme.bodySmall,
                   decoration: InputDecoration(
                     hintText: l10n.readerEditorUx_composerSearchTools,
-                    prefixIcon: const Icon(Icons.search_rounded, size: 16),
+                    prefixIcon: const Icon(Symbols.search_rounded, size: 16),
                     suffixIcon: _toolQuery.isNotEmpty
                         ? IconButton(
-                            icon: const Icon(Icons.close_rounded, size: 14),
+                            icon: const Icon(Symbols.close_rounded, size: 14),
                             padding: EdgeInsets.zero,
                             onPressed: () {
                               _toolSearchController.clear();
@@ -1163,7 +1164,8 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
                     top: 1,
                     right: 1,
                     child: Icon(
-                      Icons.push_pin_rounded,
+                      Symbols.push_pin_rounded,
+                      fill: 1,
                       size: 10,
                       color: cs.primary,
                     ),
@@ -1296,7 +1298,7 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
                             if (widget.showPanguButton)
                               IconButton(
                                 icon: Icon(
-                                  Icons.auto_fix_high_rounded,
+                                  Symbols.auto_fix_high_rounded,
                                   size: 19,
                                   color: cs.onSurfaceVariant,
                                 ),
@@ -1312,8 +1314,8 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
                   IconButton(
                     icon: Icon(
                       _toolsExpanded
-                          ? Icons.keyboard_arrow_down_rounded
-                          : Icons.apps_rounded,
+                          ? Symbols.keyboard_arrow_down_rounded
+                          : Symbols.apps_rounded,
                       size: 20,
                       color: _toolsExpanded ? cs.primary : cs.onSurfaceVariant,
                     ),
@@ -1334,8 +1336,8 @@ class MarkdownToolbarState extends State<MarkdownToolbar> {
                     IconButton(
                       icon: Icon(
                         widget.isPreview
-                            ? Icons.visibility_off_outlined
-                            : Icons.visibility_outlined,
+                            ? Symbols.visibility_off_rounded
+                            : Symbols.visibility_rounded,
                         size: 20,
                         color: widget.isPreview
                             ? cs.primary

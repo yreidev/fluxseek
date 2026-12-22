@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -21,7 +22,7 @@ class RateLimitCard extends ConsumerWidget {
         child: Column(
           children: [
             _SliderTile(
-              icon: Icons.swap_horiz,
+              icon: Symbols.swap_horiz_rounded,
               label: context.l10n.networkSettings_maxConcurrent,
               value: prefs.maxConcurrent,
               min: 1,
@@ -30,7 +31,7 @@ class RateLimitCard extends ConsumerWidget {
             ),
             const Divider(height: 1, indent: 56),
             _SliderTile(
-              icon: Icons.speed,
+              icon: Symbols.speed_rounded,
               label: context.l10n.networkSettings_maxPerWindow,
               value: prefs.maxPerWindow,
               min: 2,
@@ -39,7 +40,7 @@ class RateLimitCard extends ConsumerWidget {
             ),
             const Divider(height: 1, indent: 56),
             _SliderTile(
-              icon: Icons.timer_outlined,
+              icon: Symbols.timer_rounded,
               label: context.l10n.networkSettings_windowSeconds,
               value: prefs.windowSeconds,
               min: 1,

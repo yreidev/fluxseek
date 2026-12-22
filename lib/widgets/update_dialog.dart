@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_widget_from_html/flutter_widget_from_html.dart';
 import 'package:markdown/markdown.dart' as md;
@@ -88,7 +89,7 @@ class UpdateDialog extends StatelessWidget {
               right: -30,
               top: -20,
               child: Icon(
-                Icons.rocket_launch_rounded,
+                Symbols.rocket_launch_rounded,
                 size: 200,
                 color: colorScheme.primary.withValues(alpha: 0.05),
               ),
@@ -110,7 +111,7 @@ class UpdateDialog extends StatelessWidget {
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Icon(
-                          Icons.auto_awesome,
+                          Symbols.auto_awesome_rounded,
                           color: colorScheme.onPrimaryContainer,
                           size: 20,
                         ),
@@ -140,7 +141,7 @@ class UpdateDialog extends StatelessWidget {
                                     horizontal: 6,
                                   ),
                                   child: Icon(
-                                    Icons.arrow_right_alt_rounded,
+                                    Symbols.arrow_right_alt_rounded,
                                     size: 16,
                                     color: colorScheme.outline,
                                   ),
@@ -167,7 +168,7 @@ class UpdateDialog extends StatelessWidget {
                     padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
                     child: _buildInfoBanner(
                       context,
-                      icon: Icons.verified_rounded,
+                      icon: Symbols.verified_rounded,
                       text: context.l10n.updater_cachedApkReady,
                       background: colorScheme.secondaryContainer,
                       foreground: colorScheme.onSecondaryContainer,
@@ -179,7 +180,7 @@ class UpdateDialog extends StatelessWidget {
                     padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
                     child: _buildInfoBanner(
                       context,
-                      icon: Icons.info_outline_rounded,
+                      icon: Symbols.info_rounded,
                       text: context.l10n.updater_inAppUnsupported,
                       background: colorScheme.surfaceContainerHighest,
                       foreground: colorScheme.onSurfaceVariant,
@@ -332,7 +333,7 @@ class UpdateDialog extends StatelessWidget {
             borderRadius: BorderRadius.circular(12),
           ),
         ),
-        icon: const Icon(Icons.close_rounded, size: 18),
+        icon: const Icon(Symbols.close_rounded, size: 18),
         label: Text(
           context.l10n.common_cancel,
           style: const TextStyle(fontWeight: FontWeight.bold),
@@ -362,7 +363,7 @@ class UpdateDialog extends StatelessWidget {
           IconButton.filledTonal(
             tooltip: context.l10n.updater_openReleasePage,
             onPressed: _handleReleasePageFallback,
-            icon: const Icon(Icons.open_in_new_rounded, size: 20),
+            icon: const Icon(Symbols.open_in_new_rounded, size: 20),
           ),
         ],
       );
@@ -377,7 +378,7 @@ class UpdateDialog extends StatelessWidget {
             borderRadius: BorderRadius.circular(12),
           ),
         ),
-        icon: const Icon(Icons.open_in_new_rounded, size: 18),
+        icon: const Icon(Symbols.open_in_new_rounded, size: 18),
         label: Text(
           context.l10n.updater_openReleasePage,
           style: const TextStyle(fontWeight: FontWeight.bold),

@@ -1,3 +1,5 @@
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
+import 'package:app_icons/app_icons.dart';
 import 'package:ai_model_manager/ai_model_manager.dart'
     show SwipeActionCell, SwipeAction, SwipeActionScope;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -94,7 +96,7 @@ class _MyBrowserPageState extends ConsumerState<MyBrowserPage> {
                     child: Row(
                       children: [
                         Icon(
-                          Icons.search_rounded,
+                          Symbols.search_rounded,
                           color: cs.onSurfaceVariant,
                           size: 20,
                         ),
@@ -138,7 +140,7 @@ class _MyBrowserPageState extends ConsumerState<MyBrowserPage> {
                   if (tabCount > 0)
                     _EntryTile(
                       key: const ValueKey('my_browser_tabs_entry'),
-                      icon: Icons.tab_rounded,
+                      icon: Symbols.tab_rounded,
                       iconColor: Colors.indigo,
                       title: l10n.settingsExportUx_tabOverview,
                       subtitle: l10n.settingsExportUx_openTabsCount(tabCount),
@@ -146,20 +148,20 @@ class _MyBrowserPageState extends ConsumerState<MyBrowserPage> {
                     ),
                   _EntryTile(
                     key: const ValueKey('my_browser_bookmarks_entry'),
-                    icon: Icons.star_rounded,
+                    icon: Symbols.star_rounded,
                     iconColor: Colors.amber,
                     title: l10n.myBrowser_bookmarks,
                     subtitle: l10n.myBrowser_bookmarkCount(bookmarkCount),
                     onTap: () => Navigator.push(
                       context,
-                      MaterialPageRoute(
+                      InteractionPageRoute(
                         builder: (_) => const _BookmarkListPage(),
                       ),
                     ),
                   ),
                   _EntryTile(
                     key: const ValueKey('my_browser_history_entry'),
-                    icon: Icons.history_rounded,
+                    icon: Symbols.history_rounded,
                     iconColor: Colors.purple,
                     title: l10n.myBrowser_history,
                     subtitle: historyCount == 0
@@ -167,20 +169,20 @@ class _MyBrowserPageState extends ConsumerState<MyBrowserPage> {
                         : historyCount.toString(),
                     onTap: () => Navigator.push(
                       context,
-                      MaterialPageRoute(
+                      InteractionPageRoute(
                         builder: (_) => const WebHistoryPage(isActive: false),
                       ),
                     ),
                   ),
                   _EntryTile(
                     key: const ValueKey('my_browser_downloads_entry'),
-                    icon: Icons.download_rounded,
+                    icon: Symbols.download_rounded,
                     iconColor: Colors.teal,
                     title: l10n.myBrowser_downloads,
                     subtitle: l10n.myBrowser_downloadsDesc,
                     onTap: () => Navigator.push(
                       context,
-                      MaterialPageRoute(
+                      InteractionPageRoute(
                         builder: (_) => const DownloadListPage(),
                       ),
                     ),
@@ -279,7 +281,7 @@ class _EntryTile extends StatelessWidget {
               ),
             ),
             Icon(
-              Icons.chevron_right_rounded,
+              Symbols.chevron_right_rounded,
               color: theme.colorScheme.outline.withValues(alpha: 0.4),
               size: 20,
             ),
@@ -307,7 +309,7 @@ class _BookmarkListPage extends ConsumerWidget {
         title: Text(context.l10n.myBrowser_bookmarks),
         actions: [
           IconButton(
-            icon: const Icon(Icons.add),
+            icon: const Icon(Symbols.add_rounded),
             tooltip: context.l10n.myBrowser_addManually,
             onPressed: () => _showAddDialog(context, ref),
           ),
@@ -319,7 +321,7 @@ class _BookmarkListPage extends ConsumerWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(
-                    Icons.star_outline_rounded,
+                    Symbols.star_rounded,
                     size: 64,
                     color: theme.colorScheme.onSurfaceVariant.withValues(
                       alpha: 0.4,
@@ -349,13 +351,13 @@ class _BookmarkListPage extends ConsumerWidget {
                       key: ValueKey(item.url),
                       trailingActions: [
                         SwipeAction(
-                          icon: Icons.edit_outlined,
+                          icon: Symbols.edit_rounded,
                           color: Colors.blue,
                           label: S.current.myBrowser_edit,
                           onPressed: () => _showEditDialog(context, ref, item),
                         ),
                         SwipeAction(
-                          icon: Icons.delete_outline,
+                          icon: Symbols.delete_rounded,
                           color: theme.colorScheme.error,
                           label: S.current.myBrowser_delete,
                           onPressed: () => _confirmDelete(context, ref, item),
@@ -528,7 +530,7 @@ class _BookmarkCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Icon(
-                Icons.language_rounded,
+                Symbols.language_rounded,
                 color: theme.colorScheme.primary,
                 size: 24,
               ),
@@ -573,7 +575,7 @@ class _BookmarkCard extends StatelessWidget {
               ),
             ),
             Icon(
-              Icons.chevron_right_rounded,
+              Symbols.chevron_right_rounded,
               color: theme.colorScheme.outline.withValues(alpha: 0.4),
               size: 20,
             ),

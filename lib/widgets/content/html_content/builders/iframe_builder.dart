@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
@@ -277,8 +278,8 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
                   ),
                   child: Icon(
                     isVideo
-                        ? Icons.play_arrow_rounded
-                        : Icons.open_in_new_rounded,
+                        ? Symbols.play_arrow_rounded
+                        : Symbols.open_in_new_rounded,
                     size: 24,
                     color: theme.colorScheme.onPrimaryContainer,
                   ),
@@ -354,7 +355,7 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.close, size: 18, color: Colors.white),
+                    const Icon(Symbols.close_rounded, size: 18, color: Colors.white),
                     const SizedBox(width: 6),
                     Text(
                       S.current.iframe_exitInteraction,
@@ -485,7 +486,7 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      Icons.error_outline,
+                      Symbols.error_rounded,
                       size: 48,
                       color: theme.colorScheme.error,
                     ),
@@ -509,7 +510,7 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
                   color: Colors.black38,
                   child: const Center(
                     child: Icon(
-                      Icons.touch_app,
+                      Symbols.touch_app_rounded,
                       size: 48,
                       color: Colors.white70,
                     ),

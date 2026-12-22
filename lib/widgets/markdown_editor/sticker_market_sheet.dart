@@ -1,3 +1,6 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart'
+    show GlassRecipe, GlassSurface, UiShapesContext;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -55,13 +58,19 @@ class _StickerMarketSheetState extends ConsumerState<StickerMarketSheet> {
     final groupsAsync = ref.watch(marketGroupsProvider);
     final subscribedIds = ref.watch(subscribedStickerIdsProvider);
 
-    return Container(
+    final radius = BorderRadius.vertical(top: context.shapes.radius(20));
+    final shape = RoundedSuperellipseBorder(borderRadius: radius);
+
+    return SizedBox(
       height: mediaQuery.size.height * 0.8,
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      child: Column(
+      child: ClipRSuperellipse(
+        borderRadius: radius,
+        child: GlassSurface(
+          recipe: GlassRecipe.sheet,
+          shape: shape,
+          child: Material(
+            type: MaterialType.transparency,
+            child: Column(
         children: [
           // 顶部标题栏
           Container(
@@ -131,6 +140,9 @@ class _StickerMarketSheetState extends ConsumerState<StickerMarketSheet> {
           ),
         ],
       ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -140,7 +152,7 @@ class _StickerMarketSheetState extends ConsumerState<StickerMarketSheet> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.error_outline, size: 48, color: theme.colorScheme.outline),
+          Icon(Symbols.error_rounded, size: 48, color: theme.colorScheme.outline),
           const SizedBox(height: 12),
           Text(
             S.current.sticker_marketLoadFailed,
@@ -251,7 +263,7 @@ class _StickerGroupTile extends StatelessWidget {
         trailing: isSubscribed
             ? FilledButton.tonalIcon(
                 onPressed: onToggle,
-                icon: const Icon(Icons.check, size: 16),
+                icon: const Icon(Symbols.check_rounded, size: 16),
                 label: Text(S.current.sticker_added),
                 style: FilledButton.styleFrom(
                   visualDensity: VisualDensity.compact,
@@ -260,7 +272,7 @@ class _StickerGroupTile extends StatelessWidget {
               )
             : OutlinedButton.icon(
                 onPressed: onToggle,
-                icon: const Icon(Icons.add, size: 16),
+                icon: const Icon(Symbols.add_rounded, size: 16),
                 label: Text(S.current.common_add),
                 style: OutlinedButton.styleFrom(
                   visualDensity: VisualDensity.compact,

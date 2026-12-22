@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
@@ -148,13 +149,13 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
         actions: [
           if (Platform.isLinux)
             IconButton(
-              icon: const Icon(Icons.cookie_outlined),
+              icon: const Icon(Symbols.cookie_rounded),
               tooltip: '导入浏览器 Cookie',
               onPressed: _importBrowserCookie,
             ),
           if (_savedUsername != null)
             SwipeDismissiblePopupMenuButton<String>(
-              icon: const Icon(Icons.key_rounded),
+              icon: const Icon(Symbols.key_rounded),
               tooltip: context.l10n.webviewLogin_savedPassword,
               onSelected: (value) {
                 if (value == 'clear') {
@@ -173,7 +174,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
                   value: 'clear',
                   child: Row(
                     children: [
-                      const Icon(Icons.delete_outline_rounded, size: 20),
+                      const Icon(Symbols.delete_rounded, size: 20),
                       const SizedBox(width: 8),
                       Text(context.l10n.webviewLogin_clearSaved),
                     ],
@@ -182,7 +183,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
               ],
             ),
           IconButton(
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(Symbols.refresh_rounded),
             onPressed: _reloadCurrentPage,
             tooltip: context.l10n.common_refresh,
           ),
@@ -200,7 +201,7 @@ class _WebViewLoginPageState extends ConsumerState<WebViewLoginPage> {
             child: Row(
               children: [
                 Icon(
-                  Icons.lock,
+                  Symbols.lock_rounded,
                   size: 14,
                   color: Theme.of(context).colorScheme.primary,
                 ),

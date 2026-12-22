@@ -26,6 +26,7 @@ Future<T?> showUnifiedAppBottomSheet<T>({
   ScrollController? scrollController,
   EdgeInsetsGeometry contentPadding = const EdgeInsets.fromLTRB(16, 4, 16, 16),
   Color? backgroundColor,
+  bool enableGlass = true,
   bool isScrollControlled = true,
   bool useRootNavigator = false,
   bool? isDismissible,
@@ -69,13 +70,14 @@ Future<T?> showUnifiedAppBottomSheet<T>({
         scrollController: scrollController,
         contentPadding: contentPadding,
         backgroundColor: backgroundColor,
+        enableGlass: enableGlass,
         child: builder(sheetContext),
       );
     },
   );
 }
 
-/// 语义化外壳组件，便于在自定义 [showAppBottomSheet] Builder 中复用双形态约束。
+/// 语义化外壳组件，便于在自定义 [showAppBottomSheet] Builder 中复用双形态与玻璃材质约束。
 class AppBottomSheet extends StatelessWidget {
   const AppBottomSheet({
     super.key,
@@ -92,6 +94,7 @@ class AppBottomSheet extends StatelessWidget {
     this.scrollController,
     this.contentPadding = const EdgeInsets.fromLTRB(16, 4, 16, 16),
     this.backgroundColor,
+    this.enableGlass = true,
     this.onClose,
   });
 
@@ -108,7 +111,68 @@ class AppBottomSheet extends StatelessWidget {
   final ScrollController? scrollController;
   final EdgeInsetsGeometry contentPadding;
   final Color? backgroundColor;
+  final bool enableGlass;
   final VoidCallback? onClose;
+
+  /// 快捷弹出入口（委托至 [showUnifiedAppBottomSheet]）。
+  static Future<T?> show<T>({
+    required BuildContext context,
+    required WidgetBuilder builder,
+    AppSheetForm form = AppSheetForm.edge,
+    String? title,
+    String? subtitle,
+    Widget? leading,
+    List<Widget> actions = const <Widget>[],
+    Widget? footer,
+    bool showCloseButton = true,
+    bool? showDragHandle,
+    bool scrollable = false,
+    ScrollController? scrollController,
+    EdgeInsetsGeometry contentPadding = const EdgeInsets.fromLTRB(
+      16,
+      4,
+      16,
+      16,
+    ),
+    Color? backgroundColor,
+    bool enableGlass = true,
+    bool isScrollControlled = true,
+    bool useRootNavigator = false,
+    bool? isDismissible,
+    bool? enableDrag,
+    bool blur = true,
+    ModalBlurScene blurScene = ModalBlurScene.sheet,
+    BoxConstraints? constraints,
+    RouteSettings? routeSettings,
+    ShortcutSurfaceConfig? shortcutSurface,
+  }) {
+    return showUnifiedAppBottomSheet<T>(
+      context: context,
+      builder: builder,
+      form: form,
+      title: title,
+      subtitle: subtitle,
+      leading: leading,
+      actions: actions,
+      footer: footer,
+      showCloseButton: showCloseButton,
+      showDragHandle: showDragHandle,
+      scrollable: scrollable,
+      scrollController: scrollController,
+      contentPadding: contentPadding,
+      backgroundColor: backgroundColor,
+      enableGlass: enableGlass,
+      isScrollControlled: isScrollControlled,
+      useRootNavigator: useRootNavigator,
+      isDismissible: isDismissible,
+      enableDrag: enableDrag,
+      blur: blur,
+      blurScene: blurScene,
+      constraints: constraints,
+      routeSettings: routeSettings,
+      shortcutSurface: shortcutSurface,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -125,6 +189,7 @@ class AppBottomSheet extends StatelessWidget {
       scrollController: scrollController,
       contentPadding: contentPadding,
       backgroundColor: backgroundColor,
+      enableGlass: enableGlass,
       onClose: onClose,
       child: child,
     );

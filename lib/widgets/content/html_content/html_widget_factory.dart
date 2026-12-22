@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_widget_from_html/flutter_widget_from_html.dart';
@@ -136,7 +137,7 @@ class HtmlWidgetFactory extends WidgetFactory {
       }
       // 解析失败的 URL，显示错误图标
       return Icon(
-        Icons.broken_image,
+        Symbols.broken_image_rounded,
         color: Theme.of(context).colorScheme.outline,
         size: 24,
       );
@@ -150,7 +151,7 @@ class HtmlWidgetFactory extends WidgetFactory {
         if (snapshot.connectionState == ConnectionState.done &&
             snapshot.data == null) {
           return Icon(
-            Icons.broken_image,
+            Symbols.broken_image_rounded,
             color: Theme.of(context).colorScheme.outline,
             size: 24,
           );
@@ -232,7 +233,7 @@ class HtmlWidgetFactory extends WidgetFactory {
             fit: BoxFit.contain,
             gaplessPlayback: true,
             errorBuilder: (context, error, stack) => Icon(
-              Icons.broken_image_outlined,
+              Symbols.broken_image_rounded,
               size: 24,
               color: Theme.of(context).colorScheme.outline,
             ),
@@ -329,7 +330,7 @@ class HtmlWidgetFactory extends WidgetFactory {
                   },
                   errorBuilder: (context, error, stackTrace) {
                     return Icon(
-                      Icons.broken_image,
+                      Symbols.broken_image_rounded,
                       color: Theme.of(context).colorScheme.outline,
                       size: displaySize,
                     );

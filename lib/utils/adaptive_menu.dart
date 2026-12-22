@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../widgets/common/app_bottom_sheet.dart';
@@ -234,12 +235,12 @@ class _AdaptiveMenuTile<T> extends StatelessWidget {
         ),
         if (item.subpanel != null)
           Icon(
-            Icons.chevron_right_rounded,
+            Symbols.chevron_right_rounded,
             size: 18,
             color: colorScheme.onSurfaceVariant,
           )
         else if (selected)
-          Icon(Icons.check_rounded, size: 18, color: colorScheme.primary),
+          Icon(Symbols.check_rounded, size: 18, color: colorScheme.primary),
       ],
     );
   }
@@ -307,9 +308,9 @@ class _AdaptiveMenuSheetBodyState<T> extends State<_AdaptiveMenuSheetBody<T>> {
             ),
             subtitle: item.subtitle != null ? Text(item.subtitle!) : null,
             trailing: item.subpanel != null
-                ? const Icon(Icons.chevron_right_rounded)
+                ? const Icon(Symbols.chevron_right_rounded)
                 : (item.selected || item.value == widget.initialValue)
-                ? Icon(Icons.check_rounded, color: colorScheme.primary)
+                ? Icon(Symbols.check_rounded, color: colorScheme.primary)
                 : null,
             onTap: !item.enabled
                 ? null

@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -223,7 +224,7 @@ class _WebDavBookmarkSettingsPageState
                           decoration: InputDecoration(
                             labelText: l10n.webdav_endpointLabel,
                             hintText: l10n.webdav_endpointHint,
-                            prefixIcon: const Icon(Icons.cloud_outlined),
+                            prefixIcon: const Icon(Symbols.cloud_rounded),
                             border: const OutlineInputBorder(),
                           ),
                         ),
@@ -232,7 +233,7 @@ class _WebDavBookmarkSettingsPageState
                           controller: _usernameController,
                           decoration: InputDecoration(
                             labelText: l10n.webdav_usernameLabel,
-                            prefixIcon: const Icon(Icons.person_outline),
+                            prefixIcon: const Icon(Symbols.person_rounded),
                             border: const OutlineInputBorder(),
                           ),
                         ),
@@ -243,15 +244,15 @@ class _WebDavBookmarkSettingsPageState
                           decoration: InputDecoration(
                             labelText: l10n.webdav_passwordLabel,
                             hintText: l10n.webdav_passwordHint,
-                            prefixIcon: const Icon(Icons.lock_outline),
+                            prefixIcon: const Icon(Symbols.lock_rounded),
                             suffixIcon: IconButton(
                               onPressed: () => setState(
                                 () => _obscurePassword = !_obscurePassword,
                               ),
                               icon: Icon(
                                 _obscurePassword
-                                    ? Icons.visibility_off_outlined
-                                    : Icons.visibility_outlined,
+                                    ? Symbols.visibility_off_rounded
+                                    : Symbols.visibility_rounded,
                               ),
                             ),
                             border: const OutlineInputBorder(),
@@ -263,7 +264,7 @@ class _WebDavBookmarkSettingsPageState
                           decoration: InputDecoration(
                             labelText: l10n.webdav_remotePathLabel,
                             hintText: l10n.webdav_remotePathHint,
-                            prefixIcon: const Icon(Icons.folder_outlined),
+                            prefixIcon: const Icon(Symbols.folder_rounded),
                             border: const OutlineInputBorder(),
                           ),
                         ),
@@ -320,7 +321,7 @@ class _WebDavBookmarkSettingsPageState
                               height: 16,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Icon(Icons.network_check_rounded),
+                          : const Icon(Symbols.network_check_rounded),
                       label: Text(l10n.webdav_testConnection),
                     ),
                     FilledButton.icon(
@@ -334,13 +335,13 @@ class _WebDavBookmarkSettingsPageState
                                 color: Colors.white,
                               ),
                             )
-                          : const Icon(Icons.sync_rounded),
+                          : const Icon(Symbols.sync_rounded),
                       label: Text(l10n.webdav_syncNow),
                     ),
                     TextButton.icon(
                       onPressed: _clearCredentials,
                       icon: Icon(
-                        Icons.delete_outline,
+                        Symbols.delete_rounded,
                         color: theme.colorScheme.error,
                       ),
                       label: Text(

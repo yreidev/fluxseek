@@ -1,3 +1,5 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
 import 'package:material_ui/material_ui.dart';
 import '../../../../../pages/user_profile_page.dart';
 import '../../../../../utils/node_seek_url_parser.dart';
@@ -47,7 +49,7 @@ Widget buildUserOnebox({
     onTap: username.isNotEmpty
         ? () {
             Navigator.of(context).push(
-              MaterialPageRoute(
+              InteractionPageRoute(
                 builder: (_) =>
                     UserProfilePage(username: username, uid: userInfo?.uid),
               ),
@@ -89,7 +91,7 @@ Widget buildUserOnebox({
                 Row(
                   children: [
                     Icon(
-                      Icons.location_on_outlined,
+                      Symbols.location_on_rounded,
                       size: 14,
                       color: theme.colorScheme.onSurfaceVariant,
                     ),

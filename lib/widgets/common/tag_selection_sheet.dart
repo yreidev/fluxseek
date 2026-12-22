@@ -1,3 +1,6 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart'
+    show GlassRecipe, GlassSurface, UiShapesContext;
 import 'package:material_ui/material_ui.dart';
 import 'dart:async';
 import 'package:fluxseek/l10n/s.dart';
@@ -191,12 +194,16 @@ class _TagSelectionSheetState extends State<TagSelectionSheet> {
       maxChildSize: 0.95,
       expand: false,
       builder: (context, scrollController) {
-        return Container(
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-          ),
-          child: Column(
+        final radius = BorderRadius.vertical(top: context.shapes.radius(20));
+        final shape = RoundedSuperellipseBorder(borderRadius: radius);
+        return ClipRSuperellipse(
+          borderRadius: radius,
+          child: GlassSurface(
+            recipe: GlassRecipe.sheet,
+            shape: shape,
+            child: Material(
+              type: MaterialType.transparency,
+              child: Column(
             children: [
               // 顶部拖拽条和搜索栏区域
               Container(
@@ -248,7 +255,7 @@ class _TagSelectionSheetState extends State<TagSelectionSheet> {
                         child: Row(
                           children: [
                             Icon(
-                              Icons.info_outline,
+                              Symbols.info_rounded,
                               size: 16,
                               color: theme.colorScheme.primary,
                             ),
@@ -321,14 +328,14 @@ class _TagSelectionSheetState extends State<TagSelectionSheet> {
                                         ),
                                       )
                                     : Icon(
-                                        Icons.search,
+                                        Symbols.search_rounded,
                                         size: 20,
                                         color: theme.colorScheme.onSurface,
                                       ),
                                 suffixIcon: _searchController.text.isNotEmpty
                                     ? IconButton(
                                         icon: const Icon(
-                                          Icons.cancel,
+                                          Symbols.cancel_rounded,
                                           size: 18,
                                         ),
                                         color:
@@ -429,11 +436,11 @@ class _TagSelectionSheetState extends State<TagSelectionSheet> {
                             trailing:
                                 _currentSelectedTags.length >= widget.maxTags
                                 ? Icon(
-                                    Icons.block,
+                                    Symbols.block_rounded,
                                     color: theme.colorScheme.outline,
                                   )
                                 : Icon(
-                                    Icons.add_circle_outline,
+                                    Symbols.add_circle_rounded,
                                     color: theme.colorScheme.primary,
                                   ),
                             onTap: () => _toggleTag(tag.name),
@@ -444,6 +451,8 @@ class _TagSelectionSheetState extends State<TagSelectionSheet> {
                       ),
               ),
             ],
+          ),
+            ),
           ),
         );
       },

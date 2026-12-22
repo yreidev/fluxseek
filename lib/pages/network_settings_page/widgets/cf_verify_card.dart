@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -83,7 +84,7 @@ class _CfVerifyCardState extends State<CfVerifyCard> {
         M3eSwitchListTile(
           key: const ValueKey('cf-auto-verify-toggle'),
           secondary: Icon(
-            Icons.auto_awesome_rounded,
+            Symbols.auto_awesome_rounded,
             color: scheme.primary,
           ),
           title: Text(l10n.cfDialog_autoVerifyTitle),

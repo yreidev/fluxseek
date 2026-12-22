@@ -1,3 +1,5 @@
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
+import 'package:app_icons/app_icons.dart';
 import 'dart:collection';
 
 import 'package:flutter/services.dart';
@@ -343,7 +345,7 @@ class _UserCardState extends ConsumerState<UserCard> {
       return;
     }
     Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute(
+      InteractionPageRoute(
         builder: (_) => UserProfilePage(
           username: _user?.username ?? widget.username,
           uid: (_user?.id ?? widget.uid ?? 0) > 0
@@ -446,7 +448,7 @@ class _UserCardState extends ConsumerState<UserCard> {
                                 ),
                                 const SizedBox(width: 4),
                                 Icon(
-                                  Icons.copy_rounded,
+                                  Symbols.content_copy_rounded,
                                   size: 12,
                                   color: cs.onSurfaceVariant.withValues(
                                     alpha: 0.7,
@@ -576,7 +578,7 @@ class _UserCardState extends ConsumerState<UserCard> {
                   children: [
                     OutlinedButton.icon(
                       onPressed: _copyUsername,
-                      icon: const Icon(Icons.copy_rounded, size: 16),
+                      icon: const Icon(Symbols.content_copy_rounded, size: 16),
                       label: Text(
                         context.l10n.feedSocialUx_userCardCopyUsername,
                       ),
@@ -584,7 +586,7 @@ class _UserCardState extends ConsumerState<UserCard> {
                     const Spacer(),
                     FilledButton.icon(
                       onPressed: _openProfile,
-                      icon: const Icon(Icons.person_outline_rounded, size: 16),
+                      icon: const Icon(Symbols.person_rounded, size: 16),
                       label: Text(
                         context.l10n.feedSocialUx_userCardViewProfile,
                       ),

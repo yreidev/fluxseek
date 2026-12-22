@@ -1,3 +1,5 @@
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
+import 'package:app_icons/app_icons.dart';
 import 'package:ai_model_manager/ai_model_manager.dart'
     show SwipeAction, SwipeActionCell, SwipeActionScope;
 import 'package:material_ui/material_ui.dart';
@@ -82,7 +84,7 @@ class _WebHistoryPageState extends ConsumerState<WebHistoryPage> {
         actions: [
           if (history.isNotEmpty)
             IconButton(
-              icon: const Icon(Icons.delete_sweep_rounded),
+              icon: const Icon(Symbols.delete_sweep_rounded),
               tooltip: context.l10n.myBrowser_clearHistory,
               onPressed: () => _confirmClear(context),
             ),
@@ -94,7 +96,7 @@ class _WebHistoryPageState extends ConsumerState<WebHistoryPage> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(
-                    Icons.history_rounded,
+                    Symbols.history_rounded,
                     size: 64,
                     color: theme.colorScheme.onSurfaceVariant.withValues(
                       alpha: 0.4,
@@ -127,7 +129,7 @@ class _WebHistoryPageState extends ConsumerState<WebHistoryPage> {
                       ),
                       trailingActions: [
                         SwipeAction(
-                          icon: Icons.delete_outline,
+                          icon: Symbols.delete_rounded,
                           color: Colors.red,
                           label: S.current.myBrowser_delete,
                           onPressed: () => ref
@@ -152,7 +154,7 @@ class _WebHistoryPageState extends ConsumerState<WebHistoryPage> {
     if (topicInfo != null && isInternalUrlString(item.url)) {
       Navigator.push(
         context,
-        MaterialPageRoute(
+        InteractionPageRoute(
           builder: (_) => TopicDetailPage(
             topicId: topicInfo.topicId,
             initialTitle: item.title,
@@ -218,7 +220,7 @@ class _HistoryCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: const Icon(
-                Icons.history_rounded,
+                Symbols.history_rounded,
                 color: Colors.purple,
                 size: 24,
               ),
@@ -265,7 +267,7 @@ class _HistoryCard extends StatelessWidget {
               ),
             ),
             Icon(
-              Icons.chevron_right_rounded,
+              Symbols.chevron_right_rounded,
               color: theme.colorScheme.outline.withValues(alpha: 0.4),
               size: 20,
             ),

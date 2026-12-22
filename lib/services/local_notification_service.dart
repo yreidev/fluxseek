@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import '../l10n/s.dart';
@@ -82,7 +83,7 @@ class LocalNotificationService {
       if (topicId != null) {
         debugPrint('[LocalNotification] 跳转到话题: $topicId, 帖子: $postNumber');
         navigatorKey.currentState?.push(
-          MaterialPageRoute(
+          InteractionPageRoute(
             builder: (_) => TopicDetailPage(
               topicId: topicId,
               scrollToPostNumber: postNumber,

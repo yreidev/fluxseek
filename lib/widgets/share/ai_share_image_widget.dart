@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:ai_model_manager/ai_model_manager.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:markdown/markdown.dart' as md;
@@ -135,7 +136,7 @@ class AiShareImageWidget extends StatelessWidget {
         ),
         const Spacer(),
         Icon(
-          Icons.auto_awesome,
+          Symbols.auto_awesome_rounded,
           size: 16,
           color: textColor.withValues(alpha: 0.5),
         ),
@@ -177,7 +178,7 @@ class AiShareImageWidget extends StatelessWidget {
     return Row(
       children: [
         Icon(
-          isUser ? Icons.person : Icons.auto_awesome,
+          isUser ? Symbols.person_rounded : Symbols.auto_awesome_rounded,
           size: 14,
           color: secondaryTextColor,
         ),
@@ -283,7 +284,7 @@ class AiShareImageWidget extends StatelessWidget {
         // 生成标识
         Row(
           children: [
-            Icon(Icons.auto_awesome, size: 12, color: secondaryTextColor),
+            Icon(Symbols.auto_awesome_rounded, size: 12, color: secondaryTextColor),
             const SizedBox(width: 4),
             Text(
               S.current.share_generatedByAi,
@@ -302,7 +303,7 @@ class AiShareImageWidget extends StatelessWidget {
         // 链接
         Row(
           children: [
-            Icon(Icons.link, size: 12, color: secondaryTextColor),
+            Icon(Symbols.link_rounded, size: 12, color: secondaryTextColor),
             const SizedBox(width: 4),
             Expanded(
               child: Text(

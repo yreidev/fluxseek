@@ -1,3 +1,5 @@
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -180,7 +182,7 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
             child: Row(
               children: [
                 Icon(
-                  Icons.phone_android_outlined,
+                  Symbols.phone_android_rounded,
                   size: 16,
                   color: cs.onSecondaryContainer,
                 ),
@@ -203,7 +205,7 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       const Icon(
-                        Icons.drafts_outlined,
+                        Symbols.drafts_rounded,
                         size: 64,
                         color: Colors.grey,
                       ),
@@ -253,7 +255,7 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
     if (draftKey == Draft.newTopicKey) {
       await Navigator.push(
         context,
-        MaterialPageRoute(
+        InteractionPageRoute(
           builder: (_) => CreateTopicPage(initialDraft: draft),
         ),
       );
@@ -288,7 +290,7 @@ class _DraftsPageState extends ConsumerState<DraftsPage> {
       if (topicId != null) {
         await Navigator.push(
           context,
-          MaterialPageRoute(
+          InteractionPageRoute(
             builder: (_) => TopicDetailPage(
               topicId: topicId!,
               scrollToPostNumber: replyToPostNumber,
@@ -387,7 +389,7 @@ class _DraftMasterDetailEmptyState extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Icon(
-            Icons.drafts_outlined,
+            Symbols.drafts_rounded,
             size: 64,
             color: theme.colorScheme.outlineVariant,
           ),
@@ -445,7 +447,7 @@ class _DraftDetailPane extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        Icons.phone_android_outlined,
+                        Symbols.phone_android_rounded,
                         size: 13,
                         color: cs.onSecondaryContainer,
                       ),
@@ -471,7 +473,7 @@ class _DraftDetailPane extends StatelessWidget {
               const Spacer(),
               OutlinedButton.icon(
                 onPressed: onDelete,
-                icon: Icon(Icons.delete_outline, size: 18, color: cs.error),
+                icon: Icon(Symbols.delete_rounded, size: 18, color: cs.error),
                 label: Text(
                   context.l10n.common_delete,
                   style: TextStyle(color: cs.error),
@@ -480,7 +482,7 @@ class _DraftDetailPane extends StatelessWidget {
               const SizedBox(width: 8),
               FilledButton.icon(
                 onPressed: onContinueEdit,
-                icon: const Icon(Icons.edit_outlined, size: 18),
+                icon: const Icon(Symbols.edit_rounded, size: 18),
                 label: Text(context.l10n.common_edit),
               ),
             ],
@@ -537,20 +539,20 @@ class _DraftCard extends StatelessWidget {
 
     if (draft.draftKey == Draft.newTopicKey) {
       typeLabel = context.l10n.drafts_newTopic;
-      typeIcon = Icons.add_circle_outline;
+      typeIcon = Symbols.add_circle_rounded;
     } else if (draft.draftKey == Draft.newPrivateMessageKey) {
       typeLabel = context.l10n.drafts_privateMessage;
-      typeIcon = Icons.mail_outline;
+      typeIcon = Symbols.mail_rounded;
     } else if (draft.draftKey.startsWith('topic_')) {
       if (data.replyToPostNumber != null && data.replyToPostNumber! > 0) {
         typeLabel = context.l10n.drafts_replyToPost(data.replyToPostNumber!);
       } else {
         typeLabel = context.l10n.common_reply;
       }
-      typeIcon = Icons.reply_outlined;
+      typeIcon = Symbols.reply_rounded;
     } else {
       typeLabel = context.l10n.drafts_draft;
-      typeIcon = Icons.drafts_outlined;
+      typeIcon = Symbols.drafts_rounded;
     }
 
     final title = draft.displayTitle;
@@ -634,7 +636,7 @@ class _DraftCard extends StatelessWidget {
                   const Spacer(),
                   IconButton(
                     icon: Icon(
-                      Icons.delete_outline,
+                      Symbols.delete_rounded,
                       size: 20,
                       color: cs.error,
                     ),

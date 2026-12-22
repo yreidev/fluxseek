@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'dart:io';
 
 import 'package:cross_file/cross_file.dart';
@@ -136,7 +137,7 @@ class _ExportHistoryPageState extends State<ExportHistoryPage> {
             ),
             const Divider(height: 1),
             ListTile(
-              leading: const Icon(Icons.open_in_new_rounded),
+              leading: const Icon(Symbols.open_in_new_rounded),
               title: Text(l10n.settingsExportUx_actionOpen),
               onTap: () {
                 Navigator.pop(sheetCtx);
@@ -144,7 +145,7 @@ class _ExportHistoryPageState extends State<ExportHistoryPage> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.share_rounded),
+              leading: const Icon(Symbols.share_rounded),
               title: Text(l10n.settingsExportUx_actionShare),
               onTap: () {
                 Navigator.pop(sheetCtx);
@@ -153,7 +154,7 @@ class _ExportHistoryPageState extends State<ExportHistoryPage> {
             ),
             if (record.sourceUrl != null && record.sourceUrl!.isNotEmpty)
               ListTile(
-                leading: const Icon(Icons.copy_rounded),
+                leading: const Icon(Symbols.content_copy_rounded),
                 title: Text(l10n.common_copyLink),
                 onTap: () async {
                   Navigator.pop(sheetCtx);
@@ -165,7 +166,7 @@ class _ExportHistoryPageState extends State<ExportHistoryPage> {
               ),
             ListTile(
               leading: Icon(
-                Icons.delete_outline_rounded,
+                Symbols.delete_rounded,
                 color: theme.colorScheme.error,
               ),
               title: Text(
@@ -229,9 +230,9 @@ class _ExportHistoryPageState extends State<ExportHistoryPage> {
     ColorScheme cs,
   ) {
     return switch (format) {
-      ExportHistoryFormat.markdown => (Icons.code_rounded, cs.primary),
-      ExportHistoryFormat.html => (Icons.html_rounded, Colors.deepOrange),
-      ExportHistoryFormat.notion => (Icons.table_chart_rounded, Colors.blueGrey),
+      ExportHistoryFormat.markdown => (Symbols.code_rounded, cs.primary),
+      ExportHistoryFormat.html => (Symbols.html_rounded, Colors.deepOrange),
+      ExportHistoryFormat.notion => (Symbols.table_chart_rounded, Colors.blueGrey),
     };
   }
 
@@ -245,7 +246,7 @@ class _ExportHistoryPageState extends State<ExportHistoryPage> {
         title: Text(l10n.settingsExportUx_exportHistory),
         actions: [
           SwipeDismissiblePopupMenuButton<String>(
-            icon: const Icon(Icons.filter_list_rounded),
+            icon: const Icon(Symbols.filter_list_rounded),
             onSelected: (value) {
               setState(() {
                 _formatFilter = switch (value) {
@@ -286,7 +287,7 @@ class _ExportHistoryPageState extends State<ExportHistoryPage> {
           ),
           if (_records.isNotEmpty)
             IconButton(
-              icon: const Icon(Icons.delete_sweep_rounded),
+              icon: const Icon(Symbols.delete_sweep_rounded),
               tooltip: l10n.settingsExportUx_exportHistoryClearAll,
               onPressed: _confirmClearAll,
             ),
@@ -300,7 +301,7 @@ class _ExportHistoryPageState extends State<ExportHistoryPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    Icons.history_rounded,
+                    Symbols.history_rounded,
                     size: 64,
                     color: theme.colorScheme.onSurfaceVariant.withValues(
                       alpha: 0.4,
@@ -341,7 +342,7 @@ class _ExportHistoryPageState extends State<ExportHistoryPage> {
       child: Row(
         children: [
           Icon(
-            selected ? Icons.check_rounded : Icons.circle_outlined,
+            selected ? Symbols.check_rounded : Symbols.circle_rounded,
             size: 18,
             color: selected
                 ? Theme.of(context).colorScheme.primary
@@ -381,7 +382,7 @@ class _ExportHistoryPageState extends State<ExportHistoryPage> {
         overflow: TextOverflow.ellipsis,
       ),
       trailing: Icon(
-        Icons.chevron_right_rounded,
+        Symbols.chevron_right_rounded,
         color: theme.colorScheme.outline.withValues(alpha: 0.5),
       ),
       onTap: () => _openRecord(record),

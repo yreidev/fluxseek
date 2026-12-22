@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../models/category.dart';
@@ -90,7 +91,7 @@ class SearchPostCard extends ConsumerWidget {
                           Padding(
                             padding: const EdgeInsets.only(top: 2),
                             child: Icon(
-                              Icons.auto_awesome,
+                              Symbols.auto_awesome_rounded,
                               size: 14,
                               color: theme.colorScheme.tertiary,
                             ),
@@ -156,7 +157,7 @@ class SearchPostCard extends ConsumerWidget {
                             if (post.likeCount > 0) ...[
                               _buildStat(
                                 context,
-                                Icons.favorite_border_rounded,
+                                Symbols.favorite_rounded,
                                 post.likeCount,
                               ),
                               const SizedBox(width: 6),
@@ -223,7 +224,7 @@ class SearchPostCard extends ConsumerWidget {
               child: Padding(
                 padding: const EdgeInsets.only(right: 4),
                 child: Icon(
-                  Icons.lock_outline,
+                  Symbols.lock_rounded,
                   size: 16,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -235,7 +236,7 @@ class SearchPostCard extends ConsumerWidget {
               child: Padding(
                 padding: const EdgeInsets.only(right: 4),
                 child: Icon(
-                  Icons.archive_outlined,
+                  Symbols.archive_rounded,
                   size: 16,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -266,7 +267,7 @@ class SearchPostCard extends ConsumerWidget {
           child: Padding(
             padding: const EdgeInsets.only(right: 4),
             child: Icon(
-              Icons.lock_outline,
+              Symbols.lock_rounded,
               size: 16,
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -281,7 +282,7 @@ class SearchPostCard extends ConsumerWidget {
           child: Padding(
             padding: const EdgeInsets.only(right: 4),
             child: Icon(
-              Icons.archive_outlined,
+              Symbols.archive_rounded,
               size: 16,
               color: theme.colorScheme.onSurfaceVariant,
             ),

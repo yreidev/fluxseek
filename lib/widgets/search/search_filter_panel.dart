@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/s.dart';
@@ -405,7 +406,7 @@ class _CategoryFilterItem extends StatelessWidget {
             children: [
               if (isAll)
                 Icon(
-                  Icons.all_inclusive,
+                  Symbols.all_inclusive_rounded,
                   size: 12,
                   color: theme.colorScheme.onSurface,
                 )
@@ -417,7 +418,7 @@ class _CategoryFilterItem extends StatelessWidget {
               else if (category?.readRestricted ?? false)
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
-                  child: Icon(Icons.lock, size: 12, color: color),
+                  child: Icon(Symbols.lock_rounded, size: 12, color: color),
                 )
               else
                 _buildDot(),
@@ -439,7 +440,7 @@ class _CategoryFilterItem extends StatelessWidget {
               ),
               if (isSelected) ...[
                 const SizedBox(width: 6),
-                Icon(Icons.check, size: 14, color: color),
+                Icon(Symbols.check_rounded, size: 14, color: color),
               ],
             ],
           ),
@@ -496,7 +497,7 @@ class ActiveSearchFiltersBar extends StatelessWidget {
                   Row(
                     children: [
                       Icon(
-                        Icons.filter_list,
+                        Symbols.filter_list_rounded,
                         size: 14,
                         color: colorScheme.primary,
                       ),

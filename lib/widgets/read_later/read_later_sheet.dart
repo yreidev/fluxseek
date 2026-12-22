@@ -1,3 +1,6 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart'
+    show GlassRecipe, GlassSurfaceFrame, InteractionPageRoute;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -39,65 +42,68 @@ class ReadLaterSheet extends ConsumerWidget {
 
     return Padding(
       padding: const EdgeInsets.all(16),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(context).size.height * 0.6,
-          ),
-          color: theme.colorScheme.surface,
-          child: SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // 拖拽指示条
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.onSurfaceVariant.withValues(
-                        alpha: 0.4,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(context).size.height * 0.6,
+        ),
+        child: GlassSurfaceFrame(
+          radius: 20,
+          recipe: GlassRecipe.sheet,
+          child: Material(
+            type: MaterialType.transparency,
+            child: SafeArea(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // 拖拽指示条
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.onSurfaceVariant.withValues(
+                          alpha: 0.4,
+                        ),
+                        borderRadius: BorderRadius.circular(2),
                       ),
-                      borderRadius: BorderRadius.circular(2),
                     ),
                   ),
-                ),
 
-                // 标题栏
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-                  child: Row(
-                    children: [
-                      Text(
-                        context.l10n.readLater_title,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
+                  // 标题栏
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+                    child: Row(
+                      children: [
+                        Text(
+                          context.l10n.readLater_title,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '${items.length}/$maxReadLaterItems',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
+                        const SizedBox(width: 6),
+                        Text(
+                          '${items.length}/$maxReadLaterItems',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
 
-                // 列表
-                Flexible(
-                  child: ListView.builder(
-                    shrinkWrap: true,
-                    padding: const EdgeInsets.only(top: 4, bottom: 12),
-                    itemCount: items.length,
-                    itemBuilder: (context, index) =>
-                        _buildItem(context, ref, items[index], theme),
+                  // 列表
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.only(top: 4, bottom: 12),
+                      itemCount: items.length,
+                      itemBuilder: (context, index) =>
+                          _buildItem(context, ref, items[index], theme),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -127,7 +133,7 @@ class ReadLaterSheet extends ConsumerWidget {
       ),
       trailing: IconButton(
         icon: Icon(
-          Icons.delete_outline,
+          Symbols.delete_rounded,
           size: 20,
           color: theme.colorScheme.onSurfaceVariant,
         ),
@@ -140,7 +146,7 @@ class ReadLaterSheet extends ConsumerWidget {
         Navigator.pop(context);
         // 跳转到话题详情
         navigatorKey.currentState?.push(
-          MaterialPageRoute(
+          InteractionPageRoute(
             builder: (_) => TopicDetailPage(
               topicId: item.topicId,
               initialTitle: item.title,

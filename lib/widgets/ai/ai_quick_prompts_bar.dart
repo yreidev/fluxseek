@@ -1,4 +1,5 @@
 import 'package:ai_model_manager/ai_model_manager.dart';
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -49,7 +50,7 @@ class AiQuickPromptsBar extends ConsumerWidget {
           onPressed: () => _handlePick(context, p),
         ),
       ActionChip(
-        avatar: const Icon(Icons.more_horiz, size: 16),
+        avatar: const Icon(Symbols.more_horiz_rounded, size: 16),
         label: Text(S.current.ai_quickPromptsMore),
         onPressed: () => _openSheet(context),
       ),

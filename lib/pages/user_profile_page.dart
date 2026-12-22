@@ -1,3 +1,5 @@
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:extended_nested_scroll_view/extended_nested_scroll_view.dart';
@@ -173,7 +175,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
   void _openUserSearch() {
     Navigator.push(
       context,
-      MaterialPageRoute(
+      InteractionPageRoute(
         builder: (_) => SearchPage(initialQuery: '@${widget.username}'),
       ),
     );
@@ -282,7 +284,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                       if (isSuspended)
                         _buildRestrictionSection(
                           theme,
-                          icon: Icons.block_rounded,
+                          icon: Symbols.block_rounded,
                           title: context.l10n.userProfile_suspendedStatus,
                           label: _user!.isSuspendedForever
                               ? context.l10n.userProfile_permanentlySuspended
@@ -297,7 +299,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                       if (isSilenced)
                         _buildRestrictionSection(
                           theme,
-                          icon: Icons.mic_off_rounded,
+                          icon: Symbols.mic_off_rounded,
                           title: context.l10n.userProfile_silencedStatus,
                           label: _user!.isSilencedForever
                               ? context.l10n.userProfile_permanentlySilenced
@@ -341,7 +343,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                         if (hasLocation)
                           _buildInfoRow(
                             context,
-                            Icons.location_on_outlined,
+                            Symbols.location_on_rounded,
                             context.l10n.userProfile_location,
                             _user!.location!,
                           ),
@@ -349,7 +351,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                         if (hasWebsite)
                           _buildInfoRow(
                             context,
-                            Icons.link_rounded,
+                            Symbols.link_rounded,
                             context.l10n.userProfile_website,
                             _user!.websiteName ?? _user!.website!,
                             url: _user!.website,
@@ -359,7 +361,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                         if (hasJoinedAt)
                           _buildInfoRow(
                             context,
-                            Icons.calendar_today_rounded,
+                            Symbols.calendar_today_rounded,
                             context.l10n.userProfile_joinDate,
                             TimeUtils.formatFullDate(_user!.createdAt),
                           ),
@@ -500,7 +502,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
             ),
             if (isLink)
               Icon(
-                Icons.open_in_new_rounded,
+                Symbols.open_in_new_rounded,
                 size: 16,
                 color: theme.colorScheme.outline.withValues(alpha: 0.5),
               ),
@@ -655,17 +657,17 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
       iconTheme: const IconThemeData(color: Colors.white),
       actions: [
         IconButton(
-          icon: const Icon(Icons.search),
+          icon: const Icon(Symbols.search_rounded),
           onPressed: () => _openUserSearch(),
         ),
         if (_user != null && _user!.canSendPrivateMessageToUser == true)
           IconButton(
             onPressed: _openMessageDialog,
-            icon: const Icon(Icons.mail_outline_rounded),
+            icon: const Icon(Symbols.mail_rounded),
             tooltip: context.l10n.userProfile_message,
           ),
         SwipeDismissiblePopupMenuButton<String>(
-          icon: const Icon(Icons.more_vert),
+          icon: const Icon(Symbols.more_vert_rounded),
           onSelected: (value) {
             switch (value) {
               case 'about':
@@ -682,7 +684,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                 child: Row(
                   children: [
                     Icon(
-                      Icons.info_outline_rounded,
+                      Symbols.info_rounded,
                       size: 20,
                       color: theme.colorScheme.onSurface,
                     ),
@@ -696,7 +698,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                 child: Row(
                   children: [
                     Icon(
-                      Icons.share_outlined,
+                      Symbols.share_rounded,
                       size: 20,
                       color: theme.colorScheme.onSurface,
                     ),
@@ -790,7 +792,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                     },
                     onTapFollowing: () => Navigator.push(
                       context,
-                      MaterialPageRoute(
+                      InteractionPageRoute(
                         builder: (_) => FollowListPage(
                           username: widget.username,
                           isFollowing: true,
@@ -799,7 +801,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                     ),
                     onTapFollowers: () => Navigator.push(
                       context,
-                      MaterialPageRoute(
+                      InteractionPageRoute(
                         builder: (_) => FollowListPage(
                           username: widget.username,
                           isFollowing: false,
@@ -852,7 +854,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         : TextButton.icon(
             onPressed: _toggleFollow,
             icon: Icon(
-              _isFollowed ? Icons.check_rounded : Icons.add_rounded,
+              _isFollowed ? Symbols.check_rounded : Symbols.add_rounded,
               size: 16,
             ),
             label: Text(
@@ -927,7 +929,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.inbox_outlined, size: 48, color: Colors.grey[400]),
+            Icon(Symbols.inbox_rounded, size: 48, color: Colors.grey[400]),
             const SizedBox(height: 8),
             Text(
               context.l10n.userProfile_noContent,
@@ -985,7 +987,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         if (summary.topics.isNotEmpty) ...[
           _buildSectionHeader(
             theme,
-            Icons.article_rounded,
+            Symbols.article_rounded,
             context.l10n.userProfile_topTopics,
           ),
           const SizedBox(height: 8),
@@ -999,7 +1001,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         if (summary.replies.isNotEmpty) ...[
           _buildSectionHeader(
             theme,
-            Icons.chat_bubble_rounded,
+            Symbols.chat_bubble_rounded,
             context.l10n.userProfile_topReplies,
           ),
           const SizedBox(height: 8),
@@ -1013,7 +1015,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         if (summary.links.isNotEmpty) ...[
           _buildSectionHeader(
             theme,
-            Icons.link_rounded,
+            Symbols.link_rounded,
             context.l10n.userProfile_topLinks,
           ),
           const SizedBox(height: 8),
@@ -1025,7 +1027,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         if (summary.mostRepliedToUsers.isNotEmpty) ...[
           _buildSectionHeader(
             theme,
-            Icons.reply_rounded,
+            Symbols.reply_rounded,
             context.l10n.userProfile_mostRepliedTo,
           ),
           const SizedBox(height: 8),
@@ -1037,7 +1039,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         if (summary.mostLikedByUsers.isNotEmpty) ...[
           _buildSectionHeader(
             theme,
-            Icons.favorite_rounded,
+            Symbols.favorite_rounded,
             context.l10n.userProfile_mostLikedBy,
           ),
           const SizedBox(height: 8),
@@ -1049,7 +1051,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         if (summary.mostLikedUsers.isNotEmpty) ...[
           _buildSectionHeader(
             theme,
-            Icons.thumb_up_rounded,
+            Symbols.thumb_up_rounded,
             context.l10n.userProfile_mostLiked,
           ),
           const SizedBox(height: 8),
@@ -1061,7 +1063,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         if (summary.topCategories.isNotEmpty) ...[
           _buildSectionHeader(
             theme,
-            Icons.category_rounded,
+            Symbols.category_rounded,
             context.l10n.userProfile_topCategories,
           ),
           const SizedBox(height: 8),
@@ -1077,27 +1079,27 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
   Widget _buildNodeSeekOverview(ThemeData theme, UserSummary summary) {
     final metrics = [
       (
-        icon: Icons.timer_outlined,
+        icon: Symbols.timer_rounded,
         label: '加入天数',
         value: summary.daysVisited.toString(),
       ),
       (
-        icon: Icons.diamond_outlined,
+        icon: Symbols.diamond_rounded,
         label: '等级',
         value: NumberUtils.formatCount(_user?.trustLevel ?? 0),
       ),
       (
-        icon: Icons.restaurant_menu_rounded,
+        icon: Symbols.restaurant_menu_rounded,
         label: '鸡腿数目',
         value: (_user?.gamificationScore ?? summary.likesReceived).toString(),
       ),
       (
-        icon: Icons.edit_outlined,
+        icon: Symbols.edit_rounded,
         label: '主题帖数',
         value: NumberUtils.formatCount(summary.topicCount),
       ),
       (
-        icon: Icons.forum_outlined,
+        icon: Symbols.forum_rounded,
         label: '评论数目',
         value: NumberUtils.formatCount(summary.postCount),
       ),
@@ -1185,7 +1187,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
       child: InkWell(
         onTap: () => Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => TopicDetailPage(topicId: topic.id)),
+          InteractionPageRoute(builder: (_) => TopicDetailPage(topicId: topic.id)),
         ),
         child: Padding(
           padding: const EdgeInsets.all(12),
@@ -1204,7 +1206,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               if (topic.likeCount > 0) ...[
                 const SizedBox(width: 8),
                 Icon(
-                  Icons.favorite_rounded,
+                  Symbols.favorite_rounded,
                   size: 14,
                   color: theme.colorScheme.outline,
                 ),
@@ -1234,7 +1236,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
         onTap: targetTopicId != null
             ? () => Navigator.push(
                 context,
-                MaterialPageRoute(
+                InteractionPageRoute(
                   builder: (_) => TopicDetailPage(
                     topicId: targetTopicId,
                     scrollToPostNumber: reply.postNumber,
@@ -1262,7 +1264,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
               if (reply.likeCount > 0) ...[
                 const SizedBox(width: 8),
                 Icon(
-                  Icons.favorite_rounded,
+                  Symbols.favorite_rounded,
                   size: 14,
                   color: theme.colorScheme.outline,
                 ),
@@ -1290,7 +1292,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
           if (link.topic != null) {
             Navigator.push(
               context,
-              MaterialPageRoute(
+              InteractionPageRoute(
                 builder: (_) => TopicDetailPage(
                   topicId: link.topic!.id,
                   scrollToPostNumber: link.postNumber,
@@ -1306,7 +1308,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
           child: Row(
             children: [
               Icon(
-                Icons.open_in_new_rounded,
+                Symbols.open_in_new_rounded,
                 size: 16,
                 color: theme.colorScheme.outline,
               ),
@@ -1363,7 +1365,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
             (user) => InkWell(
               onTap: () => Navigator.push(
                 context,
-                MaterialPageRoute(
+                InteractionPageRoute(
                   builder: (_) => UserProfilePage(
                     username: user.username,
                     uid: user.id > 0 ? user.id : null,
@@ -1484,7 +1486,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
       child: InkWell(
         onTap: () => Navigator.push(
           context,
-          MaterialPageRoute(
+          InteractionPageRoute(
             builder: (_) => TopicDetailPage(
               topicId: action.topicId,
               scrollToPostNumber: action.postNumber,
@@ -1501,6 +1503,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
                 children: [
                   Icon(
                     _getActionIcon(action.actionType),
+                    fill: action.actionType == UserActionType.like ? 1 : 0,
                     size: 16,
                     color: theme.colorScheme.primary,
                   ),
@@ -1557,15 +1560,15 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
   IconData _getActionIcon(int? type) {
     switch (type) {
       case UserActionType.like:
-        return Icons.favorite_rounded;
+        return Symbols.favorite_rounded;
       case UserActionType.wasLiked:
-        return Icons.favorite_border_rounded;
+        return Symbols.favorite_rounded;
       case UserActionType.newTopic:
-        return Icons.article_rounded;
+        return Symbols.article_rounded;
       case UserActionType.reply:
-        return Icons.chat_bubble_rounded;
+        return Symbols.chat_bubble_rounded;
       default:
-        return Icons.history_rounded;
+        return Symbols.history_rounded;
     }
   }
 

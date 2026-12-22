@@ -1,3 +1,5 @@
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
+import 'package:app_icons/app_icons.dart';
 import 'dart:collection' show UnmodifiableListView;
 import 'dart:convert';
 import 'dart:io' as io;
@@ -52,7 +54,7 @@ class WebViewPage extends ConsumerStatefulWidget {
   }) {
     return Navigator.push<T>(
       context,
-      MaterialPageRoute(
+      InteractionPageRoute(
         builder: (_) => WebViewPage(
           url: url,
           title: title,
@@ -345,7 +347,7 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
                                         shape: BoxShape.circle,
                                       ),
                                       child: Icon(
-                                        Icons.close_rounded,
+                                        Symbols.close_rounded,
                                         size: 18,
                                         color: cs.onSurfaceVariant,
                                       ),
@@ -373,7 +375,7 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
                                         child: Row(
                                           children: [
                                             Icon(
-                                              Icons.lock_outline,
+                                              Symbols.lock_rounded,
                                               size: 14,
                                               color: cs.onSurfaceVariant,
                                             ),
@@ -406,14 +408,14 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
                                   ),
                                   IconButton(
                                     icon: const Icon(
-                                      Icons.keyboard_arrow_down_rounded,
+                                      Symbols.keyboard_arrow_down_rounded,
                                     ),
                                     tooltip: l10n.settingsExportUx_minimize,
                                     onPressed: _minimizeToDock,
                                   ),
                                   IconButton(
                                     icon: Icon(
-                                      Icons.chevron_left_rounded,
+                                      Symbols.chevron_left_rounded,
                                       color: _canGoBack
                                           ? null
                                           : theme.disabledColor,
@@ -425,7 +427,7 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
                                   ),
                                   IconButton(
                                     icon: Icon(
-                                      Icons.chevron_right_rounded,
+                                      Symbols.chevron_right_rounded,
                                       color: _canGoForward
                                           ? null
                                           : theme.disabledColor,
@@ -442,7 +444,7 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
                                         value: 'refresh',
                                         child: Row(
                                           children: [
-                                            const Icon(Icons.refresh_rounded),
+                                            const Icon(Symbols.refresh_rounded),
                                             const SizedBox(width: 8),
                                             Text(l10n.common_refresh),
                                           ],
@@ -452,7 +454,7 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
                                         value: 'find',
                                         child: Row(
                                           children: [
-                                            const Icon(Icons.find_in_page_outlined),
+                                            const Icon(Symbols.find_in_page_rounded),
                                             const SizedBox(width: 8),
                                             Text(
                                               l10n.settingsExportUx_findInPage,
@@ -465,9 +467,8 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
                                         child: Row(
                                           children: [
                                             Icon(
-                                              isBookmarked
-                                                  ? Icons.star_rounded
-                                                  : Icons.star_outline_rounded,
+                                              Symbols.star_rounded,
+                                              fill: isBookmarked ? 1 : 0,
                                             ),
                                             const SizedBox(width: 8),
                                             Text(
@@ -482,7 +483,7 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
                                         value: 'copy_url',
                                         child: Row(
                                           children: [
-                                            const Icon(Icons.copy),
+                                            const Icon(Symbols.content_copy_rounded),
                                             const SizedBox(width: 8),
                                             Text(l10n.common_copyLink),
                                           ],
@@ -492,7 +493,7 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
                                         value: 'open_external',
                                         child: Row(
                                           children: [
-                                            const Icon(Icons.open_in_browser),
+                                            const Icon(Symbols.open_in_browser_rounded),
                                             const SizedBox(width: 8),
                                             Text(l10n.webview_openExternal),
                                           ],
@@ -502,7 +503,7 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
                                         value: 'minimize',
                                         child: Row(
                                           children: [
-                                            const Icon(Icons.picture_in_picture_alt_rounded),
+                                            const Icon(Symbols.picture_in_picture_alt_rounded),
                                             const SizedBox(width: 8),
                                             Text(l10n.settingsExportUx_minimize),
                                           ],
@@ -757,17 +758,17 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
             ),
           ),
           IconButton(
-            icon: const Icon(Icons.keyboard_arrow_up_rounded, size: 20),
+            icon: const Icon(Symbols.keyboard_arrow_up_rounded, size: 20),
             tooltip: l10n.settingsExportUx_findPrev,
             onPressed: () => _runFind(_findTextController.text, forward: false),
           ),
           IconButton(
-            icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
+            icon: const Icon(Symbols.keyboard_arrow_down_rounded, size: 20),
             tooltip: l10n.settingsExportUx_findNext,
             onPressed: () => _runFind(_findTextController.text, forward: true),
           ),
           IconButton(
-            icon: const Icon(Icons.close_rounded, size: 18),
+            icon: const Icon(Symbols.close_rounded, size: 18),
             onPressed: _toggleFindBar,
           ),
         ],

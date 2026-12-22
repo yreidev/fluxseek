@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../l10n/s.dart';
@@ -38,7 +39,7 @@ class WebViewAdapterCard extends StatelessWidget {
                       : context.l10n.webviewAdapter_disabledDesc,
                 ),
                 secondary: Icon(
-                  enabled ? Icons.language : Icons.language_outlined,
+                  enabled ? Symbols.language_rounded : Symbols.language_rounded,
                   color: enabled ? theme.colorScheme.primary : null,
                 ),
                 value: enabled,
@@ -59,7 +60,7 @@ class WebViewAdapterCard extends StatelessWidget {
                   child: Row(
                     children: [
                       Icon(
-                        Icons.info_outline,
+                        Symbols.info_rounded,
                         size: 14,
                         color: theme.colorScheme.onSurfaceVariant,
                       ),

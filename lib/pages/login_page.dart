@@ -1,3 +1,5 @@
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
+import 'package:app_icons/app_icons.dart';
 import 'dart:io';
 import 'dart:ui';
 
@@ -120,7 +122,7 @@ class _LoginPageState extends State<LoginPage>
   Future<void> _loginWithWebView() async {
     final result = await Navigator.of(
       context,
-    ).push<bool>(MaterialPageRoute(builder: (_) => const WebViewLoginPage()));
+    ).push<bool>(InteractionPageRoute(builder: (_) => const WebViewLoginPage()));
     if (result == true && mounted) {
       Navigator.of(context).pop(true);
     }
@@ -152,7 +154,7 @@ class _LoginPageState extends State<LoginPage>
                     top: 12,
                     left: 12,
                     child: AmbientIconButton(
-                      icon: const Icon(Icons.arrow_back_rounded),
+                      icon: const Icon(Symbols.arrow_back_rounded),
                       tooltip: l10n.authCf_backTooltip,
                       onPressed: () => Navigator.of(context).pop(false),
                     ),
@@ -162,7 +164,7 @@ class _LoginPageState extends State<LoginPage>
                     top: 12,
                     right: 12,
                     child: AmbientIconButton(
-                      icon: const Icon(Icons.delete_sweep_outlined),
+                      icon: const Icon(Symbols.delete_sweep_rounded),
                       tooltip: l10n.authCf_clearSavedCredentials,
                       onPressed: _clearSavedCredentials,
                     ),
@@ -261,7 +263,7 @@ class _LoginPageState extends State<LoginPage>
                                                   ),
                                                   onPressed: _loginWithWebView,
                                                   icon: const Icon(
-                                                    Icons.login_rounded,
+                                                    Symbols.login_rounded,
                                                   ),
                                                   label: Text(
                                                     l10n.authCf_webViewLogin,
@@ -335,7 +337,7 @@ class _LoginPageState extends State<LoginPage>
                                     key: const ValueKey('login-native-toggle'),
                                     onPressed: () =>
                                         setState(() => _showNativeForm = true),
-                                    icon: const Icon(Icons.password_rounded),
+                                    icon: const Icon(Symbols.password_rounded),
                                     label: Text(l10n.authCf_nativeLogin),
                                     style: OutlinedButton.styleFrom(
                                       minimumSize: const Size(
@@ -348,7 +350,7 @@ class _LoginPageState extends State<LoginPage>
                                   OutlinedButton.icon(
                                     onPressed: () =>
                                         setState(() => _showNativeForm = false),
-                                    icon: const Icon(Icons.language_rounded),
+                                    icon: const Icon(Symbols.language_rounded),
                                     label: Text(l10n.authCf_webViewLogin),
                                     style: OutlinedButton.styleFrom(
                                       minimumSize: const Size(
@@ -362,7 +364,7 @@ class _LoginPageState extends State<LoginPage>
                                   OutlinedButton.icon(
                                     key: const ValueKey('login-cookie-import'),
                                     onPressed: _loginWithCookie,
-                                    icon: const Icon(Icons.cookie_outlined),
+                                    icon: const Icon(Symbols.cookie_rounded),
                                     label: Text(l10n.authCf_cookieImport),
                                     style: OutlinedButton.styleFrom(
                                       minimumSize: const Size(

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:common_ui/common_ui.dart' show InteractionPageRouteBuilder;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -37,7 +38,7 @@ class FullscreenVideoPage extends StatefulWidget {
     String? title,
   }) {
     return Navigator.of(context, rootNavigator: true).push(
-      PageRouteBuilder<void>(
+      InteractionPageRouteBuilder<void>(
         opaque: true,
         barrierColor: Colors.black,
         transitionDuration: const Duration(milliseconds: 220),

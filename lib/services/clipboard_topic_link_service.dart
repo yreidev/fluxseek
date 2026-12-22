@@ -1,5 +1,7 @@
 import 'dart:collection';
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -224,7 +226,7 @@ class ClipboardTopicLinkService {
     return showAppDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        icon: const Icon(Icons.link_rounded),
+        icon: const Icon(Symbols.link_rounded),
         title: Text(dialogContext.l10n.feedSocialUx_clipboardTitle),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -259,7 +261,7 @@ class ClipboardTopicLinkService {
                 return;
               }
               Navigator.of(context, rootNavigator: true).push(
-                MaterialPageRoute(
+                InteractionPageRoute(
                   builder: (_) => TopicDetailPage(
                     topicId: match.topicInfo.topicId,
                     scrollToPostNumber: match.topicInfo.postNumber,

@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
@@ -343,7 +344,7 @@ class _FluxSeekVideoPlayerState extends State<FluxSeekVideoPlayer>
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Icon(
-                  Icons.open_in_full_rounded,
+                  Symbols.open_in_full_rounded,
                   color: Colors.white70,
                   size: 28,
                 ),
@@ -466,8 +467,8 @@ class _FluxSeekVideoPlayerState extends State<FluxSeekVideoPlayer>
           children: [
             Icon(
               missingLibmpv
-                  ? Icons.extension_off_rounded
-                  : Icons.error_outline_rounded,
+                  ? Symbols.extension_off_rounded
+                  : Symbols.error_rounded,
               color: Colors.amberAccent,
               size: 32,
             ),
@@ -498,7 +499,7 @@ class _FluxSeekVideoPlayerState extends State<FluxSeekVideoPlayer>
               children: [
                 FilledButton.tonalIcon(
                   onPressed: () => unawaited(session.retry()),
-                  icon: const Icon(Icons.refresh_rounded, size: 16),
+                  icon: const Icon(Symbols.refresh_rounded, size: 16),
                   label: Text(l10n.videoPlayer_errorRetry),
                 ),
                 OutlinedButton.icon(
@@ -511,7 +512,7 @@ class _FluxSeekVideoPlayerState extends State<FluxSeekVideoPlayer>
                       );
                     }
                   },
-                  icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                  icon: const Icon(Symbols.open_in_new_rounded, size: 16),
                   label: Text(l10n.videoPlayer_openExternal),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Colors.white,

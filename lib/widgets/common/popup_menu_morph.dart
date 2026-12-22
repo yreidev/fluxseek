@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:m3e_ui/m3e_ui.dart' show M3eMotion, UiShapesContext;
 import 'package:material_ui/material_ui.dart';
 
@@ -227,7 +228,7 @@ class PopupMenuSubpanelHost extends StatelessWidget {
                       child: Row(
                         children: [
                           IconButton(
-                            icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                            icon: const Icon(Symbols.arrow_back_rounded, size: 18),
                             tooltip: context.l10n.common_back,
                             onPressed: onCloseSubpanel,
                             visualDensity: VisualDensity.compact,

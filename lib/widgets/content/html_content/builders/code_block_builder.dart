@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:app_icons/app_icons.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -570,7 +571,7 @@ class _CodeBlockWidgetState extends State<_CodeBlockWidget> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                Icons.copy_rounded,
+                                Symbols.content_copy_rounded,
                                 size: 14,
                                 color: theme.colorScheme.onSurface.withValues(
                                   alpha: 0.6,
@@ -774,7 +775,7 @@ class _MermaidWidgetState extends State<_MermaidWidget>
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          _showCode ? Icons.auto_graph : Icons.code,
+                          _showCode ? Symbols.auto_graph_rounded : Symbols.code_rounded,
                           size: 16,
                           color: theme.colorScheme.onSurface.withValues(
                             alpha: 0.7,
@@ -806,7 +807,7 @@ class _MermaidWidgetState extends State<_MermaidWidget>
                   child: Padding(
                     padding: const EdgeInsets.all(6),
                     child: Icon(
-                      Icons.copy,
+                      Symbols.content_copy_rounded,
                       size: 16,
                       color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
                     ),
@@ -890,7 +891,7 @@ class _MermaidWidgetState extends State<_MermaidWidget>
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                Icons.error_outline,
+                                Symbols.error_rounded,
                                 color: theme.colorScheme.error,
                               ),
                               const SizedBox(height: 8),
@@ -904,7 +905,7 @@ class _MermaidWidgetState extends State<_MermaidWidget>
                               const SizedBox(height: 8),
                               TextButton.icon(
                                 onPressed: _retry,
-                                icon: const Icon(Icons.refresh, size: 16),
+                                icon: const Icon(Symbols.refresh_rounded, size: 16),
                                 label: Text(S.current.common_retry),
                                 style: TextButton.styleFrom(
                                   padding: const EdgeInsets.symmetric(

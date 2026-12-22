@@ -1,4 +1,6 @@
 import 'package:ai_model_manager/ai_model_manager.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -76,12 +78,12 @@ class _PromptPresetsSheet extends ConsumerWidget {
                   ),
                   const Spacer(),
                   TextButton.icon(
-                    icon: const Icon(Icons.tune, size: 16),
+                    icon: const Icon(Symbols.tune_rounded, size: 16),
                     label: Text(S.current.ai_quickPromptsManage),
                     onPressed: () {
                       Navigator.of(context).pop();
                       Navigator.of(context).push(
-                        MaterialPageRoute(
+                        InteractionPageRoute(
                           builder: (_) => const PromptPresetsPage(),
                         ),
                       );
@@ -235,7 +237,8 @@ class _PresetTile extends ConsumerWidget {
                   ? S.current.ai_quickPromptsUnpin
                   : S.current.ai_quickPromptsPin,
               icon: Icon(
-                preset.pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                Symbols.push_pin_rounded,
+                fill: preset.pinned ? 1 : 0,
                 size: 18,
                 color: preset.pinned
                     ? theme.colorScheme.primary
@@ -284,7 +287,8 @@ class _PresetTile extends ConsumerWidget {
             children: [
               ListTile(
                 leading: Icon(
-                  preset.pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                  Symbols.push_pin_rounded,
+                  fill: preset.pinned ? 1 : 0,
                 ),
                 title: Text(
                   preset.pinned
@@ -300,12 +304,12 @@ class _PresetTile extends ConsumerWidget {
               ),
               if (!preset.builtIn)
                 ListTile(
-                  leading: const Icon(Icons.edit_outlined),
+                  leading: const Icon(Symbols.edit_rounded),
                   title: Text(S.current.common_edit),
                   onTap: () {
                     Navigator.of(ctx).pop();
                     Navigator.of(context).push(
-                      MaterialPageRoute(
+                      InteractionPageRoute(
                         builder: (_) => PromptPresetEditPage(preset: preset),
                       ),
                     );
@@ -314,7 +318,7 @@ class _PresetTile extends ConsumerWidget {
               if (!preset.builtIn)
                 ListTile(
                   leading: Icon(
-                    Icons.delete_outline,
+                    Symbols.delete_rounded,
                     color: Theme.of(context).colorScheme.error,
                   ),
                   title: Text(
@@ -337,8 +341,8 @@ class _PresetTile extends ConsumerWidget {
                 ListTile(
                   leading: Icon(
                     preset.hidden
-                        ? Icons.visibility_outlined
-                        : Icons.visibility_off_outlined,
+                        ? Symbols.visibility_rounded
+                        : Symbols.visibility_off_rounded,
                   ),
                   title: Text(
                     preset.hidden

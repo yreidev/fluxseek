@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
@@ -152,12 +153,12 @@ class _SearchableAppBarState extends State<SearchableAppBar>
     return AppBar(
       leading: widget.isSearchMode
           ? IconButton(
-              icon: const Icon(Icons.arrow_back),
+              icon: const Icon(Symbols.arrow_back_rounded),
               onPressed: widget.onCloseSearch,
             )
           : (widget.onBackPressed != null
                 ? IconButton(
-                    icon: const Icon(Icons.arrow_back),
+                    icon: const Icon(Symbols.arrow_back_rounded),
                     onPressed: widget.onBackPressed,
                   )
                 : null),
@@ -193,7 +194,7 @@ class _SearchableAppBarState extends State<SearchableAppBar>
                     ),
                     suffixIcon: value.text.isNotEmpty
                         ? IconButton(
-                            icon: const Icon(Icons.close, size: 20),
+                            icon: const Icon(Symbols.close_rounded, size: 20),
                             onPressed: _handleClear,
                           )
                         : null,
@@ -208,7 +209,7 @@ class _SearchableAppBarState extends State<SearchableAppBar>
           ? [
               if (widget.showSubmitSearchButton)
                 IconButton(
-                  icon: const Icon(Icons.search),
+                  icon: const Icon(Symbols.search_rounded),
                   onPressed: () => _handleSubmit(_searchController.text),
                   tooltip:
                       widget.submitSearchTooltip ??
@@ -219,7 +220,7 @@ class _SearchableAppBarState extends State<SearchableAppBar>
             ]
           : [
               IconButton(
-                icon: const Icon(Icons.search),
+                icon: const Icon(Symbols.search_rounded),
                 onPressed: widget.onSearchPressed,
                 tooltip: context.l10n.common_search,
               ),
@@ -234,7 +235,7 @@ class _SearchableAppBarState extends State<SearchableAppBar>
     return Stack(
       children: [
         IconButton(
-          icon: const Icon(Icons.tune),
+          icon: const Icon(Symbols.tune_rounded),
           onPressed: widget.onFilterPressed,
           tooltip: context.l10n.common_filter,
         ),

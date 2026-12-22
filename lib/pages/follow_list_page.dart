@@ -1,3 +1,5 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/user.dart';
@@ -81,7 +83,7 @@ class _FollowListPageState extends ConsumerState<FollowListPage> {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.people_outline, size: 48, color: Colors.grey[400]),
+                  Icon(Symbols.group_rounded, size: 48, color: Colors.grey[400]),
                   const SizedBox(height: 8),
                   Text(
                     context.l10n.common_noData,
@@ -129,7 +131,7 @@ class _FollowListPageState extends ConsumerState<FollowListPage> {
                       onTap: () {
                         Navigator.push(
                           context,
-                          MaterialPageRoute(
+                          InteractionPageRoute(
                             builder: (_) => UserProfilePage(
                               username: user.username,
                               uid: user.id,

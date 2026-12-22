@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -361,7 +362,7 @@ class _LoginFormState extends State<LoginForm> {
                 decoration: InputDecoration(
                   labelText: l10n.authCf_usernameLabel,
                   hintText: l10n.authCf_usernameHint,
-                  prefixIcon: const Icon(Icons.person_outline_rounded),
+                  prefixIcon: const Icon(Symbols.person_rounded),
                   border: const OutlineInputBorder(),
                 ),
                 validator: (v) => validateLoginUsername(
@@ -380,7 +381,7 @@ class _LoginFormState extends State<LoginForm> {
                 decoration: InputDecoration(
                   labelText: l10n.authCf_passwordLabel,
                   hintText: l10n.authCf_passwordHint,
-                  prefixIcon: const Icon(Icons.lock_outline_rounded),
+                  prefixIcon: const Icon(Symbols.lock_rounded),
                   border: const OutlineInputBorder(),
                   suffixIcon: IconButton(
                     key: const ValueKey('native-login-toggle-password'),
@@ -389,8 +390,8 @@ class _LoginFormState extends State<LoginForm> {
                         : l10n.authCf_hidePassword,
                     icon: Icon(
                       _obscurePassword
-                          ? Icons.visibility_outlined
-                          : Icons.visibility_off_outlined,
+                          ? Symbols.visibility_rounded
+                          : Symbols.visibility_off_rounded,
                     ),
                     onPressed: _submitting
                         ? null
@@ -446,7 +447,7 @@ class _LoginFormState extends State<LoginForm> {
                 decoration: InputDecoration(
                   labelText: l10n.authCf_emailLabel,
                   hintText: l10n.authCf_emailHint,
-                  prefixIcon: const Icon(Icons.email_outlined),
+                  prefixIcon: const Icon(Symbols.email_rounded),
                   border: const OutlineInputBorder(),
                 ),
                 validator: (v) => validateEmail(
@@ -468,7 +469,7 @@ class _LoginFormState extends State<LoginForm> {
                       decoration: InputDecoration(
                         labelText: l10n.authCf_emailCodeLabel,
                         hintText: l10n.authCf_emailCodeHint,
-                        prefixIcon: const Icon(Icons.pin_outlined),
+                        prefixIcon: const Icon(Symbols.pin_rounded),
                         border: const OutlineInputBorder(),
                       ),
                       validator: (v) => validateEmailCode(

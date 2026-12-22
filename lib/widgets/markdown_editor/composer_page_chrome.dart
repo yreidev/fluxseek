@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
@@ -135,7 +136,7 @@ class ComposerDraftRestoreBanner extends StatelessWidget {
       child: Row(
         children: [
           Icon(
-            isLocalOnly ? Icons.phone_android_outlined : Icons.restore_rounded,
+            isLocalOnly ? Symbols.phone_android_rounded : Symbols.restore_rounded,
             size: 18,
             color: cs.onSecondaryContainer,
           ),

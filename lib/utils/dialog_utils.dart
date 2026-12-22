@@ -1,4 +1,15 @@
+import 'package:common_ui/common_ui.dart'
+    show
+        InteractionModalBottomSheetRoute,
+        InteractionPageRoute,
+        InterruptibleRoute,
+        PredictiveBackModalStyle,
+        RouteContentInteraction,
+        RouteInputGate,
+        wrapPredictiveBackForModalRoute;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:m3e_ui/m3e_ui.dart' show M3eFlags, M3eMotion;
 import 'package:material_ui/material_ui.dart';
 
 import '../providers/preferences_provider.dart';
@@ -21,15 +32,33 @@ Widget _buildAnimatedBlurBarrier({
   required Widget barrier,
   required Animation<double> animation,
   required ModalBlurScene scene,
+  ValueListenable<bool>? blurReady,
 }) {
-  return Stack(
-    fit: StackFit.expand,
-    children: [
-      IgnorePointer(
-        child: buildFixedSigmaBlurLayer(opacity: animation, scene: scene),
-      ),
-      barrier,
-    ],
+  Widget buildLayer(Animation<double> effectiveOpacity) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        IgnorePointer(
+          child: buildFixedSigmaBlurLayer(
+            opacity: effectiveOpacity,
+            scene: scene,
+          ),
+        ),
+        barrier,
+      ],
+    );
+  }
+
+  if (blurReady == null) {
+    return buildLayer(animation);
+  }
+
+  return ValueListenableBuilder<bool>(
+    valueListenable: blurReady,
+    builder: (context, ready, _) {
+      if (!ready) return barrier;
+      return buildLayer(animation);
+    },
   );
 }
 
@@ -75,24 +104,42 @@ Future<T?> _pushShortcutManagedRoute<T>({
   });
 }
 
+/// 推送受快捷键 surface 管理的路由。
+///
+/// 支持直接传入已有 [route]，或传入 [builder] 自动构造可中断的 [InteractionPageRoute]。
 Future<T?> pushAppRoute<T>({
   required BuildContext context,
-  required Route<T> route,
+  Route<T>? route,
+  WidgetBuilder? builder,
+  RouteSettings? routeSettings,
+  bool fullscreenDialog = false,
   bool useRootNavigator = true,
   ShortcutSurfaceConfig? shortcutSurface,
 }) {
+  assert(
+    (route != null) ^ (builder != null),
+    'pushAppRoute requires either route or builder, not both.',
+  );
+  final effectiveRoute =
+      route ??
+      InteractionPageRoute<T>(
+        builder: builder!,
+        settings: routeSettings,
+        fullscreenDialog: fullscreenDialog,
+      );
   final navigator = Navigator.of(context, rootNavigator: useRootNavigator);
   return _pushShortcutManagedRoute(
     context: context,
     navigator: navigator,
-    route: route,
+    route: effectiveRoute,
     shortcutSurface: shortcutSurface,
   );
 }
 
-/// 替代 [showDialog]，自动根据用户偏好与场景分档添加背景高斯模糊。
+/// 替代 [showDialog]，自动根据用户偏好与场景分档添加背景高斯模糊，
+/// 并接入可中断输入门控与 Android 预测式返回协调。
 ///
-/// 默认使用 [ModalBlurScene.dialog]（σ=25）。
+/// 默认使用 [ModalBlurScene.dialog]。
 Future<T?> showAppDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -103,8 +150,13 @@ Future<T?> showAppDialog<T>({
   RouteSettings? routeSettings,
   bool blur = true,
   ModalBlurScene blurScene = ModalBlurScene.dialog,
+  ValueChanged<double>? onBlurSigmaChanged,
+  ValueListenable<bool>? blurReady,
+  bool filterBackdrop = true,
   Duration transitionDuration = const Duration(milliseconds: 150),
+  Duration? reverseTransitionDuration,
   ShortcutSurfaceConfig? shortcutSurface,
+  VoidCallback? onDisposed,
 }) {
   final enableBlur = blur && _isBlurEnabled(context);
   final navigator = Navigator.of(context, rootNavigator: useRootNavigator);
@@ -126,10 +178,15 @@ Future<T?> showAppDialog<T>({
         barrierLabel ??
         MaterialLocalizations.of(context).modalBarrierDismissLabel,
     transitionDuration: transitionDuration,
+    reverseTransitionDuration: reverseTransitionDuration,
     transitionBuilder: _buildMaterialDialogTransitions,
     settings: routeSettings,
     enableBlur: enableBlur,
     blurScene: blurScene,
+    onBlurSigmaChanged: onBlurSigmaChanged,
+    blurReady: blurReady,
+    filterBackdrop: filterBackdrop,
+    onDisposed: onDisposed,
   );
 
   return _pushShortcutManagedRoute(
@@ -140,7 +197,8 @@ Future<T?> showAppDialog<T>({
   );
 }
 
-/// 替代 [showGeneralDialog]，自动根据用户偏好与场景分档添加背景高斯模糊。
+/// 替代 [showGeneralDialog]，自动根据用户偏好与场景分档添加背景高斯模糊，
+/// 并接入可中断输入门控与 Android 预测式返回协调。
 Future<T?> showAppGeneralDialog<T extends Object?>({
   required BuildContext context,
   required RoutePageBuilder pageBuilder,
@@ -148,12 +206,17 @@ Future<T?> showAppGeneralDialog<T extends Object?>({
   String? barrierLabel,
   Color? barrierColor,
   Duration transitionDuration = const Duration(milliseconds: 200),
+  Duration? reverseTransitionDuration,
   RouteTransitionsBuilder? transitionBuilder,
   bool useRootNavigator = true,
   RouteSettings? routeSettings,
   bool blur = true,
   ModalBlurScene blurScene = ModalBlurScene.dialog,
+  ValueChanged<double>? onBlurSigmaChanged,
+  ValueListenable<bool>? blurReady,
+  bool filterBackdrop = true,
   ShortcutSurfaceConfig? shortcutSurface,
+  VoidCallback? onDisposed,
 }) {
   final enableBlur = blur && _isBlurEnabled(context);
   final navigator = Navigator.of(context, rootNavigator: useRootNavigator);
@@ -167,10 +230,15 @@ Future<T?> showAppGeneralDialog<T extends Object?>({
             ? blurBarrierColorFor(Theme.of(context).brightness, blurScene)
             : const Color(0x80000000)),
     transitionDuration: transitionDuration,
+    reverseTransitionDuration: reverseTransitionDuration,
     transitionBuilder: transitionBuilder,
     settings: routeSettings,
     enableBlur: enableBlur,
     blurScene: blurScene,
+    onBlurSigmaChanged: onBlurSigmaChanged,
+    blurReady: blurReady,
+    filterBackdrop: filterBackdrop,
+    onDisposed: onDisposed,
   );
 
   return _pushShortcutManagedRoute(
@@ -181,22 +249,39 @@ Future<T?> showAppGeneralDialog<T extends Object?>({
   );
 }
 
-/// Material Design 标准对话框过渡动画
+/// Material Design / M3E 对话框过渡动画
 Widget _buildMaterialDialogTransitions(
   BuildContext context,
   Animation<double> animation,
   Animation<double> secondaryAnimation,
   Widget child,
 ) {
+  if (M3eFlags.of(context).enabled) {
+    final scale = animation.status == AnimationStatus.reverse
+        ? const AlwaysStoppedAnimation(1.0)
+        : Tween<double>(begin: 0.92, end: 1.0).animate(
+            CurvedAnimation(parent: animation, curve: _kDialogEnterCurve),
+          );
+    return FadeTransition(
+      opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+      child: ScaleTransition(scale: scale, child: child),
+    );
+  }
   return FadeTransition(
     opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
     child: child,
   );
 }
 
-/// 替代 [showModalBottomSheet]，自动根据用户偏好与场景分档添加背景高斯模糊。
+/// 对话框入场弹簧曲线: defaultSpatial (0.8/380) 在 250ms 窗口内的解析解。
+final Curve _kDialogEnterCurve = M3eMotion.defaultSpatial.curveFor(
+  const Duration(milliseconds: 250),
+);
+
+/// 替代 [showModalBottomSheet]，自动根据用户偏好与场景分档添加背景高斯模糊，
+/// 并基于 [InteractionModalBottomSheetRoute] 接入可中断路由与预测式返回协调。
 ///
-/// 默认使用 [ModalBlurScene.sheet]（σ=18）。
+/// 默认使用 [ModalBlurScene.sheet]。
 Future<T?> showAppBottomSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -211,14 +296,19 @@ Future<T?> showAppBottomSheet<T>({
   bool useRootNavigator = false,
   bool isDismissible = true,
   bool enableDrag = true,
+  bool respectPopScopeOnDrag = false,
   bool? showDragHandle,
   bool useSafeArea = false,
   RouteSettings? routeSettings,
   AnimationController? transitionAnimationController,
+  VoidCallback? onDisposed,
   Offset? anchorPoint,
   AnimationStyle? sheetAnimationStyle,
   bool blur = true,
   ModalBlurScene blurScene = ModalBlurScene.sheet,
+  ValueChanged<double>? onBlurSigmaChanged,
+  ValueListenable<bool>? blurReady,
+  bool filterBackdrop = true,
   ShortcutSurfaceConfig? shortcutSurface,
 }) {
   final enableBlur = blur && _isBlurEnabled(context);
@@ -244,6 +334,7 @@ Future<T?> showAppBottomSheet<T>({
             : Theme.of(context).bottomSheetTheme.modalBarrierColor),
     isDismissible: isDismissible,
     enableDrag: enableDrag,
+    respectPopScopeOnDrag: respectPopScopeOnDrag,
     showDragHandle: showDragHandle,
     backgroundColor: backgroundColor,
     elevation: elevation,
@@ -252,11 +343,15 @@ Future<T?> showAppBottomSheet<T>({
     constraints: constraints,
     settings: routeSettings,
     transitionAnimationController: transitionAnimationController,
+    onDisposed: onDisposed,
     anchorPoint: anchorPoint,
     useSafeArea: useSafeArea,
     sheetAnimationStyle: sheetAnimationStyle,
     enableBlur: enableBlur,
     blurScene: blurScene,
+    onBlurSigmaChanged: onBlurSigmaChanged,
+    blurReady: blurReady,
+    filterBackdrop: filterBackdrop,
   );
 
   return _pushShortcutManagedRoute(
@@ -267,10 +362,48 @@ Future<T?> showAppBottomSheet<T>({
   );
 }
 
-/// 支持场景分档动画模糊的 ModalBottomSheetRoute 子类
-class _BlurModalBottomSheetRoute<T> extends ModalBottomSheetRoute<T> {
+/// 将公共模糊动画进度同步给无法被 Flutter 背景取样的原生内容。
+mixin _ModalBlurSync<T> on ModalRoute<T> {
+  bool get enableBlur;
+  ValueChanged<double>? get onBlurSigmaChanged;
+  ModalBlurScene get blurScene;
+
+  void _syncBlur() => onBlurSigmaChanged?.call(
+    enableBlur
+        ? blurSigmaFor(blurScene) * (animation?.value ?? 0).clamp(0.0, 1.0)
+        : 0,
+  );
+
+  @override
+  void install() {
+    super.install();
+    if (onBlurSigmaChanged != null) {
+      animation?.addListener(_syncBlur);
+      _syncBlur();
+    }
+  }
+
+  @override
+  void dispose() {
+    animation?.removeListener(_syncBlur);
+    onBlurSigmaChanged?.call(0);
+    super.dispose();
+  }
+}
+
+/// 支持场景分档动画模糊与预测式返回的 InteractionModalBottomSheetRoute 子类
+class _BlurModalBottomSheetRoute<T> extends InteractionModalBottomSheetRoute<T>
+    with _ModalBlurSync<T> {
+  @override
   final bool enableBlur;
+  @override
   final ModalBlurScene blurScene;
+  @override
+  final ValueChanged<double>? onBlurSigmaChanged;
+  final ValueListenable<bool>? blurReady;
+  final bool filterBackdrop;
+  final VoidCallback? onDisposed;
+  final bool respectPopScopeOnDrag;
   VoidCallback? _releaseSuspension;
 
   _BlurModalBottomSheetRoute({
@@ -294,6 +427,11 @@ class _BlurModalBottomSheetRoute<T> extends ModalBottomSheetRoute<T> {
     super.sheetAnimationStyle,
     this.enableBlur = false,
     this.blurScene = ModalBlurScene.sheet,
+    this.onBlurSigmaChanged,
+    this.blurReady,
+    this.filterBackdrop = true,
+    this.onDisposed,
+    this.respectPopScopeOnDrag = false,
   });
 
   @override
@@ -305,34 +443,59 @@ class _BlurModalBottomSheetRoute<T> extends ModalBottomSheetRoute<T> {
   }
 
   @override
+  bool didPop(T? result) {
+    if (respectPopScopeOnDrag &&
+        controller?.status == AnimationStatus.reverse &&
+        popDisposition == RoutePopDisposition.doNotPop) {
+      controller?.forward();
+      Future.microtask(() {
+        if (isCurrent) onPopInvokedWithResult(false, result);
+      });
+      return false;
+    }
+    return super.didPop(result);
+  }
+
+  @override
   void dispose() {
     _releaseSuspension?.call();
     _releaseSuspension = null;
+    onDisposed?.call();
     super.dispose();
   }
 
   @override
   Widget buildModalBarrier() {
     final barrier = super.buildModalBarrier();
-    if (!enableBlur) return barrier;
+    if (!enableBlur || !filterBackdrop) return barrier;
     return _buildAnimatedBlurBarrier(
       barrier: barrier,
       animation: animation!,
       scene: blurScene,
+      blurReady: blurReady,
     );
   }
 }
 
-/// 支持场景分档动画模糊的 RawDialogRoute 替代
-class _BlurRawDialogRoute<T> extends PopupRoute<T> {
+/// 支持场景分档动画模糊、可中断输入与预测式返回的 RawDialogRoute 替代
+class _BlurRawDialogRoute<T> extends PopupRoute<T>
+    with _ModalBlurSync<T>, InterruptibleRoute<T> {
   final RoutePageBuilder pageBuilder;
   final bool _barrierDismissible;
   final String? _barrierLabel;
   final Color _barrierColor;
   final Duration _transitionDuration;
+  final Duration? _reverseTransitionDuration;
   final RouteTransitionsBuilder? _transitionBuilder;
+  @override
   final bool enableBlur;
+  @override
   final ModalBlurScene blurScene;
+  @override
+  final ValueChanged<double>? onBlurSigmaChanged;
+  final ValueListenable<bool>? blurReady;
+  final bool filterBackdrop;
+  final VoidCallback? onDisposed;
   VoidCallback? _releaseSuspension;
 
   _BlurRawDialogRoute({
@@ -341,10 +504,15 @@ class _BlurRawDialogRoute<T> extends PopupRoute<T> {
     this._barrierLabel,
     required this._barrierColor,
     required this._transitionDuration,
+    this._reverseTransitionDuration,
     this._transitionBuilder,
     super.settings,
     this.enableBlur = false,
     this.blurScene = ModalBlurScene.dialog,
+    this.onBlurSigmaChanged,
+    this.blurReady,
+    this.filterBackdrop = true,
+    this.onDisposed,
   });
 
   @override
@@ -359,11 +527,15 @@ class _BlurRawDialogRoute<T> extends PopupRoute<T> {
   void dispose() {
     _releaseSuspension?.call();
     _releaseSuspension = null;
+    onDisposed?.call();
     super.dispose();
   }
 
   @override
   bool get barrierDismissible => _barrierDismissible;
+
+  @override
+  bool get popGestureEnabled => _barrierDismissible && super.popGestureEnabled;
 
   @override
   String? get barrierLabel => _barrierLabel;
@@ -373,6 +545,10 @@ class _BlurRawDialogRoute<T> extends PopupRoute<T> {
 
   @override
   Duration get transitionDuration => _transitionDuration;
+
+  @override
+  Duration get reverseTransitionDuration =>
+      _reverseTransitionDuration ?? _transitionDuration;
 
   @override
   Widget buildPage(
@@ -390,23 +566,34 @@ class _BlurRawDialogRoute<T> extends PopupRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    if (_transitionBuilder != null) {
-      return _transitionBuilder(context, animation, secondaryAnimation, child);
-    }
-    return FadeTransition(
-      opacity: CurvedAnimation(parent: animation, curve: Curves.linear),
-      child: child,
+    final content = RouteContentInteraction(route: this, child: child);
+    return wrapPredictiveBackForModalRoute(
+      route: this,
+      style: PredictiveBackModalStyle.dialog,
+      child: RouteInputGate(
+        route: this,
+        child: _transitionBuilder != null
+            ? _transitionBuilder(context, animation, secondaryAnimation, content)
+            : FadeTransition(
+                opacity: CurvedAnimation(
+                  parent: animation,
+                  curve: Curves.linear,
+                ),
+                child: content,
+              ),
+      ),
     );
   }
 
   @override
   Widget buildModalBarrier() {
     final barrier = super.buildModalBarrier();
-    if (!enableBlur) return barrier;
+    if (!enableBlur || !filterBackdrop) return barrier;
     return _buildAnimatedBlurBarrier(
       barrier: barrier,
       animation: animation!,
       scene: blurScene,
+      blurReady: blurReady,
     );
   }
 }

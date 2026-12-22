@@ -1,3 +1,5 @@
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/search_filter.dart';
@@ -57,7 +59,7 @@ class _MyTopicsPageState extends ConsumerState<MyTopicsPage> {
   void _onItemTap(Topic topic) {
     Navigator.push(
       context,
-      MaterialPageRoute(
+      InteractionPageRoute(
         builder: (_) => TopicDetailPage(
           topicId: topic.id,
           scrollToPostNumber: topic.lastReadPostNumber,
@@ -131,7 +133,7 @@ class _MyTopicsPageState extends ConsumerState<MyTopicsPage> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   const Icon(
-                    Icons.article_outlined,
+                    Symbols.article_rounded,
                     size: 64,
                     color: Colors.grey,
                   ),
@@ -173,7 +175,7 @@ class _MyTopicsPageState extends ConsumerState<MyTopicsPage> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              Icons.refresh,
+                              Symbols.refresh_rounded,
                               size: 16,
                               color: Theme.of(context).colorScheme.primary,
                             ),

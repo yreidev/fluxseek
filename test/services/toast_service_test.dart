@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluxseek/services/toast_service.dart';
 import 'package:material_ui/material_ui.dart';
@@ -68,7 +69,7 @@ void main() {
       expect(handle.isCompleted, isTrue);
       expect(find.text('bundle.apk 下载完成'), findsOneWidget);
       expect(find.text('42%'), findsNothing);
-      expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
+      expect(find.byIcon(Symbols.check_circle_rounded), findsOneWidget);
 
       await tester.pump(ToastService.downloadCompleteSuccessDuration);
       await tester.pumpAndSettle();

@@ -1,5 +1,9 @@
 import 'dart:async';
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart'
+    show GlassRecipe, GlassSurfaceFrame, UiShapesContext;
+import 'package:m3e_ui/m3e_ui.dart' show M3eCircularProgress;
 import 'package:material_ui/material_ui.dart';
 
 import 'local_notification_service.dart';
@@ -121,7 +125,8 @@ class DownloadToastHandle {
 /// - **双槽并行**：下载进度 Toast 与普通 Toast 各自独立槽位，互不吞掉；
 /// - **原位变身**：[DownloadToastHandle.complete] 直接在原胶囊上切换颜色/图标；
 /// - **重复防抖脉冲**：短时间内重复弹出相同消息/类型时原地 [pulse] 缩放并刷新计时，避免闪动；
-/// - **错误 5s 驻留**：[ToastType.error] 默认停留 5 秒，信息与成功停留 3 秒。
+/// - **错误 5s 驻留**：[ToastType.error] 默认停留 5 秒，信息与成功停留 3 秒；
+/// - **柔光玻璃材质**：通过 [GlassSurfaceFrame]（[GlassRecipe.menu]）统一跟随玻璃开关与高对比度回退。
 class ToastService {
   static const Duration defaultSuccessDuration = Duration(seconds: 3);
   static const Duration defaultInfoDuration = Duration(seconds: 3);
@@ -130,7 +135,7 @@ class ToastService {
     milliseconds: 2500,
   );
   static const Duration duplicateDebounceWindow = Duration(seconds: 2);
-  static const double _stackedNormalOffset = 62.0;
+  static const double _stackedNormalOffset = 68.0;
 
   static OverlayEntry? _normalEntry;
   static Timer? _dismissTimer;
@@ -345,6 +350,46 @@ class ToastService {
   }
 }
 
+/// 柔光玻璃 Toast 胶囊外壳（统一菜单级玻璃配方、投影与高对比度实色回退）。
+class _GlassToastShell extends StatelessWidget {
+  const _GlassToastShell({required this.child});
+
+  static const double _radius = 28.0;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: DecoratedBox(
+          decoration: ShapeDecoration(
+            shape: RoundedSuperellipseBorder(
+              borderRadius: context.shapes.borderRadius(_radius),
+            ),
+            shadows: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.10),
+                blurRadius: 24,
+                spreadRadius: -6,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
+          child: GlassSurfaceFrame(
+            radius: _radius,
+            recipe: GlassRecipe.menu,
+            child: Material(type: MaterialType.transparency, child: child),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 普通 Toast 内容组件
 class _ToastWidget extends StatefulWidget {
   final String message;
@@ -464,12 +509,23 @@ class _ToastWidgetState extends State<_ToastWidget>
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final mediaQuery = MediaQuery.of(context);
-    final isDark = theme.brightness == Brightness.dark;
 
-    final (icon, iconColor) = switch (widget.type) {
-      ToastType.success => (Icons.check_circle_rounded, const Color(0xFF10B981)),
-      ToastType.error => (Icons.error_rounded, colorScheme.error),
-      ToastType.info => (Icons.info_rounded, colorScheme.primary),
+    final (icon, badgeBg, badgeFg) = switch (widget.type) {
+      ToastType.success => (
+        Symbols.check_circle_rounded,
+        colorScheme.primaryContainer,
+        colorScheme.onPrimaryContainer,
+      ),
+      ToastType.error => (
+        Symbols.error_rounded,
+        colorScheme.errorContainer,
+        colorScheme.onErrorContainer,
+      ),
+      ToastType.info => (
+        Symbols.info_rounded,
+        colorScheme.secondaryContainer,
+        colorScheme.onSecondaryContainer,
+      ),
     };
 
     return ValueListenableBuilder<bool>(
@@ -477,7 +533,7 @@ class _ToastWidgetState extends State<_ToastWidget>
       builder: (context, stacked, child) {
         final top =
             mediaQuery.padding.top +
-            16 +
+            12 +
             (stacked ? widget.stackedOffset : 0.0);
         return AnimatedPositioned(
           duration: const Duration(milliseconds: 220),
@@ -508,100 +564,80 @@ class _ToastWidgetState extends State<_ToastWidget>
                     child: GestureDetector(
                       onVerticalDragUpdate: _onVerticalDragUpdate,
                       onVerticalDragEnd: _onVerticalDragEnd,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: colorScheme.inverseSurface,
-                          borderRadius: BorderRadius.circular(100),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(
-                                alpha: isDark ? 0.3 : 0.08,
-                              ),
-                              blurRadius: 20,
-                              offset: const Offset(0, 8),
-                            ),
-                            BoxShadow(
-                              color: iconColor.withValues(
-                                alpha: isDark ? 0.25 : 0.15,
-                              ),
-                              blurRadius: 24,
-                              spreadRadius: -2,
-                              offset: const Offset(0, 8),
-                            ),
-                          ],
-                        ),
-                        padding: const EdgeInsets.fromLTRB(10, 10, 20, 10),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(6),
-                              decoration: BoxDecoration(
-                                color: iconColor.withValues(alpha: 0.15),
-                                shape: BoxShape.circle,
-                              ),
-                              child: widget.type == ToastType.success
-                                  ? SizedBox(
-                                      width: 22,
-                                      height: 22,
-                                      child: _AnimatedCheckmark(
-                                        progress: _iconAnimation,
-                                        color: iconColor,
-                                      ),
-                                    )
-                                  : Icon(icon, color: iconColor, size: 22),
-                            ),
-                            const SizedBox(width: 12),
-                            Flexible(
-                              child: Text(
-                                widget.message,
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: colorScheme.onInverseSurface,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: 0.2,
-                                ),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            if (widget.actionLabel != null) ...[
-                              const SizedBox(width: 12),
+                      child: _GlassToastShell(
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            8,
+                            8,
+                            widget.actionLabel != null ? 8 : 20,
+                            8,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
                               Container(
-                                width: 1,
-                                height: 16,
-                                color: colorScheme.onInverseSurface.withValues(
-                                  alpha: 0.2,
+                                width: 36,
+                                height: 36,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: badgeBg,
+                                  shape: BoxShape.circle,
                                 ),
-                                margin: const EdgeInsets.symmetric(
-                                  horizontal: 4,
-                                ),
+                                child: widget.type == ToastType.success
+                                    ? SizedBox(
+                                        width: 22,
+                                        height: 22,
+                                        child: _AnimatedCheckmark(
+                                          progress: _iconAnimation,
+                                          color: badgeFg,
+                                        ),
+                                      )
+                                    : Icon(icon, color: badgeFg, size: 22),
                               ),
-                              TextButton(
-                                onPressed: () {
-                                  widget.onAction?.call();
-                                  widget.onDismiss();
-                                },
-                                style: TextButton.styleFrom(
-                                  foregroundColor: iconColor,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                  ),
-                                  minimumSize: const Size(0, 32),
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(100),
-                                  ),
-                                ),
+                              const SizedBox(width: 12),
+                              Flexible(
                                 child: Text(
-                                  widget.actionLabel!,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
+                                  widget.message,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    color: colorScheme.onSurface,
+                                    fontWeight: FontWeight.w500,
+                                    letterSpacing: 0.1,
                                   ),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ),
+                              if (widget.actionLabel != null) ...[
+                                const SizedBox(width: 12),
+                                TextButton(
+                                  onPressed: () {
+                                    widget.onAction?.call();
+                                    widget.onDismiss();
+                                  },
+                                  style: TextButton.styleFrom(
+                                    backgroundColor: badgeBg,
+                                    foregroundColor: badgeFg,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                    ),
+                                    minimumSize: const Size(0, 36),
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    shape: RoundedSuperellipseBorder(
+                                      borderRadius: BorderRadius.all(
+                                        context.shapes.radius(9999),
+                                      ),
+                                    ),
+                                    textStyle: theme.textTheme.labelLarge
+                                        ?.copyWith(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                  ),
+                                  child: Text(widget.actionLabel!),
+                                ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
                       ),
                     ),
@@ -684,10 +720,9 @@ class _DownloadToastWidgetState extends State<_DownloadToastWidget>
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final mediaQuery = MediaQuery.of(context);
-    final isDark = theme.brightness == Brightness.dark;
 
     return Positioned(
-      top: mediaQuery.padding.top + 16,
+      top: mediaQuery.padding.top + 12,
       left: 16,
       right: 16,
       child: SafeArea(
@@ -711,141 +746,143 @@ class _DownloadToastWidgetState extends State<_DownloadToastWidget>
                     child: ValueListenableBuilder<DownloadToastPhase>(
                       valueListenable: widget.phase,
                       builder: (context, phase, _) {
-                        final accentColor = switch (phase) {
-                          DownloadToastPhase.downloading => Colors.blue,
-                          DownloadToastPhase.success => const Color(0xFF10B981),
-                          DownloadToastPhase.error => colorScheme.error,
+                        final (badgeBg, badgeFg) = switch (phase) {
+                          DownloadToastPhase.downloading => (
+                            colorScheme.tertiaryContainer,
+                            colorScheme.onTertiaryContainer,
+                          ),
+                          DownloadToastPhase.success => (
+                            colorScheme.primaryContainer,
+                            colorScheme.onPrimaryContainer,
+                          ),
+                          DownloadToastPhase.error => (
+                            colorScheme.errorContainer,
+                            colorScheme.onErrorContainer,
+                          ),
                         };
 
-                        return AnimatedContainer(
-                          duration: const Duration(milliseconds: 280),
-                          curve: Curves.easeOutCubic,
-                          decoration: BoxDecoration(
-                            color: colorScheme.inverseSurface,
-                            borderRadius: BorderRadius.circular(100),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(
-                                  alpha: isDark ? 0.3 : 0.08,
-                                ),
-                                blurRadius: 20,
-                                offset: const Offset(0, 8),
-                              ),
-                              BoxShadow(
-                                color: accentColor.withValues(
-                                  alpha: isDark ? 0.25 : 0.15,
-                                ),
-                                blurRadius: 24,
-                                spreadRadius: -2,
-                                offset: const Offset(0, 8),
-                              ),
-                            ],
-                          ),
-                          padding: const EdgeInsets.fromLTRB(10, 10, 20, 10),
-                          child: ValueListenableBuilder<double>(
-                            valueListenable: widget.progress,
-                            builder: (context, progress, _) {
-                              final showPercent =
-                                  phase == DownloadToastPhase.downloading &&
-                                  progress >= 0;
-                              final percentage = showPercent
-                                  ? '${(progress * 100).toInt()}%'
-                                  : '';
+                        return _GlassToastShell(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(8, 8, 20, 8),
+                            child: ValueListenableBuilder<double>(
+                              valueListenable: widget.progress,
+                              builder: (context, progress, _) {
+                                final showPercent =
+                                    phase == DownloadToastPhase.downloading &&
+                                    progress >= 0;
+                                final percentage = showPercent
+                                    ? '${(progress * 100).toInt()}%'
+                                    : '';
 
-                              final Widget leading = switch (phase) {
-                                DownloadToastPhase.downloading => SizedBox(
-                                  key: const ValueKey('dl-progress'),
-                                  width: 22,
-                                  height: 22,
-                                  child: CircularProgressIndicator(
-                                    value: progress >= 0 ? progress : null,
-                                    strokeWidth: 2.5,
-                                    color: accentColor,
-                                  ),
-                                ),
-                                DownloadToastPhase.success => Icon(
-                                  Icons.check_circle_rounded,
-                                  key: const ValueKey('dl-success'),
-                                  color: accentColor,
-                                  size: 22,
-                                ),
-                                DownloadToastPhase.error => Icon(
-                                  Icons.error_rounded,
-                                  key: const ValueKey('dl-error'),
-                                  color: accentColor,
-                                  size: 22,
-                                ),
-                              };
-
-                              return Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  AnimatedContainer(
-                                    duration: const Duration(milliseconds: 280),
-                                    padding: const EdgeInsets.all(6),
-                                    decoration: BoxDecoration(
-                                      color: accentColor.withValues(
-                                        alpha: 0.15,
+                                final Widget leading = switch (phase) {
+                                  DownloadToastPhase.downloading => Stack(
+                                    key: const ValueKey('dl-progress'),
+                                    alignment: Alignment.center,
+                                    children: [
+                                      M3eCircularProgress(
+                                        value: progress >= 0 ? progress : null,
+                                        size: 28,
+                                        strokeWidth: 2.5,
+                                        color: badgeFg,
                                       ),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: AnimatedSwitcher(
+                                      Icon(
+                                        Symbols.arrow_downward_rounded,
+                                        size: 14,
+                                        color: badgeFg,
+                                      ),
+                                    ],
+                                  ),
+                                  DownloadToastPhase.success => Icon(
+                                    Symbols.check_circle_rounded,
+                                    key: const ValueKey('dl-success'),
+                                    color: badgeFg,
+                                    size: 22,
+                                  ),
+                                  DownloadToastPhase.error => Icon(
+                                    Symbols.error_rounded,
+                                    key: const ValueKey('dl-error'),
+                                    color: badgeFg,
+                                    size: 22,
+                                  ),
+                                };
+
+                                return Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    AnimatedContainer(
                                       duration: const Duration(
-                                        milliseconds: 220,
+                                        milliseconds: 280,
                                       ),
-                                      transitionBuilder: (child, anim) =>
-                                          ScaleTransition(
-                                            scale: anim,
-                                            child: FadeTransition(
-                                              opacity: anim,
-                                              child: child,
-                                            ),
-                                          ),
-                                      child: leading,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Flexible(
-                                    child: ValueListenableBuilder<String>(
-                                      valueListenable: widget.fileName,
-                                      builder: (context, name, _) =>
-                                          AnimatedSwitcher(
-                                            duration: const Duration(
-                                              milliseconds: 200,
-                                            ),
-                                            child: Text(
-                                              name,
-                                              key: ValueKey(
-                                                '${phase.name}-$name',
+                                      width: 36,
+                                      height: 36,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: badgeBg,
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: AnimatedSwitcher(
+                                        duration: const Duration(
+                                          milliseconds: 220,
+                                        ),
+                                        transitionBuilder: (child, anim) =>
+                                            ScaleTransition(
+                                              scale: anim,
+                                              child: FadeTransition(
+                                                opacity: anim,
+                                                child: child,
                                               ),
-                                              style: theme.textTheme.bodyMedium
-                                                  ?.copyWith(
-                                                    color: colorScheme
-                                                        .onInverseSurface,
-                                                    fontWeight: FontWeight.w600,
-                                                    letterSpacing: 0.2,
-                                                  ),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
                                             ),
-                                          ),
+                                        child: leading,
+                                      ),
                                     ),
-                                  ),
-                                  if (percentage.isNotEmpty) ...[
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      percentage,
-                                      style: theme.textTheme.bodySmall
-                                          ?.copyWith(
-                                            color: colorScheme.onInverseSurface
-                                                .withValues(alpha: 0.7),
-                                            fontWeight: FontWeight.w600,
-                                          ),
+                                    const SizedBox(width: 12),
+                                    Flexible(
+                                      child: ValueListenableBuilder<String>(
+                                        valueListenable: widget.fileName,
+                                        builder: (context, name, _) =>
+                                            AnimatedSwitcher(
+                                              duration: const Duration(
+                                                milliseconds: 200,
+                                              ),
+                                              child: Text(
+                                                name,
+                                                key: ValueKey(
+                                                  '${phase.name}-$name',
+                                                ),
+                                                style: theme
+                                                    .textTheme
+                                                    .bodyMedium
+                                                    ?.copyWith(
+                                                      color:
+                                                          colorScheme.onSurface,
+                                                      fontWeight:
+                                                          FontWeight.w500,
+                                                      letterSpacing: 0.1,
+                                                    ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                      ),
                                     ),
+                                    if (percentage.isNotEmpty) ...[
+                                      const SizedBox(width: 10),
+                                      Text(
+                                        percentage,
+                                        style: theme.textTheme.labelMedium
+                                            ?.copyWith(
+                                              color:
+                                                  colorScheme.onSurfaceVariant,
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                      ),
+                                    ],
                                   ],
-                                ],
-                              );
-                            },
+                                );
+                              },
+                            ),
                           ),
                         );
                       },
@@ -892,15 +929,15 @@ class _CheckmarkPainter extends CustomPainter {
 
     final paint = Paint()
       ..color = color
-      ..strokeWidth = 3.0
+      ..strokeWidth = 2.6
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
     final path = Path();
-    final start = Offset(size.width * 0.28, size.height * 0.52);
-    final mid = Offset(size.width * 0.45, size.height * 0.70);
-    final end = Offset(size.width * 0.72, size.height * 0.35);
+    final start = Offset(size.width * 0.24, size.height * 0.52);
+    final mid = Offset(size.width * 0.43, size.height * 0.71);
+    final end = Offset(size.width * 0.77, size.height * 0.33);
 
     final pathLength1 = (mid - start).distance;
     final pathLength2 = (end - mid).distance;

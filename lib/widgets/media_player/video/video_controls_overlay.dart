@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -177,7 +178,7 @@ class _VideoControlsOverlayState extends State<VideoControlsOverlay> {
         children: [
           if (hasLeading)
             IconButton(
-              icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+              icon: const Icon(Symbols.arrow_back_rounded, color: Colors.white),
               tooltip: context.l10n.videoPlayer_exitFullscreen,
               onPressed: () {
                 widget.onInteraction();
@@ -227,8 +228,8 @@ class _VideoControlsOverlayState extends State<VideoControlsOverlay> {
             padding: const EdgeInsets.all(10),
             child: Icon(
               session.isPlaying
-                  ? Icons.pause_rounded
-                  : Icons.play_arrow_rounded,
+                  ? Symbols.pause_rounded
+                  : Symbols.play_arrow_rounded,
               color: Colors.white,
               size: widget.isFullscreen ? 44 : 32,
             ),
@@ -287,8 +288,8 @@ class _VideoControlsOverlayState extends State<VideoControlsOverlay> {
                     : l10n.videoPlayer_play,
                 icon: Icon(
                   session.isPlaying
-                      ? Icons.pause_rounded
-                      : Icons.play_arrow_rounded,
+                      ? Symbols.pause_rounded
+                      : Symbols.play_arrow_rounded,
                 ),
                 onPressed: () {
                   widget.onInteraction();
@@ -345,10 +346,10 @@ class _VideoControlsOverlayState extends State<VideoControlsOverlay> {
                       : l10n.videoPlayer_mute,
                   icon: Icon(
                     session.isMuted
-                        ? Icons.volume_off_rounded
+                        ? Symbols.volume_off_rounded
                         : session.volume < 0.5
-                        ? Icons.volume_down_rounded
-                        : Icons.volume_up_rounded,
+                        ? Symbols.volume_down_rounded
+                        : Symbols.volume_up_rounded,
                   ),
                   onPressed: () {
                     widget.onInteraction();
@@ -372,7 +373,7 @@ class _VideoControlsOverlayState extends State<VideoControlsOverlay> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             if ((session.playbackSpeed - speed).abs() < 0.01)
-                              const Icon(Icons.check_rounded, size: 16)
+                              const Icon(Symbols.check_rounded, size: 16)
                             else
                               const SizedBox(width: 16),
                             const SizedBox(width: 6),
@@ -407,8 +408,8 @@ class _VideoControlsOverlayState extends State<VideoControlsOverlay> {
                     : l10n.videoPlayer_fullscreen,
                 icon: Icon(
                   widget.isFullscreen
-                      ? Icons.fullscreen_exit_rounded
-                      : Icons.fullscreen_rounded,
+                      ? Symbols.fullscreen_exit_rounded
+                      : Symbols.fullscreen_rounded,
                 ),
                 onPressed: () {
                   widget.onInteraction();
@@ -426,12 +427,12 @@ class _VideoControlsOverlayState extends State<VideoControlsOverlay> {
     final icon = switch (feedback.kind) {
       VideoHudKind.volume =>
         (feedback.progress ?? 1.0) <= 0.001
-            ? Icons.volume_off_rounded
-            : Icons.volume_up_rounded,
-      VideoHudKind.brightness => Icons.brightness_6_rounded,
-      VideoHudKind.seek => Icons.fast_forward_rounded,
-      VideoHudKind.speed2x => Icons.speed_rounded,
-      VideoHudKind.resume => Icons.history_rounded,
+            ? Symbols.volume_off_rounded
+            : Symbols.volume_up_rounded,
+      VideoHudKind.brightness => Symbols.brightness_6_rounded,
+      VideoHudKind.seek => Symbols.fast_forward_rounded,
+      VideoHudKind.speed2x => Symbols.speed_rounded,
+      VideoHudKind.resume => Symbols.history_rounded,
     };
 
     final alignment = switch (feedback.kind) {

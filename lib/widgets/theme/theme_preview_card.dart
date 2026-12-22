@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
@@ -225,7 +226,7 @@ class ThemePreviewCard extends StatelessWidget {
                       visualDensity: VisualDensity.compact,
                       iconSize: 18,
                       onPressed: onDuplicate,
-                      icon: const Icon(Icons.copy_outlined),
+                      icon: const Icon(Symbols.content_copy_rounded),
                     ),
                   if (onEdit != null)
                     IconButton(
@@ -233,7 +234,7 @@ class ThemePreviewCard extends StatelessWidget {
                       visualDensity: VisualDensity.compact,
                       iconSize: 18,
                       onPressed: onEdit,
-                      icon: const Icon(Icons.edit_outlined),
+                      icon: const Icon(Symbols.edit_rounded),
                     ),
                   if (onExport != null)
                     IconButton(
@@ -241,7 +242,7 @@ class ThemePreviewCard extends StatelessWidget {
                       visualDensity: VisualDensity.compact,
                       iconSize: 18,
                       onPressed: onExport,
-                      icon: const Icon(Icons.code_rounded),
+                      icon: const Icon(Symbols.code_rounded),
                     ),
                   if (onDelete != null)
                     IconButton(
@@ -249,7 +250,7 @@ class ThemePreviewCard extends StatelessWidget {
                       visualDensity: VisualDensity.compact,
                       iconSize: 18,
                       onPressed: onDelete,
-                      icon: const Icon(Icons.delete_outline),
+                      icon: const Icon(Symbols.delete_rounded),
                     ),
                 ],
               ),

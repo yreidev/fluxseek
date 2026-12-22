@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'callout_config.dart';
 
@@ -94,7 +95,7 @@ class _FoldableCalloutState extends State<FoldableCallout>
                   RotationTransition(
                     turns: _iconTurns,
                     child: Icon(
-                      Icons.expand_more,
+                      Symbols.expand_more_rounded,
                       size: 18,
                       color: widget.config.color.withValues(alpha: 0.7),
                     ),

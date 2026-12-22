@@ -1,3 +1,5 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -55,7 +57,7 @@ class _TopicSearchViewState extends ConsumerState<TopicSearchView> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.search, size: 64, color: cs.outline),
+            Icon(Symbols.search_rounded, size: 64, color: cs.outline),
             const SizedBox(height: 16),
             Text(
               context.l10n.search_topicSearchHint,
@@ -79,7 +81,7 @@ class _TopicSearchViewState extends ConsumerState<TopicSearchView> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.error_outline, size: 48, color: cs.error),
+            Icon(Symbols.error_rounded, size: 48, color: cs.error),
             const SizedBox(height: 16),
             Text(context.l10n.search_error, style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),
@@ -101,7 +103,7 @@ class _TopicSearchViewState extends ConsumerState<TopicSearchView> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.search_off, size: 64, color: cs.outline),
+            Icon(Symbols.search_off_rounded, size: 64, color: cs.outline),
             const SizedBox(height: 16),
             Text(
               context.l10n.search_noResults,
@@ -196,7 +198,7 @@ class _TopicSearchViewState extends ConsumerState<TopicSearchView> {
                         if (topic != null) {
                           Navigator.push(
                             context,
-                            MaterialPageRoute(
+                            InteractionPageRoute(
                               builder: (_) => TopicDetailPage(
                                 topicId: topic.id,
                                 scrollToPostNumber: post.postNumber,
@@ -225,7 +227,7 @@ class _TopicSearchViewState extends ConsumerState<TopicSearchView> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                Icons.subdirectory_arrow_right_rounded,
+                                Symbols.subdirectory_arrow_right_rounded,
                                 size: 12,
                                 color: cs.onPrimaryContainer,
                               ),

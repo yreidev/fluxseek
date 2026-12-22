@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../models/topic.dart';
@@ -242,7 +243,7 @@ Widget _buildSafeDefault({
       ),
       child: Row(
         children: [
-          Icon(Icons.link, color: theme.colorScheme.onSurfaceVariant),
+          Icon(Symbols.link_rounded, color: theme.colorScheme.onSurfaceVariant),
           const SizedBox(width: 8),
           Expanded(
             child: Text(

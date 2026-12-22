@@ -1,22 +1,23 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'font_awesome_name_mapping.dart';
 
 class FontAwesomeHelper {
   static const Map<String, IconData> _nodeSeekIconAliases = {
-    'tea': Icons.local_cafe_rounded,
-    'formula': Icons.functions_rounded,
-    'receiver': Icons.settings_input_antenna_rounded,
-    'dashboard-one': Icons.dashboard_outlined,
-    'dollar': Icons.attach_money_rounded,
-    'car': Icons.directions_car_rounded,
-    'hold-interface': Icons.campaign_outlined,
-    'oval-love-two': Icons.favorite_border_rounded,
-    'terminal': Icons.terminal_rounded,
-    'pic-one': Icons.image_outlined,
-    'face-recognition': Icons.center_focus_weak_rounded,
-    'open-one': Icons.lock_open_rounded,
-    'texture': Icons.texture_rounded,
-    'experiment': Icons.science_outlined,
+    'tea': Symbols.local_cafe_rounded,
+    'formula': Symbols.functions_rounded,
+    'receiver': Symbols.settings_input_antenna_rounded,
+    'dashboard-one': Symbols.dashboard_rounded,
+    'dollar': Symbols.attach_money_rounded,
+    'car': Symbols.directions_car_rounded,
+    'hold-interface': Symbols.campaign_rounded,
+    'oval-love-two': Symbols.favorite_rounded,
+    'terminal': Symbols.terminal_rounded,
+    'pic-one': Symbols.image_rounded,
+    'face-recognition': Symbols.center_focus_weak_rounded,
+    'open-one': Symbols.lock_open_rounded,
+    'texture': Symbols.texture_rounded,
+    'experiment': Symbols.science_rounded,
   };
 
   static IconData? getIcon(String? name) {

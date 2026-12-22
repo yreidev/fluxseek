@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'dart:convert';
 
 import 'package:cross_file/cross_file.dart';
@@ -87,7 +88,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
             onPressed: () => Navigator.pop(ctx, false),
             child: Row(
               children: [
-                const Icon(Icons.bolt_rounded, size: 20),
+                const Icon(Symbols.bolt_rounded, size: 20),
                 const SizedBox(width: 12),
                 Text(ctx.l10n.settingsExportUx_logScopeSession),
               ],
@@ -97,7 +98,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
             onPressed: () => Navigator.pop(ctx, true),
             child: Row(
               children: [
-                const Icon(Icons.history_rounded, size: 20),
+                const Icon(Symbols.history_rounded, size: 20),
                 const SizedBox(width: 12),
                 Text(ctx.l10n.settingsExportUx_logScopeAll),
               ],
@@ -180,29 +181,29 @@ class _AppLogsPageState extends State<AppLogsPage> {
     final type = entry['type']?.toString() ?? 'general';
 
     if (type == 'request') {
-      return (Icons.http, Colors.blue);
+      return (Symbols.http_rounded, Colors.blue);
     }
 
     if (type == 'lifecycle') {
       final event = entry['event']?.toString() ?? '';
       return switch (event) {
-        'app_start' => (Icons.rocket_launch_outlined, Colors.teal),
-        'login' => (Icons.login, Colors.green),
-        'logout_active' => (Icons.logout, Colors.blueGrey),
-        'logout_passive' => (Icons.logout, Colors.orange),
-        _ => (Icons.timeline, Colors.teal),
+        'app_start' => (Symbols.rocket_launch_rounded, Colors.teal),
+        'login' => (Symbols.login_rounded, Colors.green),
+        'logout_active' => (Symbols.logout_rounded, Colors.blueGrey),
+        'logout_passive' => (Symbols.logout_rounded, Colors.orange),
+        _ => (Symbols.timeline_rounded, Colors.teal),
       };
     }
 
     switch (level) {
       case 'error':
-        return (Icons.error_outline, Colors.red);
+        return (Symbols.error_rounded, Colors.red);
       case 'warning':
-        return (Icons.warning_amber_outlined, Colors.orange);
+        return (Symbols.warning_rounded, Colors.orange);
       case 'info':
-        return (Icons.info_outline, Colors.grey);
+        return (Symbols.info_rounded, Colors.grey);
       default:
-        return (Icons.article_outlined, Colors.grey);
+        return (Symbols.article_rounded, Colors.grey);
     }
   }
 
@@ -298,7 +299,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
               ),
             ),
             IconButton(
-              icon: const Icon(Icons.copy, size: 20),
+              icon: const Icon(Symbols.content_copy_rounded, size: 20),
               onPressed: () {
                 final detail = StringBuffer()
                   ..writeln('${S.current.appLogs_time}: $timestamp')
@@ -371,7 +372,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
               ),
             ),
             IconButton(
-              icon: const Icon(Icons.copy, size: 20),
+              icon: const Icon(Symbols.content_copy_rounded, size: 20),
               onPressed: () {
                 final detail = StringBuffer()
                   ..writeln('${S.current.appLogs_time}: $timestamp')
@@ -475,7 +476,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
               ),
             ),
             IconButton(
-              icon: const Icon(Icons.copy, size: 20),
+              icon: const Icon(Symbols.content_copy_rounded, size: 20),
               onPressed: () {
                 final detail = StringBuffer()
                   ..writeln('${S.current.appLogs_time}: $timestamp')
@@ -604,7 +605,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
               PopupMenuItem(
                 value: 'deviceInfo',
                 child: ListTile(
-                  leading: const Icon(Icons.smartphone),
+                  leading: const Icon(Symbols.smartphone_rounded),
                   title: Text(context.l10n.appLogs_copyDeviceInfo),
                   dense: true,
                   contentPadding: EdgeInsets.zero,
@@ -613,7 +614,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
               PopupMenuItem(
                 value: 'copy',
                 child: ListTile(
-                  leading: const Icon(Icons.copy),
+                  leading: const Icon(Symbols.content_copy_rounded),
                   title: Text(context.l10n.appLogs_copyAll),
                   dense: true,
                   contentPadding: EdgeInsets.zero,
@@ -622,7 +623,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
               PopupMenuItem(
                 value: 'save',
                 child: ListTile(
-                  leading: const Icon(Icons.save_alt_rounded),
+                  leading: const Icon(Symbols.save_alt_rounded),
                   title: Text(context.l10n.settingsExportUx_saveLogs),
                   dense: true,
                   contentPadding: EdgeInsets.zero,
@@ -631,7 +632,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
               PopupMenuItem(
                 value: 'share',
                 child: ListTile(
-                  leading: const Icon(Icons.share),
+                  leading: const Icon(Symbols.share_rounded),
                   title: Text(context.l10n.settingsExportUx_shareLogs),
                   dense: true,
                   contentPadding: EdgeInsets.zero,
@@ -640,7 +641,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
               PopupMenuItem(
                 value: 'feedback',
                 child: ListTile(
-                  leading: const Icon(Icons.bug_report_outlined),
+                  leading: const Icon(Symbols.bug_report_rounded),
                   title: Text(context.l10n.about_feedback),
                   dense: true,
                   contentPadding: EdgeInsets.zero,
@@ -649,7 +650,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
               PopupMenuItem(
                 value: 'clear',
                 child: ListTile(
-                  leading: const Icon(Icons.delete_outline),
+                  leading: const Icon(Symbols.delete_rounded),
                   title: Text(context.l10n.appLogs_clearLogs),
                   dense: true,
                   contentPadding: EdgeInsets.zero,
@@ -674,7 +675,7 @@ class _AppLogsPageState extends State<AppLogsPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              Icons.article_outlined,
+              Symbols.article_rounded,
               size: 64,
               color: Theme.of(context).colorScheme.outline,
             ),

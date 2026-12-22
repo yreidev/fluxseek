@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -103,7 +104,11 @@ class _ReadLaterBubbleState extends ConsumerState<ReadLaterBubble>
               clipBehavior: Clip.none,
               children: [
                 Center(
-                  child: Icon(Icons.layers, size: 22, color: contentColor),
+                  child: Icon(
+                    Symbols.book_ribbon_rounded,
+                    size: 22,
+                    color: contentColor,
+                  ),
                 ),
                 Positioned(
                   left: floatingIsRight ? -2 : null,

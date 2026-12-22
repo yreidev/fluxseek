@@ -1,3 +1,5 @@
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
+import 'package:app_icons/app_icons.dart';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -17,14 +19,14 @@ class AdvancedSettingsCard extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ListTile(
-        leading: const Icon(Icons.settings_ethernet),
+        leading: const Icon(Symbols.settings_ethernet_rounded),
         title: Text(context.l10n.networkAdapter_title),
         subtitle: Text(context.l10n.networkAdapter_controlOptions),
-        trailing: const Icon(Icons.chevron_right, size: 20),
+        trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
         onTap: () {
           Navigator.push(
             context,
-            MaterialPageRoute(
+            InteractionPageRoute(
               builder: (_) => const NetworkAdapterSettingsPage(),
             ),
           );

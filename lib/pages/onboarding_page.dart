@@ -1,3 +1,5 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
 import 'package:material_ui/material_ui.dart';
 
 import '../constants.dart';
@@ -101,11 +103,11 @@ class _OnboardingPageState extends State<OnboardingPage>
                   child: FadeTransition(
                     opacity: _fadeAnimations[0],
                     child: AmbientIconButton(
-                      icon: const Icon(Icons.network_check_rounded),
+                      icon: const Icon(Symbols.network_check_rounded),
                       tooltip: context.l10n.onboarding_networkSettings,
                       onPressed: () => Navigator.push(
                         context,
-                        MaterialPageRoute(
+                        InteractionPageRoute(
                           builder: (_) => const NetworkSettingsPage(),
                         ),
                       ),
@@ -228,7 +230,7 @@ class _OnboardingPageState extends State<OnboardingPage>
   Future<void> _navigateToLogin(BuildContext context) async {
     final result = await Navigator.push<bool>(
       context,
-      MaterialPageRoute(builder: (_) => const LoginPage()),
+      InteractionPageRoute(builder: (_) => const LoginPage()),
     );
 
     if (result == true && context.mounted) {

@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:dio/dio.dart';
 import 'package:fluxseek/models/category.dart';
 import 'package:fluxseek/models/draft.dart';
@@ -473,7 +474,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
             ComposerDraftAttention(
               statusNotifier: _draftController.statusNotifier,
               child: SwipeDismissiblePopupMenuButton<String>(
-                icon: const Icon(Icons.more_vert_rounded),
+                icon: const Icon(Symbols.more_vert_rounded),
                 tooltip: context.l10n.readerEditorUx_composerMore,
                 onSelected: (value) {
                   if (value == 'discard') {
@@ -497,8 +498,8 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                       children: [
                         Icon(
                           _showPreview
-                              ? Icons.edit_outlined
-                              : Icons.visibility_outlined,
+                              ? Symbols.edit_rounded
+                              : Symbols.visibility_rounded,
                           size: 18,
                           color: cs.onSurface,
                         ),
@@ -517,7 +518,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                     child: Row(
                       children: [
                         Icon(
-                          Icons.delete_outline_rounded,
+                          Symbols.delete_rounded,
                           size: 18,
                           color: cs.error,
                         ),
@@ -584,7 +585,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                       child: Row(
                         children: [
                           Icon(
-                            Icons.warning_amber_rounded,
+                            Symbols.warning_rounded,
                             size: 16,
                             color: cs.error,
                           ),
@@ -825,7 +826,7 @@ class _CreateTopicPageState extends ConsumerState<CreateTopicPage> {
                   child: FloatingActionButton.small(
                     onPressed: _togglePreview,
                     tooltip: context.l10n.common_exitPreview,
-                    child: const Icon(Icons.edit_outlined),
+                    child: const Icon(Symbols.edit_rounded),
                   ),
                 ),
             ],

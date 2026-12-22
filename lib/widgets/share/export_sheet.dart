@@ -1,3 +1,5 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart' show GlassRecipe, GlassSurface;
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -97,12 +99,17 @@ class _ExportSheetState extends State<ExportSheet> {
     final showSave = ShareUtils.canSaveToPublicDownloads();
     final showSaveAs = ShareUtils.supportsSeparateSaveAs();
 
-    return Container(
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: SafeArea(
+    final radius = BorderRadius.vertical(top: context.shapes.radius(24));
+    final shape = RoundedSuperellipseBorder(borderRadius: radius);
+
+    return ClipRSuperellipse(
+      borderRadius: radius,
+      child: GlassSurface(
+        recipe: GlassRecipe.sheet,
+        shape: shape,
+        child: Material(
+          type: MaterialType.transparency,
+          child: SafeArea(
         child: SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + bottomPadding),
           child: Column(
@@ -148,12 +155,12 @@ class _ExportSheetState extends State<ExportSheet> {
                 items: [
                   M3eButtonGroupItem(
                     value: ExportScope.firstPostOnly,
-                    icon: const Icon(Icons.article_outlined, size: 18),
+                    icon: const Icon(Symbols.article_rounded, size: 18),
                     label: Text(l10n.export_firstPostOnly),
                   ),
                   M3eButtonGroupItem(
                     value: ExportScope.allPosts,
-                    icon: const Icon(Icons.forum_outlined, size: 18),
+                    icon: const Icon(Symbols.forum_rounded, size: 18),
                     label: Text(l10n.common_all),
                   ),
                 ],
@@ -176,12 +183,12 @@ class _ExportSheetState extends State<ExportSheet> {
                 items: const [
                   M3eButtonGroupItem(
                     value: ExportFormat.markdown,
-                    icon: Icon(Icons.code_rounded, size: 18),
+                    icon: Icon(Symbols.code_rounded, size: 18),
                     label: Text('MD'),
                   ),
                   M3eButtonGroupItem(
                     value: ExportFormat.html,
-                    icon: Icon(Icons.html_rounded, size: 18),
+                    icon: Icon(Symbols.html_rounded, size: 18),
                     label: Text('HTML'),
                   ),
                 ],
@@ -192,7 +199,7 @@ class _ExportSheetState extends State<ExportSheet> {
                 Row(
                   children: [
                     Icon(
-                      Icons.info_outline,
+                      Symbols.info_rounded,
                       size: 14,
                       color: theme.colorScheme.primary,
                     ),
@@ -225,7 +232,7 @@ class _ExportSheetState extends State<ExportSheet> {
                     _buildDestinationTile(
                       theme,
                       destination: ExportDestination.save,
-                      icon: Icons.save_alt_rounded,
+                      icon: Symbols.save_alt_rounded,
                       title: l10n.settingsExportUx_destSave,
                       subtitle: l10n.settingsExportUx_destSaveDesc,
                     ),
@@ -233,28 +240,28 @@ class _ExportSheetState extends State<ExportSheet> {
                     _buildDestinationTile(
                       theme,
                       destination: ExportDestination.saveAs,
-                      icon: Icons.drive_file_move_outlined,
+                      icon: Symbols.drive_file_move_rounded,
                       title: l10n.settingsExportUx_destSaveAs,
                       subtitle: l10n.settingsExportUx_destSaveAsDesc,
                     ),
                   _buildDestinationTile(
                     theme,
                     destination: ExportDestination.share,
-                    icon: Icons.share_rounded,
+                    icon: Symbols.share_rounded,
                     title: l10n.settingsExportUx_destShare,
                     subtitle: l10n.settingsExportUx_destShareDesc,
                   ),
                   _buildDestinationTile(
                     theme,
                     destination: ExportDestination.localBookmark,
-                    icon: Icons.bookmark_add_outlined,
+                    icon: Symbols.bookmark_add_rounded,
                     title: l10n.settingsExportUx_destLocalBookmark,
                     subtitle: l10n.settingsExportUx_destLocalBookmarkDesc,
                   ),
                   _buildDestinationTile(
                     theme,
                     destination: ExportDestination.notion,
-                    icon: Icons.table_chart_outlined,
+                    icon: Symbols.table_chart_rounded,
                     title: l10n.settingsExportUx_destNotion,
                     subtitle: l10n.settingsExportUx_destNotionDesc,
                   ),
@@ -262,6 +269,8 @@ class _ExportSheetState extends State<ExportSheet> {
               ),
             ],
           ),
+        ),
+      ),
         ),
       ),
     );
@@ -294,7 +303,7 @@ class _ExportSheetState extends State<ExportSheet> {
       title: Text(title),
       subtitle: Text(statusText),
       trailing: Icon(
-        Icons.chevron_right_rounded,
+        Symbols.chevron_right_rounded,
         color: theme.colorScheme.outline.withValues(alpha: 0.5),
       ),
       onTap: _isExporting ? null : () => _exportTo(destination),

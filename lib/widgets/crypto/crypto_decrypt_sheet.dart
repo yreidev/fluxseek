@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -134,7 +135,7 @@ class _CryptoDecryptSheetState extends State<CryptoDecryptSheet> {
         children: [
           Row(
             children: [
-              Icon(Icons.lock_open_rounded, size: 20, color: cs.primary),
+              Icon(Symbols.lock_open_rounded, size: 20, color: cs.primary),
               const SizedBox(width: 8),
               Text(
                 l10n.readerEditorUx_cryptoTitle,
@@ -144,7 +145,7 @@ class _CryptoDecryptSheetState extends State<CryptoDecryptSheet> {
               ),
               const Spacer(),
               IconButton(
-                icon: const Icon(Icons.close_rounded, size: 20),
+                icon: const Icon(Symbols.close_rounded, size: 20),
                 onPressed: () => Navigator.pop(context),
               ),
             ],
@@ -217,7 +218,7 @@ class _CryptoDecryptSheetState extends State<CryptoDecryptSheet> {
             const SizedBox(height: 8),
             FilledButton.icon(
               onPressed: _runDecrypt,
-              icon: const Icon(Icons.key_rounded, size: 18),
+              icon: const Icon(Symbols.key_rounded, size: 18),
               label: Text(l10n.readerEditorUx_cryptoDecrypt),
             ),
           ],
@@ -291,14 +292,14 @@ class _CryptoDecryptSheetState extends State<CryptoDecryptSheet> {
                       Navigator.pop(context);
                       widget.onQuoteReply!(out);
                     },
-                    icon: const Icon(Icons.format_quote_rounded, size: 18),
+                    icon: const Icon(Symbols.format_quote_rounded, size: 18),
                     label: Text(l10n.readerEditorUx_cryptoQuoteReply),
                   ),
                   const SizedBox(width: 8),
                 ],
                 FilledButton.icon(
                   onPressed: _copyOutput,
-                  icon: const Icon(Icons.copy_rounded, size: 18),
+                  icon: const Icon(Symbols.content_copy_rounded, size: 18),
                   label: Text(l10n.readerEditorUx_cryptoCopyResult),
                 ),
               ],

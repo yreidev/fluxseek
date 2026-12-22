@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
@@ -46,9 +47,9 @@ class _DebugToolsCardState extends State<DebugToolsCard> {
       child: Column(
         children: [
           ListTile(
-            leading: const Icon(Icons.article_outlined),
+            leading: const Icon(Symbols.article_rounded),
             title: Text(context.l10n.appLogs_title),
-            trailing: const Icon(Icons.chevron_right, size: 20),
+            trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
             onTap: _showLogSheet,
           ),
           Divider(
@@ -56,9 +57,9 @@ class _DebugToolsCardState extends State<DebugToolsCard> {
             color: theme.colorScheme.outlineVariant.withValues(alpha: 0.2),
           ),
           ListTile(
-            leading: const Icon(Icons.share_outlined),
+            leading: const Icon(Symbols.share_rounded),
             title: Text(context.l10n.appLogs_shareLogs),
-            trailing: const Icon(Icons.chevron_right, size: 20),
+            trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
             onTap: _shareLogs,
           ),
           Divider(
@@ -67,7 +68,7 @@ class _DebugToolsCardState extends State<DebugToolsCard> {
           ),
           ListTile(
             leading: Icon(
-              Icons.delete_sweep_outlined,
+              Symbols.delete_sweep_rounded,
               color: theme.colorScheme.error,
             ),
             title: Text(
@@ -75,7 +76,7 @@ class _DebugToolsCardState extends State<DebugToolsCard> {
               style: TextStyle(color: theme.colorScheme.error),
             ),
             trailing: Icon(
-              Icons.chevron_right,
+              Symbols.chevron_right_rounded,
               size: 20,
               color: theme.colorScheme.error,
             ),
@@ -88,10 +89,10 @@ class _DebugToolsCardState extends State<DebugToolsCard> {
               color: theme.colorScheme.outlineVariant.withValues(alpha: 0.2),
             ),
             ListTile(
-              leading: const Icon(Icons.bug_report_outlined),
+              leading: const Icon(Symbols.bug_report_rounded),
               title: const Text('CF 验证日志'),
               subtitle: const Text('查看 Cloudflare 验证详情'),
-              trailing: const Icon(Icons.chevron_right, size: 20),
+              trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
               onTap: _showCfChallengeLogSheet,
             ),
             Divider(
@@ -99,9 +100,9 @@ class _DebugToolsCardState extends State<DebugToolsCard> {
               color: theme.colorScheme.outlineVariant.withValues(alpha: 0.2),
             ),
             ListTile(
-              leading: const Icon(Icons.share_outlined),
+              leading: const Icon(Symbols.share_rounded),
               title: const Text('导出 CF 日志'),
-              trailing: const Icon(Icons.chevron_right, size: 20),
+              trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
               onTap: _shareCfChallengeLogs,
             ),
             Divider(
@@ -110,7 +111,7 @@ class _DebugToolsCardState extends State<DebugToolsCard> {
             ),
             ListTile(
               leading: Icon(
-                Icons.delete_outline,
+                Symbols.delete_rounded,
                 color: theme.colorScheme.error,
               ),
               title: Text(
@@ -118,7 +119,7 @@ class _DebugToolsCardState extends State<DebugToolsCard> {
                 style: TextStyle(color: theme.colorScheme.error),
               ),
               trailing: Icon(
-                Icons.chevron_right,
+                Symbols.chevron_right_rounded,
                 size: 20,
                 color: theme.colorScheme.error,
               ),
@@ -176,7 +177,7 @@ class _DebugToolsCardState extends State<DebugToolsCard> {
                       ),
                       const Spacer(),
                       IconButton(
-                        icon: const Icon(Icons.copy),
+                        icon: const Icon(Symbols.content_copy_rounded),
                         tooltip: context.l10n.common_copy,
                         onPressed: logs == null || logs.isEmpty
                             ? null
@@ -188,7 +189,7 @@ class _DebugToolsCardState extends State<DebugToolsCard> {
                               },
                       ),
                       IconButton(
-                        icon: const Icon(Icons.share),
+                        icon: const Icon(Symbols.share_rounded),
                         tooltip: context.l10n.common_share,
                         onPressed: logs == null || logs.isEmpty
                             ? null
@@ -233,7 +234,7 @@ class _DebugToolsCardState extends State<DebugToolsCard> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            Icons.article_outlined,
+            Symbols.article_rounded,
             size: 64,
             color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
           ),
@@ -350,7 +351,7 @@ class _DebugToolsCardState extends State<DebugToolsCard> {
                       ),
                       const Spacer(),
                       IconButton(
-                        icon: const Icon(Icons.copy),
+                        icon: const Icon(Symbols.content_copy_rounded),
                         tooltip: context.l10n.common_copy,
                         onPressed: logs == null || logs.isEmpty
                             ? null
@@ -362,7 +363,7 @@ class _DebugToolsCardState extends State<DebugToolsCard> {
                               },
                       ),
                       IconButton(
-                        icon: const Icon(Icons.share),
+                        icon: const Icon(Symbols.share_rounded),
                         tooltip: context.l10n.common_share,
                         onPressed: logs == null || logs.isEmpty
                             ? null
@@ -407,7 +408,7 @@ class _DebugToolsCardState extends State<DebugToolsCard> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            Icons.bug_report_outlined,
+            Symbols.bug_report_rounded,
             size: 64,
             color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
           ),

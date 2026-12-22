@@ -1,3 +1,5 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart' show GlassRecipe, GlassSurfaceFrame;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -70,13 +72,14 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
     final config = _getConfigForLevel(riskLevel, theme);
     final urlInfo = _parseUrl(url);
 
-    return Container(
-      margin: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(24),
-      ),
-      child: SafeArea(
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: GlassSurfaceFrame(
+        radius: 24,
+        recipe: GlassRecipe.sheet,
+        child: Material(
+          type: MaterialType.transparency,
+          child: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
           child: Column(
@@ -124,7 +127,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
                     Row(
                       children: [
                         Icon(
-                          Icons.language_rounded,
+                          Symbols.language_rounded,
                           size: 16,
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
@@ -148,7 +151,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Icon(
-                              Icons.copy_rounded,
+                              Symbols.content_copy_rounded,
                               size: 16,
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
@@ -187,7 +190,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
                   child: Row(
                     children: [
                       Icon(
-                        Icons.warning_amber_rounded,
+                        Symbols.warning_rounded,
                         color: config.color,
                         size: 20,
                       ),
@@ -218,7 +221,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
                         context,
                         ExternalLinkOpenChoice.inAppBrowser,
                       ),
-                      icon: const Icon(Icons.tab_rounded, size: 18),
+                      icon: const Icon(Symbols.tab_rounded, size: 18),
                       style: FilledButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         shape: RoundedRectangleBorder(
@@ -240,7 +243,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
                         context,
                         ExternalLinkOpenChoice.systemBrowser,
                       ),
-                      icon: const Icon(Icons.open_in_browser_rounded, size: 18),
+                      icon: const Icon(Symbols.open_in_browser_rounded, size: 18),
                       style: FilledButton.styleFrom(
                         backgroundColor: config.buttonColor,
                         padding: const EdgeInsets.symmetric(vertical: 14),
@@ -270,6 +273,8 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
           ),
         ),
       ),
+      ),
+      ),
     );
   }
 
@@ -290,7 +295,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
     switch (level) {
       case LinkRiskLevel.normal:
         return _DialogConfig(
-          icon: Icons.open_in_new_rounded,
+          icon: Symbols.open_in_new_rounded,
           color: theme.colorScheme.primary,
           buttonColor: theme.colorScheme.primary,
           title: l10n.externalLink_leavingTitle,
@@ -298,7 +303,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
         );
       case LinkRiskLevel.risky:
         return _DialogConfig(
-          icon: Icons.link_off_rounded,
+          icon: Symbols.link_off_rounded,
           color: Colors.orange,
           buttonColor: Colors.orange,
           title: l10n.externalLink_shortLinkTitle,
@@ -307,7 +312,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
         );
       case LinkRiskLevel.dangerous:
         return _DialogConfig(
-          icon: Icons.shield_outlined,
+          icon: Symbols.shield_rounded,
           color: theme.colorScheme.error,
           buttonColor: theme.colorScheme.error,
           title: l10n.externalLink_securityWarningTitle,
@@ -316,7 +321,7 @@ class _ExternalLinkConfirmSheet extends StatelessWidget {
         );
       default:
         return _DialogConfig(
-          icon: Icons.open_in_new_rounded,
+          icon: Symbols.open_in_new_rounded,
           color: theme.colorScheme.primary,
           buttonColor: theme.colorScheme.primary,
           title: l10n.externalLink_leavingTitle,
@@ -362,31 +367,32 @@ class _LinkBlockedSheet extends StatelessWidget {
     final uri = Uri.tryParse(url);
     final host = uri?.host ?? url;
 
-    return Container(
-      margin: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(24),
-      ),
-      child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.error.withValues(alpha: 0.12),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  Icons.block_rounded,
-                  color: theme.colorScheme.error,
-                  size: 28,
-                ),
-              ),
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: GlassSurfaceFrame(
+        radius: 24,
+        recipe: GlassRecipe.sheet,
+        child: Material(
+          type: MaterialType.transparency,
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.error.withValues(alpha: 0.12),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Symbols.block_rounded,
+                      color: theme.colorScheme.error,
+                      size: 28,
+                    ),
+                  ),
               const SizedBox(height: 16),
               Text(
                 context.l10n.externalLink_blocked,
@@ -419,7 +425,7 @@ class _LinkBlockedSheet extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Icon(
-                      Icons.dangerous_rounded,
+                      Symbols.dangerous_rounded,
                       size: 18,
                       color: theme.colorScheme.error,
                     ),
@@ -451,7 +457,7 @@ class _LinkBlockedSheet extends StatelessWidget {
                 child: Row(
                   children: [
                     Icon(
-                      Icons.info_outline_rounded,
+                      Symbols.info_rounded,
                       color: theme.colorScheme.onSurfaceVariant,
                       size: 18,
                     ),
@@ -486,6 +492,8 @@ class _LinkBlockedSheet extends StatelessWidget {
             ],
           ),
         ),
+      ),
+      ),
       ),
     );
   }

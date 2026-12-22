@@ -1,3 +1,4 @@
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_widget_from_html/flutter_widget_from_html.dart';
 import 'package:html/dom.dart' as dom;
@@ -42,7 +43,7 @@ Widget? buildMention({
               final userInfo = NodeSeekUrlParser.parseUser(href);
               if (userInfo != null) {
                 Navigator.of(context).push(
-                  MaterialPageRoute(
+                  InteractionPageRoute(
                     builder: (_) => UserProfilePage(
                       username: userInfo.username,
                       uid: userInfo.uid,

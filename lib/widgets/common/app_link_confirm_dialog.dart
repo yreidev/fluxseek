@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart'
+    show GlassRecipe, GlassSettingsScope, GlassSurfaceFrame, UiShapesContext;
 import 'package:material_ui/material_ui.dart';
 import '../../l10n/s.dart';
 import '../../services/local_notification_service.dart';
@@ -270,12 +273,32 @@ class _AppLinkBannerState extends State<_AppLinkBanner>
               child: GestureDetector(
                 onVerticalDragUpdate: _onVerticalDragUpdate,
                 onVerticalDragEnd: _onVerticalDragEnd,
-                child: Material(
-                  elevation: 6,
-                  borderRadius: BorderRadius.circular(16),
-                  color: colorScheme.surface,
-                  surfaceTintColor: colorScheme.surfaceTint,
-                  child: Padding(
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: context.shapes.borderRadius(16),
+                    ),
+                    shadows: GlassSettingsScope.of(context).shadows
+                        ? [
+                            BoxShadow(
+                              color: Colors.black.withValues(
+                                alpha: theme.brightness == Brightness.dark
+                                    ? 0.28
+                                    : 0.12,
+                              ),
+                              blurRadius: 20,
+                              spreadRadius: -4,
+                              offset: const Offset(0, 8),
+                            ),
+                          ]
+                        : null,
+                  ),
+                  child: GlassSurfaceFrame(
+                    radius: 16,
+                    recipe: GlassRecipe.menu,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: Padding(
                     padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
                     child: Row(
                       children: [
@@ -333,6 +356,8 @@ class _AppLinkBannerState extends State<_AppLinkBanner>
                     ),
                   ),
                 ),
+                ),
+                ),
               ),
             ),
           ),
@@ -362,7 +387,7 @@ class _AppLinkBannerState extends State<_AppLinkBanner>
         borderRadius: BorderRadius.circular(10),
       ),
       child: Icon(
-        Icons.open_in_new_rounded,
+        Symbols.open_in_new_rounded,
         color: colorScheme.onPrimaryContainer,
         size: 20,
       ),

@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:material_ui/material_ui.dart';
@@ -143,7 +144,7 @@ class _SmartAnimatedImageState extends State<SmartAnimatedImage> {
         height: widget.height,
         child: Center(
           child: Icon(
-            Icons.broken_image_outlined,
+            Symbols.broken_image_rounded,
             color: colorScheme.onSurfaceVariant,
           ),
         ),

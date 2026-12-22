@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:paper_shaders/paper_shaders.dart';
@@ -213,19 +214,19 @@ class _DownloadProgressDialogState extends State<DownloadProgressDialog> {
 
       switch (status) {
         case ApkDownloadStatus.installing:
-          icon = Icons.install_mobile_outlined;
+          icon = Symbols.install_mobile_rounded;
           break;
         case ApkDownloadStatus.completed:
-          icon = Icons.check_circle_outline;
+          icon = Symbols.check_circle_rounded;
           break;
         case ApkDownloadStatus.error:
-          icon = Icons.error_outline;
+          icon = Symbols.error_rounded;
           // 深色模式下错误用白色，浅色模式下可以用红色或者深色
           // 这里为了保持极简，统一跟随主色，或者错误时稍微明显一点
           iconColor = isDark ? Colors.white : Colors.red.shade700;
           break;
         default:
-          icon = Icons.download;
+          icon = Symbols.download_rounded;
       }
 
       return Icon(icon, size: 72, color: iconColor);

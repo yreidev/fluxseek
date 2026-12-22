@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:m3e_ui/m3e_ui.dart';
@@ -91,7 +92,7 @@ class _CustomThemeEditorPageState extends ConsumerState<CustomThemeEditorPage> {
         actions: [
           IconButton(
             tooltip: l10n.themeGallery_exportTheme,
-            icon: const Icon(Icons.code_rounded),
+            icon: const Icon(Symbols.code_rounded),
             onPressed: () async {
               final json = ref
                   .read(themeProvider.notifier)
@@ -105,7 +106,7 @@ class _CustomThemeEditorPageState extends ConsumerState<CustomThemeEditorPage> {
           if (!widget.isNew)
             IconButton(
               tooltip: l10n.themeGallery_deleteTheme,
-              icon: const Icon(Icons.delete_outline),
+              icon: const Icon(Symbols.delete_rounded),
               onPressed: () => _confirmDelete(draft),
             ),
           TextButton(
@@ -246,7 +247,7 @@ class _CustomThemeEditorPageState extends ConsumerState<CustomThemeEditorPage> {
               ),
               TextButton.icon(
                 onPressed: _addAccent,
-                icon: const Icon(Icons.add, size: 18),
+                icon: const Icon(Symbols.add_rounded, size: 18),
                 label: Text(l10n.themeGallery_editorAddAccent),
               ),
             ],
@@ -273,7 +274,7 @@ class _CustomThemeEditorPageState extends ConsumerState<CustomThemeEditorPage> {
                     ),
                     trailing: _accents.length > 1
                         ? IconButton(
-                            icon: const Icon(Icons.close, size: 18),
+                            icon: const Icon(Symbols.close_rounded, size: 18),
                             onPressed: () =>
                                 setState(() => _accents.removeAt(i)),
                           )

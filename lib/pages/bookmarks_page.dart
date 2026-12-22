@@ -1,3 +1,5 @@
+import 'package:common_ui/common_ui.dart' show InteractionPageRoute;
+import 'package:app_icons/app_icons.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -203,7 +205,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
   void _onItemTap(Topic topic) {
     Navigator.push(
       context,
-      MaterialPageRoute(
+      InteractionPageRoute(
         builder: (_) => TopicDetailPage(
           topicId: topic.id,
           scrollToPostNumber:
@@ -242,7 +244,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
       ToastService.showInfo(S.current.webdav_notConfigured);
       await Navigator.push(
         context,
-        MaterialPageRoute(builder: (_) => const WebDavBookmarkSettingsPage()),
+        InteractionPageRoute(builder: (_) => const WebDavBookmarkSettingsPage()),
       );
       return;
     }
@@ -278,7 +280,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
       ToastService.showInfo(S.current.notion_notConfigured);
       await Navigator.push(
         context,
-        MaterialPageRoute(builder: (_) => const NotionSettingsPage()),
+        InteractionPageRoute(builder: (_) => const NotionSettingsPage()),
       );
       return;
     }
@@ -383,7 +385,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
       ToastService.showInfo(S.current.notion_notConfigured);
       await Navigator.push(
         context,
-        MaterialPageRoute(builder: (_) => const NotionSettingsPage()),
+        InteractionPageRoute(builder: (_) => const NotionSettingsPage()),
       );
       return;
     }
@@ -403,7 +405,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
     if (!item.hasOfflineContent) {
       Navigator.push(
         context,
-        MaterialPageRoute(
+        InteractionPageRoute(
           builder: (_) => TopicDetailPage(
             topicId: item.topicId,
             initialTitle: item.title,
@@ -419,7 +421,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
     if (snapshot == null || snapshot.trim().isEmpty) {
       Navigator.push(
         context,
-        MaterialPageRoute(
+        InteractionPageRoute(
           builder: (_) => TopicDetailPage(
             topicId: item.topicId,
             initialTitle: item.title,
@@ -444,7 +446,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
               padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
               child: Row(
                 children: [
-                  const Icon(Icons.offline_pin_outlined, size: 20),
+                  const Icon(Symbols.offline_pin_rounded, size: 20),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -461,7 +463,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                       Navigator.pop(ctx);
                       Navigator.push(
                         context,
-                        MaterialPageRoute(
+                        InteractionPageRoute(
                           builder: (_) => TopicDetailPage(
                             topicId: item.topicId,
                             initialTitle: item.title,
@@ -470,7 +472,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                         ),
                       );
                     },
-                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                    icon: const Icon(Symbols.open_in_new_rounded, size: 16),
                     label: Text(ctx.l10n.localBookmark_openOnline),
                   ),
                 ],
@@ -597,7 +599,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
               : Text(l10n.bookmarks_title),
           leading: isSearchActive
               ? IconButton(
-                  icon: const Icon(Icons.arrow_back_rounded),
+                  icon: const Icon(Symbols.arrow_back_rounded),
                   onPressed: () {
                     _searchController.clear();
                     if (_isLocalTab) {
@@ -623,14 +625,14 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
               IconButton(
                 icon: Badge(
                   isLabelVisible: onlineSearchState.filter.isNotEmpty,
-                  child: const Icon(Icons.filter_list_rounded),
+                  child: const Icon(Symbols.filter_list_rounded),
                 ),
                 onPressed: () =>
                     showSearchFilterPanel(context, ref, SearchInType.bookmarks),
               ),
             if (isSearchActive)
               IconButton(
-                icon: const Icon(Icons.close_rounded),
+                icon: const Icon(Symbols.close_rounded),
                 onPressed: () {
                   _searchController.clear();
                   if (_isLocalTab) {
@@ -641,7 +643,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
               )
             else
               IconButton(
-                icon: const Icon(Icons.search_rounded),
+                icon: const Icon(Symbols.search_rounded),
                 onPressed: () {
                   _searchController.clear();
                   if (_isLocalTab) {
@@ -667,7 +669,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                 ),
               ),
             PopupMenuButton<String>(
-              icon: const Icon(Icons.more_vert_rounded),
+              icon: const Icon(Symbols.more_vert_rounded),
               onSelected: (value) {
                 switch (value) {
                   case 'import_online':
@@ -683,14 +685,14 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                   case 'webdav_settings':
                     Navigator.push(
                       context,
-                      MaterialPageRoute(
+                      InteractionPageRoute(
                         builder: (_) => const WebDavBookmarkSettingsPage(),
                       ),
                     );
                   case 'notion_settings':
                     Navigator.push(
                       context,
-                      MaterialPageRoute(
+                      InteractionPageRoute(
                         builder: (_) => const NotionSettingsPage(),
                       ),
                     );
@@ -702,7 +704,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.download_for_offline_outlined),
+                    leading: const Icon(Symbols.download_for_offline_rounded),
                     title: Text(l10n.localBookmark_importFromOnline),
                   ),
                 ),
@@ -711,7 +713,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.cloud_sync_outlined),
+                    leading: const Icon(Symbols.cloud_sync_rounded),
                     title: Text(l10n.localBookmark_syncWebdav),
                   ),
                 ),
@@ -720,7 +722,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.sync_alt_rounded),
+                    leading: const Icon(Symbols.sync_alt_rounded),
                     title: Text(l10n.localBookmark_syncNotion),
                   ),
                 ),
@@ -730,7 +732,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.upload_file_outlined),
+                    leading: const Icon(Symbols.upload_file_rounded),
                     title: Text(l10n.localBookmark_exportJson),
                   ),
                 ),
@@ -739,7 +741,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.file_open_outlined),
+                    leading: const Icon(Symbols.file_open_rounded),
                     title: Text(l10n.localBookmark_importJson),
                   ),
                 ),
@@ -749,7 +751,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.settings_outlined),
+                    leading: const Icon(Symbols.settings_rounded),
                     title: Text(l10n.webdav_title),
                   ),
                 ),
@@ -758,7 +760,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.table_chart_outlined),
+                    leading: const Icon(Symbols.table_chart_rounded),
                     title: Text(l10n.notion_title),
                   ),
                 ),
@@ -882,7 +884,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
               const SizedBox(width: 4),
               PopupMenuButton<LocalBookmarkSortBy>(
                 tooltip: _sortLabel(l10n, _sortBy),
-                icon: const Icon(Icons.sort_rounded),
+                icon: const Icon(Symbols.sort_rounded),
                 onSelected: (mode) {
                   setState(() => _sortBy = mode);
                   unawaited(_reloadLocalBookmarks());
@@ -894,7 +896,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                         child: Row(
                           children: [
                             if (_sortBy == mode)
-                              const Icon(Icons.check_rounded, size: 16)
+                              const Icon(Symbols.check_rounded, size: 16)
                             else
                               const SizedBox(width: 16),
                             const SizedBox(width: 8),
@@ -919,7 +921,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                     children: [
                       const SizedBox(height: 120),
                       Icon(
-                        Icons.bookmarks_outlined,
+                        Symbols.bookmarks_rounded,
                         size: 56,
                         color: theme.colorScheme.outline,
                       ),
@@ -946,7 +948,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                         child: FilledButton.tonalIcon(
                           onPressed: _importFromOnline,
                           icon: const Icon(
-                            Icons.download_for_offline_outlined,
+                            Symbols.download_for_offline_rounded,
                             size: 18,
                           ),
                           label: Text(l10n.localBookmark_importFromOnline),
@@ -988,7 +990,8 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                     Padding(
                       padding: const EdgeInsets.only(right: 6, top: 2),
                       child: Icon(
-                        Icons.push_pin_rounded,
+                        Symbols.push_pin_rounded,
+                        fill: 1,
                         size: 16,
                         color: theme.colorScheme.primary,
                       ),
@@ -1017,7 +1020,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                         case 'open':
                           Navigator.push(
                             context,
-                            MaterialPageRoute(
+                            InteractionPageRoute(
                               builder: (_) => TopicDetailPage(
                                 topicId: item.topicId,
                                 initialTitle: item.title,
@@ -1111,14 +1114,14 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                       label: l10n.localBookmark_offlineBadge,
                       color: theme.colorScheme.tertiaryContainer,
                       textColor: theme.colorScheme.onTertiaryContainer,
-                      icon: Icons.offline_pin_outlined,
+                      icon: Symbols.offline_pin_rounded,
                     ),
                   if (item.notionPageId != null && item.notionPageId!.isNotEmpty)
                     _SmallMetaChip(
                       label: 'Notion',
                       color: theme.colorScheme.primaryContainer,
                       textColor: theme.colorScheme.onPrimaryContainer,
-                      icon: Icons.cloud_done_outlined,
+                      icon: Symbols.cloud_done_rounded,
                     ),
                 ],
               ),
@@ -1192,7 +1195,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
             if (hasName) ...[
               WidgetSpan(
                 alignment: PlaceholderAlignment.middle,
-                child: Icon(Icons.bookmark_outlined, size: 13, color: fgColor),
+                child: Icon(Symbols.bookmark_rounded, size: 13, color: fgColor),
               ),
               TextSpan(text: ' ${topic.bookmarkName!}'),
             ],
@@ -1204,7 +1207,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                 ),
               WidgetSpan(
                 alignment: PlaceholderAlignment.middle,
-                child: Icon(Icons.alarm, size: 13, color: fgColor),
+                child: Icon(Symbols.alarm_rounded, size: 13, color: fgColor),
               ),
               TextSpan(
                 text: isExpired
@@ -1259,13 +1262,13 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
 
     return [
       PreviewAction(
-        icon: Icons.edit_outlined,
+        icon: Symbols.edit_rounded,
         label: context.l10n.bookmark_editBookmark,
         color: theme.colorScheme.primary,
         onTap: () => _editBookmark(topic),
       ),
       PreviewAction(
-        icon: Icons.download_for_offline_outlined,
+        icon: Symbols.download_for_offline_rounded,
         label: context.l10n.localBookmark_importFromOnline,
         onTap: () async {
           final res = await _localService.importFromTopics([topic]);
@@ -1276,12 +1279,12 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
       ),
       if (topic.bookmarkReminderAt != null)
         PreviewAction(
-          icon: Icons.alarm_off,
+          icon: Symbols.alarm_off_rounded,
           label: context.l10n.bookmarks_cancelReminder,
           onTap: () => _clearReminder(topic),
         ),
       PreviewAction(
-        icon: Icons.delete_outline,
+        icon: Symbols.delete_rounded,
         label: context.l10n.common_deleteBookmark,
         color: theme.colorScheme.error,
         onTap: () => _deleteBookmark(topic),
@@ -1359,7 +1362,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   const Icon(
-                    Icons.bookmark_border,
+                    Symbols.bookmark_rounded,
                     size: 64,
                     color: Colors.grey,
                   ),
@@ -1401,7 +1404,7 @@ class _BookmarksPageState extends ConsumerState<BookmarksPage>
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              Icons.refresh,
+                              Symbols.refresh_rounded,
                               size: 16,
                               color: Theme.of(context).colorScheme.primary,
                             ),

@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../../../services/app_cache_manager.dart';
 import '../../../../utils/link_launcher.dart';
@@ -175,7 +176,7 @@ class _LazyVideoWidgetState extends State<_LazyVideoWidget> {
                                     color: Colors.black,
                                     child: const Center(
                                       child: Icon(
-                                        Icons.video_library,
+                                        Symbols.video_library_rounded,
                                         size: 48,
                                         color: Colors.white54,
                                       ),
@@ -184,7 +185,7 @@ class _LazyVideoWidgetState extends State<_LazyVideoWidget> {
                             )
                           : const Center(
                               child: Icon(
-                                Icons.video_library,
+                                Symbols.video_library_rounded,
                                 size: 48,
                                 color: Colors.white54,
                               ),
@@ -199,7 +200,7 @@ class _LazyVideoWidgetState extends State<_LazyVideoWidget> {
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: const Icon(
-                        Icons.play_arrow,
+                        Symbols.play_arrow_rounded,
                         color: Colors.white,
                         size: 32,
                       ),

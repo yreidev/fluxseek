@@ -1,3 +1,5 @@
+import 'package:common_ui/common_ui.dart' show InteractionPageRouteBuilder;
+import 'package:app_icons/app_icons.dart';
 import 'dart:math' as math;
 
 import 'package:cross_file/cross_file.dart';
@@ -301,7 +303,7 @@ class ImageViewerPage extends StatefulWidget {
   }) : assert(imageUrl != null || imageBytes != null);
 
   static Route<void> _buildTransparentRoute(Widget page) {
-    return PageRouteBuilder<void>(
+    return InteractionPageRouteBuilder<void>(
       opaque: false,
       barrierColor: Colors.transparent,
       transitionDuration: const Duration(milliseconds: 300),
@@ -869,7 +871,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
                       ),
                       const Spacer(),
                       IconButton(
-                        icon: const Icon(Icons.close, color: Colors.white70),
+                        icon: const Icon(Symbols.close_rounded, color: Colors.white70),
                         onPressed: () => Navigator.of(ctx).pop(),
                       ),
                     ],
@@ -921,7 +923,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
                                 gaplessPlayback: true,
                                 filterQuality: FilterQuality.low,
                                 errorBuilder: (_, _, _) => const Icon(
-                                  Icons.broken_image_outlined,
+                                  Symbols.broken_image_rounded,
                                   color: Colors.white38,
                                 ),
                               ),
@@ -983,19 +985,19 @@ class _ImageViewerPageState extends State<ImageViewerPage>
           items: [
             PopupMenuItem(
               value: 'save',
-              child: _BytesMenuRow(icon: Icons.save_alt, label: saveLabel),
+              child: _BytesMenuRow(icon: Symbols.save_alt_rounded, label: saveLabel),
             ),
             PopupMenuItem(
               value: 'copy',
               child: _BytesMenuRow(
-                icon: Icons.copy,
+                icon: Symbols.content_copy_rounded,
                 label: S.current.image_copyImage,
               ),
             ),
             PopupMenuItem(
               value: 'share',
               child: _BytesMenuRow(
-                icon: Icons.share,
+                icon: Symbols.share_rounded,
                 label: S.current.common_shareImage,
               ),
             ),
@@ -1022,7 +1024,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
-                leading: const Icon(Icons.save_alt),
+                leading: const Icon(Symbols.save_alt_rounded),
                 title: Text(saveLabel),
                 onTap: () {
                   Navigator.pop(ctx);
@@ -1030,7 +1032,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
                 },
               ),
               ListTile(
-                leading: const Icon(Icons.copy),
+                leading: const Icon(Symbols.content_copy_rounded),
                 title: Text(S.current.image_copyImage),
                 onTap: () {
                   Navigator.pop(ctx);
@@ -1038,7 +1040,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
                 },
               ),
               ListTile(
-                leading: const Icon(Icons.share),
+                leading: const Icon(Symbols.share_rounded),
                 title: Text(S.current.common_shareImage),
                 onTap: () {
                   Navigator.pop(ctx);
@@ -1152,12 +1154,12 @@ class _ImageViewerPageState extends State<ImageViewerPage>
         children: [
           IconButton(
             tooltip: '${l10n.imageViewer_rotateLeft} (Shift+R)',
-            icon: const Icon(Icons.rotate_left, color: Colors.white, size: 20),
+            icon: const Icon(Symbols.rotate_left_rounded, color: Colors.white, size: 20),
             onPressed: () => _rotateBy(-1),
           ),
           IconButton(
             tooltip: '${l10n.imageViewer_rotateRight} (R)',
-            icon: const Icon(Icons.rotate_right, color: Colors.white, size: 20),
+            icon: const Icon(Symbols.rotate_right_rounded, color: Colors.white, size: 20),
             onPressed: () => _rotateBy(1),
           ),
           IconButton(
@@ -1175,7 +1177,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
           IconButton(
             tooltip: '${l10n.imageViewer_fitWidth} (W / 2)',
             icon: const Icon(
-              Icons.fit_screen_outlined,
+              Symbols.fit_screen_rounded,
               color: Colors.white,
               size: 20,
             ),
@@ -1184,7 +1186,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
           IconButton(
             tooltip: '${l10n.imageViewer_resetZoom} (0)',
             icon: const Icon(
-              Icons.zoom_out_map_rounded,
+              Symbols.zoom_out_map_rounded,
               color: Colors.white,
               size: 20,
             ),
@@ -1261,7 +1263,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
                                 gaplessPlayback: true,
                                 filterQuality: FilterQuality.low,
                                 errorBuilder: (_, _, _) => const Icon(
-                                  Icons.broken_image_outlined,
+                                  Symbols.broken_image_rounded,
                                   color: Colors.white38,
                                 ),
                               ),
@@ -1366,7 +1368,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
                             errorBuilder: (_, _, _) => Container(
                               color: Colors.white12,
                               child: const Icon(
-                                Icons.image_not_supported_outlined,
+                                Symbols.image_not_supported_rounded,
                                 size: 14,
                                 color: Colors.white38,
                               ),
@@ -1486,7 +1488,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
                         child: CircleAvatar(
                           backgroundColor: Colors.black.withValues(alpha: 0.5),
                           child: IconButton(
-                            icon: const Icon(Icons.close, color: Colors.white),
+                            icon: const Icon(Symbols.close_rounded, color: Colors.white),
                             onPressed: () => Navigator.of(context).pop(),
                           ),
                         ),
@@ -1510,7 +1512,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
                                 )
                               : IconButton(
                                   icon: const Icon(
-                                    Icons.save_alt,
+                                    Symbols.save_alt_rounded,
                                     color: Colors.white,
                                   ),
                                   onPressed: _saveMemoryImage,
@@ -1762,7 +1764,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
                                       ),
                                       const SizedBox(width: 4),
                                       const Icon(
-                                        Icons.grid_view_rounded,
+                                        Symbols.grid_view_rounded,
                                         color: Colors.white70,
                                         size: 14,
                                       ),
@@ -1781,7 +1783,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
                         child: CircleAvatar(
                           backgroundColor: Colors.black.withValues(alpha: 0.5),
                           child: IconButton(
-                            icon: const Icon(Icons.close, color: Colors.white),
+                            icon: const Icon(Symbols.close_rounded, color: Colors.white),
                             onPressed: () => Navigator.of(context).pop(),
                           ),
                         ),
@@ -1810,7 +1812,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
                                       ? context.l10n.imageViewer_saveImageToFile
                                       : context.l10n.share_saveToGallery,
                                   icon: const Icon(
-                                    Icons.save_alt,
+                                    Symbols.save_alt_rounded,
                                     color: Colors.white,
                                   ),
                                   onPressed: _saveCurrentImage,
@@ -1841,7 +1843,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
                                   )
                                 : IconButton(
                                     icon: const Icon(
-                                      Icons.share,
+                                      Symbols.share_rounded,
                                       color: Colors.white,
                                     ),
                                     onPressed: _shareImage,
@@ -2019,7 +2021,7 @@ class _ImageDecodeFallbackState extends State<_ImageDecodeFallback> {
       return const Center(child: LoadingSpinner());
     }
     return const Center(
-      child: Icon(Icons.broken_image_outlined, size: 64, color: Colors.white54),
+      child: Icon(Symbols.broken_image_rounded, size: 64, color: Colors.white54),
     );
   }
 }

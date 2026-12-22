@@ -1,6 +1,13 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart'
+    show
+        GlassRecipe,
+        GlassSettingsScope,
+        GlassSurface,
+        InterruptibleRoute,
+        UiShapesContext;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
-import 'package:m3e_ui/m3e_ui.dart' show UiShapesContext;
 import 'package:material_ui/material_ui.dart';
 
 import 'popup_menu_morph.dart';
@@ -211,18 +218,37 @@ class _PopupMenuState<T> extends State<_PopupMenu<T>> {
           borderRadius: context.shapes.borderRadius(16),
         );
 
-    final surface = Material(
-      shape: shape,
-      color: widget.route.color ?? popupMenuTheme.color,
-      clipBehavior: widget.clipBehavior == Clip.none
-          ? Clip.antiAlias
-          : widget.clipBehavior,
-      type: MaterialType.card,
-      elevation: widget.route.elevation ?? popupMenuTheme.elevation ?? 8.0,
-      shadowColor: widget.route.shadowColor ?? popupMenuTheme.shadowColor,
-      surfaceTintColor:
-          widget.route.surfaceTintColor ?? popupMenuTheme.surfaceTintColor,
-      child: child,
+    final isDark = theme.brightness == Brightness.dark;
+    final glassSettings = GlassSettingsScope.of(context);
+    final surface = DecoratedBox(
+      decoration: ShapeDecoration(
+        shape: shape,
+        shadows: glassSettings.shadows
+            ? [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.12),
+                  blurRadius: 22,
+                  spreadRadius: -4,
+                  offset: const Offset(0, 8),
+                ),
+              ]
+            : null,
+      ),
+      child: ClipPath(
+        clipper: ShapeBorderClipper(
+          shape: shape,
+          textDirection: Directionality.of(context),
+        ),
+        clipBehavior: widget.clipBehavior == Clip.none
+            ? Clip.antiAlias
+            : widget.clipBehavior,
+        child: GlassSurface(
+          recipe: GlassRecipe.menu,
+          shape: shape,
+          tintColor: widget.route.color,
+          child: Material(type: MaterialType.transparency, child: child),
+        ),
+      ),
     );
 
     if (widget.springMorph) {
@@ -358,7 +384,8 @@ class _PopupMenuRouteLayout extends SingleChildLayoutDelegate {
   }
 }
 
-class _SwipeDismissiblePopupRoute<T> extends PopupRoute<T> {
+class _SwipeDismissiblePopupRoute<T> extends PopupRoute<T>
+    with InterruptibleRoute<T> {
   _SwipeDismissiblePopupRoute({
     required this.position,
     required this.items,
@@ -791,8 +818,14 @@ class _SwipeDismissiblePopupMenuButtonState<T>
       );
     }
 
+    final platform = Theme.of(context).platform;
+    final defaultMoreIcon =
+        platform == TargetPlatform.iOS || platform == TargetPlatform.macOS
+        ? Symbols.more_horiz_rounded
+        : Symbols.more_vert_rounded;
+
     return IconButton(
-      icon: widget.icon ?? Icon(Icons.adaptive.more),
+      icon: widget.icon ?? Icon(defaultMoreIcon),
       padding: widget.padding,
       splashRadius: widget.splashRadius,
       iconSize: widget.iconSize ?? popupMenuTheme.iconSize ?? iconTheme.size,

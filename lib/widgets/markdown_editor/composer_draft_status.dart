@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
@@ -71,32 +72,32 @@ class ComposerDraftMenuEntry extends StatelessWidget {
       builder: (context, status, _) {
         final (icon, color, label) = switch (status) {
           DraftSaveStatus.idle => (
-            Icons.drafts_outlined,
+            Symbols.drafts_rounded,
             cs.onSurfaceVariant,
             l10n.readerEditorUx_draftStatusIdle,
           ),
           DraftSaveStatus.pending => (
-            Icons.schedule_rounded,
+            Symbols.schedule_rounded,
             cs.onSurfaceVariant,
             l10n.readerEditorUx_draftStatusPending,
           ),
           DraftSaveStatus.saving => (
-            Icons.sync_rounded,
+            Symbols.sync_rounded,
             cs.primary,
             l10n.readerEditorUx_draftStatusSaving,
           ),
           DraftSaveStatus.localOnly => (
-            Icons.phone_android_outlined,
+            Symbols.phone_android_rounded,
             cs.onSurfaceVariant,
             l10n.readerEditorUx_draftLocalOnlySaved,
           ),
           DraftSaveStatus.saved => (
-            Icons.cloud_done_outlined,
+            Symbols.cloud_done_rounded,
             cs.primary,
             l10n.readerEditorUx_draftStatusSaved,
           ),
           DraftSaveStatus.error => (
-            Icons.error_outline_rounded,
+            Symbols.error_rounded,
             cs.error,
             isLocalOnly
                 ? l10n.readerEditorUx_draftLocalSaveFailed

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -86,7 +87,7 @@ class _NetworkAdapterSettingsPageState
             padding: const EdgeInsets.all(16),
             child: Row(
               children: [
-                Icon(Icons.info_outline, color: theme.colorScheme.primary),
+                Icon(Symbols.info_rounded, color: theme.colorScheme.primary),
                 const SizedBox(width: 12),
                 Text(
                   context.l10n.networkAdapter_currentStatus,
@@ -102,7 +103,7 @@ class _NetworkAdapterSettingsPageState
             color: theme.colorScheme.outlineVariant.withValues(alpha: 0.2),
           ),
           ListTile(
-            leading: const Icon(Icons.settings_ethernet),
+            leading: const Icon(Symbols.settings_ethernet_rounded),
             title: Text(context.l10n.networkAdapter_adapterType),
             subtitle: Text(
               displayType != null
@@ -111,7 +112,7 @@ class _NetworkAdapterSettingsPageState
             ),
             trailing: _buildStatusChip(
               theme,
-              icon: isNative ? Icons.check_circle : Icons.info,
+              icon: isNative ? Symbols.check_circle_rounded : Symbols.info_rounded,
               label: isNative
                   ? context.l10n.networkAdapter_native
                   : context.l10n.networkAdapter_fallback,
@@ -137,7 +138,7 @@ class _NetworkAdapterSettingsPageState
             padding: const EdgeInsets.all(16),
             child: Row(
               children: [
-                Icon(Icons.tune, color: theme.colorScheme.primary),
+                Icon(Symbols.tune_rounded, color: theme.colorScheme.primary),
                 const SizedBox(width: 12),
                 Text(
                   context.l10n.networkAdapter_controlOptions,
@@ -153,7 +154,7 @@ class _NetworkAdapterSettingsPageState
             color: theme.colorScheme.outlineVariant.withValues(alpha: 0.2),
           ),
           SwitchListTile(
-            secondary: const Icon(Icons.swap_horiz),
+            secondary: const Icon(Symbols.swap_horiz_rounded),
             title: Text(context.l10n.networkAdapter_forceFallback),
             subtitle: Text(context.l10n.networkAdapter_forceFallbackDesc),
             value: forceFallback,
@@ -184,7 +185,7 @@ class _NetworkAdapterSettingsPageState
             padding: const EdgeInsets.all(16),
             child: Row(
               children: [
-                Icon(Icons.warning_amber, color: theme.colorScheme.error),
+                Icon(Symbols.warning_amber_rounded, color: theme.colorScheme.error),
                 const SizedBox(width: 12),
                 Text(
                   context.l10n.networkAdapter_fallbackStatus,
@@ -201,7 +202,7 @@ class _NetworkAdapterSettingsPageState
             color: theme.colorScheme.error.withValues(alpha: 0.2),
           ),
           ListTile(
-            leading: Icon(Icons.info_outline, color: theme.colorScheme.error),
+            leading: Icon(Symbols.info_rounded, color: theme.colorScheme.error),
             title: Text(context.l10n.networkAdapter_autoFallback),
             subtitle: Text(context.l10n.networkAdapter_autoFallbackDesc),
           ),
@@ -212,9 +213,9 @@ class _NetworkAdapterSettingsPageState
               color: theme.colorScheme.error.withValues(alpha: 0.2),
             ),
             ListTile(
-              leading: const Icon(Icons.bug_report),
+              leading: const Icon(Symbols.bug_report_rounded),
               title: Text(context.l10n.networkAdapter_viewReason),
-              trailing: const Icon(Icons.chevron_right, size: 20),
+              trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
               onTap: () => _showFailureReasonDialog(failureReason),
             ),
           ],
@@ -224,10 +225,10 @@ class _NetworkAdapterSettingsPageState
             color: theme.colorScheme.error.withValues(alpha: 0.2),
           ),
           ListTile(
-            leading: const Icon(Icons.refresh),
+            leading: const Icon(Symbols.refresh_rounded),
             title: Text(context.l10n.networkAdapter_resetFallback),
             subtitle: Text(context.l10n.networkAdapter_resetFallbackDesc),
-            trailing: const Icon(Icons.chevron_right, size: 20),
+            trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
             onTap: () => _resetFallbackState(fallbackService),
           ),
         ],
@@ -249,7 +250,7 @@ class _NetworkAdapterSettingsPageState
             padding: const EdgeInsets.all(16),
             child: Row(
               children: [
-                Icon(Icons.science, color: theme.colorScheme.tertiary),
+                Icon(Symbols.science_rounded, color: theme.colorScheme.tertiary),
                 const SizedBox(width: 12),
                 Text(
                   context.l10n.networkAdapter_devTest,
@@ -266,10 +267,10 @@ class _NetworkAdapterSettingsPageState
             color: theme.colorScheme.tertiary.withValues(alpha: 0.2),
           ),
           ListTile(
-            leading: Icon(Icons.bug_report, color: theme.colorScheme.tertiary),
+            leading: Icon(Symbols.bug_report_rounded, color: theme.colorScheme.tertiary),
             title: Text(context.l10n.networkAdapter_simulateError),
             subtitle: Text(context.l10n.networkAdapter_simulateErrorDesc),
-            trailing: const Icon(Icons.chevron_right, size: 20),
+            trailing: const Icon(Symbols.chevron_right_rounded, size: 20),
             onTap: () => _simulateCronetError(fallbackService),
           ),
         ],
@@ -314,7 +315,7 @@ class _NetworkAdapterSettingsPageState
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(
-            Icons.info_outline,
+            Symbols.info_rounded,
             size: 16,
             color: theme.colorScheme.onSurfaceVariant,
           ),

@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:html/parser.dart' as html_parser;
 import 'package:material_ui/material_ui.dart';
 
@@ -258,7 +259,7 @@ class ShareImageWidget extends StatelessWidget {
             'assets/images/nodeseek_logo.png',
             fit: BoxFit.contain,
             errorBuilder: (_, _, _) => Icon(
-              Icons.forum_outlined,
+              Symbols.forum_rounded,
               size: 22,
               color: textColor.withValues(alpha: 0.75),
             ),
@@ -311,7 +312,7 @@ class ShareImageWidget extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.collections_outlined, size: 14, color: accentColor),
+          Icon(Symbols.collections_rounded, size: 14, color: accentColor),
           const SizedBox(width: 6),
           Text(
             context.l10n.topicReader_shareFloorCountBadge(targetPosts.length),
@@ -512,7 +513,7 @@ class ShareImageWidget extends StatelessWidget {
 
     return Row(
       children: [
-        Icon(Icons.link, size: 14, color: secondaryTextColor),
+        Icon(Symbols.link_rounded, size: 14, color: secondaryTextColor),
         const SizedBox(width: 6),
         Expanded(
           child: Text(
