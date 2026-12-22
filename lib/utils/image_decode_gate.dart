@@ -183,12 +183,23 @@ class ImageDecodeGate {
       return SynchronousFuture<DecodePermit>(DecodePermit.bypass());
     }
 
+    return _acquireGated(
+      estimatedBytes: estimatePixelBytes(width, height),
+      cancelToken: cancelToken,
+    );
+  }
+
+  /// 申请受闸门约束的许可（不做小图旁路判断），用于未知尺寸首帧任务或已判定的大图。
+  Future<DecodePermit> _acquireGated({
+    required int estimatedBytes,
+    DecodeCancelToken? cancelToken,
+  }) {
     if (cancelToken?.isCancelled ?? false) {
       _totalCancelled++;
       return Future<DecodePermit>.error(const DecodeCancelledException());
     }
 
-    final bytes = estimatePixelBytes(width, height);
+    final bytes = math.max(0, estimatedBytes);
     if (_queue.isEmpty && _canAdmit(bytes)) {
       return SynchronousFuture<DecodePermit>(_grantPermit(bytes));
     }
@@ -219,8 +230,24 @@ class ImageDecodeGate {
     return completer.future;
   }
 
-  /// 在闸门保护下执行异步解码任务，自动释放许可。
-  Future<T> run<T>({
+  /// 限制首帧解码数量与估算 RGBA 字节；未知尺寸任务仍受并发上限与滚动期延后约束。
+  ///
+  /// 复用全局 [ImageDecodeGate.instance] 队列，签名兼容
+  /// `NativeAnimatedImageProvider.firstFrameGate`。
+  static Future<T> run<T>(
+    Future<T> Function() task, {
+    int estimatedBytes = 0,
+  }) async {
+    final permit = await instance._acquireGated(estimatedBytes: estimatedBytes);
+    try {
+      return await task();
+    } finally {
+      permit.release();
+    }
+  }
+
+  /// 在闸门保护下执行按尺寸分档的异步解码任务，自动释放许可。
+  Future<T> runWithSize<T>({
     required int width,
     required int height,
     DecodeCancelToken? cancelToken,

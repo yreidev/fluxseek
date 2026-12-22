@@ -2715,7 +2715,7 @@ class _TopicListState extends ConsumerState<_TopicList>
                       parent: const AlwaysScrollableScrollPhysics(),
                     ),
                     padding: EdgeInsets.zero,
-                    scrollCacheExtent: const ScrollCacheExtent.pixels(500),
+                    scrollCacheExtent: const ScrollCacheExtent.pixels(250),
                     addAutomaticKeepAlives: false,
                     itemCount: totalCount,
                     itemBuilder: (context, index) {

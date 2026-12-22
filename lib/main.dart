@@ -8,6 +8,7 @@ import 'package:common_ui/common_ui.dart'
         DesktopScrollInteractionBehavior,
         GlassCaptureHost,
         GlassSettingsScope,
+        GlassSurface,
         InteractionPageRoute,
         PageBackgroundScope;
 import 'package:flutter/foundation.dart';
@@ -15,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_acrylic/flutter_acrylic.dart' as acrylic;
+import 'package:native_animated_image/native_animated_image.dart';
 import 'package:video_player_media_kit/video_player_media_kit.dart';
 import 'pages/topics_page.dart';
 import 'widgets/topic/category_drawer.dart' show CategoryDrawerHost;
@@ -30,6 +32,8 @@ import 'widgets/common/notification_icon_button.dart';
 import 'widgets/common/smart_avatar.dart';
 import 'widgets/markdown_editor/image_privacy_mask_page.dart';
 import 'services/display_mode_service.dart';
+import 'services/media_geometry_memo.dart';
+import 'utils/idle_task.dart';
 import 'utils/image_decode_gate.dart';
 import 'utils/scroll_busy_signal.dart';
 import 'utils/startup_perf_tracker.dart';
@@ -84,6 +88,8 @@ import 'widgets/preheat_gate.dart';
 import 'widgets/onboarding_gate.dart';
 import 'widgets/layout/adaptive_scaffold.dart';
 import 'widgets/layout/adaptive_navigation.dart';
+import 'widgets/layout/android_hyper_os_insets_clamp.dart';
+import 'widgets/layout/immersive_insets_hold.dart';
 import 'widgets/browser/browser_dock_host.dart';
 import 'theme/app_background.dart';
 import 'theme/app_theme.dart' show AppThemeBridge;
@@ -106,6 +112,8 @@ import 'utils/platform_utils.dart';
 Future<void> main() async {
   StartupPerfTracker.start();
   FluxSeekWidgetsBinding.ensureInitialized();
+  // 动图首帧（挂载瞬态裸 RGBA 上传，不经 binding）复用全局解码闸门错峰；后续帧不过闸
+  NativeAnimatedImageProvider.firstFrameGate = ImageDecodeGate.run;
   PaintingBinding.instance.imageCache
     ..maximumSizeBytes = 256 << 20 // 256 MiB
     ..maximumSize = 30000;
@@ -520,6 +528,12 @@ class _MainAppState extends ConsumerState<MainApp> {
 
                 result = ScrollBusySignal.wrap(child: result);
 
+                // 须在 HyperOS 钳位之内，使 ImmersiveInsetsHold.begin / Scope 读到的是钳过的值
+                result = ImmersiveInsetsHoldScope(child: result);
+                if (Platform.isAndroid) {
+                  result = AndroidHyperOsInsetsClamp(child: result);
+                }
+
                 // 恢复 Material Symbols Rounded 默认图标主题 + 柔光玻璃策略与帧截取宿主
                 return AppThemeBridge(
                   child: AppGlassSettings(
@@ -605,6 +619,11 @@ class _MainPageState extends ConsumerState<MainPage>
       if (Platform.isAndroid) {
         _showCrashlyticsNotice();
       }
+
+      // 首屏稳定后趁空闲预热光学玻璃 shader 与媒体几何持久备忘
+      if (mounted) {
+        _precacheShaders();
+      }
     });
     // 监听登录失效事件
     _authErrorSub = ref.listenManual<AsyncValue<String>>(authErrorProvider, (
@@ -641,6 +660,23 @@ class _MainPageState extends ConsumerState<MainPage>
         }
       });
     });
+  }
+
+  /// 首屏稳定后趁空闲提前加载光学玻璃 shader 与媒体几何持久备忘，
+  /// 避免在冷启动首帧抢占 UI/光栅线程或卡住首个玻璃组件的入场动画。
+  void _precacheShaders() {
+    const patience = Duration(seconds: 10);
+    final glass = GlassSettingsScope.of(context).allowsOptics(
+      shaderSupported: GlassSurface.opticalEdgeAvailable,
+      highContrast: MediaQuery.highContrastOf(context),
+    );
+    scheduleIdleTask(() {
+      if (glass) GlassSurface.precacheProgram();
+      scheduleIdleTask(
+        () => unawaited(MediaGeometryMemo.ensureLoaded()),
+        maxWait: patience,
+      );
+    }, maxWait: patience);
   }
 
   Future<void> _autoCheckUpdate() async {

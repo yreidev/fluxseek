@@ -1,9 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
 import 'package:app_icons/app_icons.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:re_highlight/styles/github.dart';
+import 'package:re_highlight/styles/github-dark.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 import '../../../../pages/image_viewer_page.dart';
 import '../../../../services/highlighter_service.dart';
@@ -11,7 +15,22 @@ import '../../../../services/app_cache_manager.dart';
 import '../../../../services/toast_service.dart';
 import '../../../../utils/code_selection_context.dart';
 import '../../lazy_load_scope.dart';
+import '../../virtualized_code_view.dart';
 import '../../../../l10n/s.dart';
+
+/// 切换到 [VirtualizedCodeView] 的行数阈值。
+const int kVirtualizedCodeLineThreshold = 40;
+
+/// 切换到 [VirtualizedCodeView] 的字符数阈值。
+const int kVirtualizedCodeCharThreshold = 2500;
+
+/// 单次语法高亮的最大字符长度（避免超长文本阻塞 Isolate）。
+const int _kMaxHighlightLength = 200000;
+
+bool _shouldVirtualizeCode(int lineCount, int charLength) {
+  return lineCount >= kVirtualizedCodeLineThreshold ||
+      charLength >= kVirtualizedCodeCharThreshold;
+}
 
 /// 构建代码块
 Widget buildCodeBlock({
@@ -272,18 +291,198 @@ class _CodeBlockWidget extends StatefulWidget {
   State<_CodeBlockWidget> createState() => _CodeBlockWidgetState();
 }
 
+class _PackedCodeSpans {
+  const _PackedCodeSpans({
+    required this.plainText,
+    required this.spans,
+    required this.styleTable,
+  });
+
+  final String plainText;
+  final Uint32List? spans;
+  final List<TextStyle?> styleTable;
+}
+
+_PackedCodeSpans _buildAnsiPackedSpans(
+  String text, {
+  required Color defaultForeground,
+  required Color defaultBackground,
+}) {
+  final buffer = StringBuffer();
+  final rawSpans = <int>[];
+  final styleTable = <TextStyle>[];
+  final styleIndex = <TextStyle, int>{};
+  final state = _AnsiTextState();
+  final pattern = RegExp('\x1B\\[([0-9;]*)m');
+  var cursor = 0;
+  var outOffset = 0;
+
+  void appendSegment(String segment) {
+    if (segment.isEmpty) return;
+    final len = segment.length;
+    final style = state.toTextStyle(
+      const TextStyle(),
+      defaultForeground: defaultForeground,
+      defaultBackground: defaultBackground,
+    );
+    final slot = styleIndex.putIfAbsent(style, () {
+      styleTable.add(style);
+      return styleTable.length - 1;
+    });
+    if (rawSpans.length >= 3 &&
+        rawSpans[rawSpans.length - 1] == slot &&
+        rawSpans[rawSpans.length - 3] + rawSpans[rawSpans.length - 2] ==
+            outOffset) {
+      rawSpans[rawSpans.length - 2] += len;
+    } else {
+      rawSpans
+        ..add(outOffset)
+        ..add(len)
+        ..add(slot);
+    }
+    buffer.write(segment);
+    outOffset += len;
+  }
+
+  for (final match in pattern.allMatches(text)) {
+    if (match.start > cursor) {
+      appendSegment(text.substring(cursor, match.start));
+    }
+
+    final rawCodes = match.group(1);
+    final codes = (rawCodes == null || rawCodes.isEmpty)
+        ? <int>[0]
+        : rawCodes.split(';').map((code) => int.tryParse(code) ?? 0).toList();
+    _applyAnsiCodes(state, codes);
+    cursor = match.end;
+  }
+
+  if (cursor < text.length) {
+    appendSegment(text.substring(cursor));
+  }
+
+  return _PackedCodeSpans(
+    plainText: buffer.toString(),
+    spans: rawSpans.isEmpty ? null : Uint32List.fromList(rawSpans),
+    styleTable: styleTable,
+  );
+}
+
+_PackedCodeSpans? _tokensToPackedSpans(
+  String code,
+  List<HighlightToken> tokens, {
+  required bool isDark,
+}) {
+  final theme = isDark ? githubDarkTheme : githubTheme;
+  final rawSpans = <int>[];
+  final styleTable = <TextStyle>[];
+  final styleIndex = <TextStyle, int>{};
+  final styleStack = <TextStyle?>[];
+  final codeLen = code.length;
+  var cursor = 0;
+
+  for (final token in tokens) {
+    switch (token.type) {
+      case 'text':
+        final content = token.content;
+        if (content == null || content.isEmpty) break;
+        final len = content.length;
+        if (cursor + len > codeLen) return null;
+        final activeStyle = styleStack.isEmpty ? null : styleStack.last;
+        if (activeStyle != null) {
+          final slot = styleIndex.putIfAbsent(activeStyle, () {
+            styleTable.add(activeStyle);
+            return styleTable.length - 1;
+          });
+          if (rawSpans.length >= 3 &&
+              rawSpans[rawSpans.length - 1] == slot &&
+              rawSpans[rawSpans.length - 3] + rawSpans[rawSpans.length - 2] ==
+                  cursor) {
+            rawSpans[rawSpans.length - 2] += len;
+          } else {
+            rawSpans
+              ..add(cursor)
+              ..add(len)
+              ..add(slot);
+          }
+        }
+        cursor += len;
+        break;
+      case 'open':
+        final scopeStyle = theme[token.scope];
+        final parentStyle = styleStack.isEmpty ? null : styleStack.last;
+        styleStack.add(
+          scopeStyle == null
+              ? parentStyle
+              : (parentStyle == null
+                    ? scopeStyle
+                    : parentStyle.merge(scopeStyle)),
+        );
+        break;
+      case 'close':
+        if (styleStack.isNotEmpty) {
+          styleStack.removeLast();
+        }
+        break;
+    }
+  }
+
+  if (cursor != codeLen) return null;
+  return _PackedCodeSpans(
+    plainText: code,
+    spans: rawSpans.isEmpty ? null : Uint32List.fromList(rawSpans),
+    styleTable: styleTable,
+  );
+}
+
 class _CodeBlockWidgetState extends State<_CodeBlockWidget> {
+  static const double _kCollapsedMaxHeight = 400.0;
+  static const double _kCodePadding = 12.0;
+  static const double _kVerticalPadding = _kCodePadding * 2;
+  static const Color _kAnsiDefaultForeground = Color(0xffe6edf3);
+  static const Color _kAnsiDefaultBackground = Color(0xff282c34);
+
   final _vController = ScrollController();
   final _hController = ScrollController();
   final _lineNumberVController = ScrollController();
   List<HighlightToken>? _tokens;
 
+  String? _cachedSourceText;
+  String? _cachedSourceClassName;
+  String? _cachedDisplayText;
+  CodeLineIndex? _cachedLineIndex;
+  _PackedCodeSpans? _cachedAnsiPacked;
+  _PackedCodeSpans? _cachedHighlightPacked;
+  List<HighlightToken>? _cachedHighlightTokens;
+  bool? _cachedHighlightIsDark;
+
   @override
   void initState() {
     super.initState();
     _loadHighlight();
-    // 同步行号和代码的垂直滚动
+    // 同步行号和代码的垂直滚动（短代码块路径使用）
     _vController.addListener(_syncLineNumberScroll);
+  }
+
+  @override
+  void didUpdateWidget(_CodeBlockWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldText = oldWidget.codeElement.text as String;
+    final newText = widget.codeElement.text as String;
+    final oldClass = oldWidget.codeElement.className as String;
+    final newClass = widget.codeElement.className as String;
+    if (oldText != newText || oldClass != newClass) {
+      _tokens = null;
+      _cachedSourceText = null;
+      _cachedSourceClassName = null;
+      _cachedDisplayText = null;
+      _cachedLineIndex = null;
+      _cachedAnsiPacked = null;
+      _cachedHighlightPacked = null;
+      _cachedHighlightTokens = null;
+      _cachedHighlightIsDark = null;
+      _loadHighlight();
+    }
   }
 
   @override
@@ -323,10 +522,52 @@ class _CodeBlockWidgetState extends State<_CodeBlockWidget> {
         .replaceAll('&amp;', '&'); // &amp; 必须最后解码
   }
 
+  void _ensureVirtualCache(String text, String className, bool isAnsi) {
+    if (_cachedSourceText == text &&
+        _cachedSourceClassName == className &&
+        _cachedLineIndex != null) {
+      return;
+    }
+    _cachedSourceText = text;
+    _cachedSourceClassName = className;
+    if (isAnsi) {
+      _cachedAnsiPacked = _buildAnsiPackedSpans(
+        text,
+        defaultForeground: _kAnsiDefaultForeground,
+        defaultBackground: _kAnsiDefaultBackground,
+      );
+      _cachedDisplayText = _cachedAnsiPacked!.plainText;
+    } else {
+      _cachedAnsiPacked = null;
+      _cachedDisplayText = text;
+    }
+    _cachedLineIndex = CodeLineIndex.build(_cachedDisplayText!);
+    _cachedHighlightPacked = null;
+    _cachedHighlightTokens = null;
+    _cachedHighlightIsDark = null;
+  }
+
+  _PackedCodeSpans? _obtainHighlightPacked(String text, bool isDark) {
+    final tokens = _tokens;
+    if (tokens == null) return null;
+    if (identical(_cachedHighlightTokens, tokens) &&
+        _cachedHighlightIsDark == isDark) {
+      return _cachedHighlightPacked;
+    }
+    _cachedHighlightTokens = tokens;
+    _cachedHighlightIsDark = isDark;
+    _cachedHighlightPacked = _tokensToPackedSpans(text, tokens, isDark: isDark);
+    return _cachedHighlightPacked;
+  }
+
   Future<void> _loadHighlight() async {
     final text = _code;
     final className = widget.codeElement.className as String;
-    if (_isAnsiCodeClass(className)) return;
+    if (text.isEmpty ||
+        text.length > _kMaxHighlightLength ||
+        _isAnsiCodeClass(className)) {
+      return;
+    }
     String? language;
     if (className.isNotEmpty) {
       final match = RegExp(r'(?:lang|language)-([\w-]+)').firstMatch(className);
@@ -339,7 +580,9 @@ class _CodeBlockWidgetState extends State<_CodeBlockWidget> {
         text,
         language: language,
       );
-      if (mounted) setState(() => _tokens = tokens);
+      if (mounted && _code == text) {
+        setState(() => _tokens = tokens);
+      }
     } catch (e) {
       // 高亮失败
     }
@@ -359,7 +602,7 @@ class _CodeBlockWidgetState extends State<_CodeBlockWidget> {
       final bgColor = isDark
           ? const Color(0xff282a36)
           : isAnsi
-          ? const Color(0xff282c34)
+          ? _kAnsiDefaultBackground
           : const Color(0xfff6f8fa);
       final borderColor = theme.colorScheme.outlineVariant.withValues(
         alpha: 0.3,
@@ -373,56 +616,213 @@ class _CodeBlockWidgetState extends State<_CodeBlockWidget> {
 
       // 使用预加载的字体样式，避免字体加载导致高度跳动
       final baseStyle = HighlighterService.instance.firaCodeStyle;
-      final lines = text.split('\n');
-      final lineCount = lines.length;
+      final lines = _shouldVirtualizeCode(
+        1,
+        text.length,
+      )
+          ? null
+          : text.split('\n');
+      final int lineCount;
+      if (lines == null) {
+        _ensureVirtualCache(text, className, isAnsi);
+        lineCount = _cachedLineIndex!.lineCount;
+      } else {
+        lineCount = lines.length;
+      }
+      final useVirtualization =
+          !widget.screenshotMode && _shouldVirtualizeCode(lineCount, text.length);
+
       final padWidth = lineCount.toString().length;
       final lineNumberWidth = padWidth * 9.0 + 24;
 
       // 预估代码区域高度：行高(13*1.5=19.5) * 行数 + padding(24)
       const lineHeight = 13.0 * 1.5;
-      const verticalPadding = 24.0; // 12 + 12
-      final contentHeight = lineCount * lineHeight + verticalPadding;
+      final contentHeight = lineCount * lineHeight + _kVerticalPadding;
       // 短代码不需要垂直滚动
-      final needsVerticalScroll = contentHeight > 400;
+      final needsVerticalScroll = contentHeight > _kCollapsedMaxHeight;
       final estimatedHeight = widget.screenshotMode
           ? contentHeight
-          : contentHeight.clamp(0.0, 400.0);
+          : contentHeight.clamp(0.0, _kCollapsedMaxHeight);
 
-      // 构建代码 TextSpan
-      final codeSpan = isAnsi
-          ? _buildAnsiTextSpan(
-              text,
-              baseStyle,
-              defaultForeground: const Color(0xffe6edf3),
-              defaultBackground: const Color(0xff282c34),
-            )
-          : _tokens != null
-          ? HighlighterService.instance.tokensToSpan(
-              _tokens!,
-              isDark: isDark,
-              baseStyle: baseStyle,
-            )
-          : TextSpan(text: text, style: baseStyle);
+      void recordCodeSelectionContext() {
+        scheduleMicrotask(() {
+          CodeSelectionContextTracker.instance.set(
+            CodeSelectionContext(language: displayLanguage.toLowerCase()),
+          );
+        });
+      }
 
-      // 代码区域容器
+      // 构建代码区域（长代码走 VirtualizedCodeView，短代码及截图模式保留 Text.rich）
       Widget buildCodeArea() {
         // 截图模式：隐藏行号（自动换行后行号对不上），代码自动换行，不限制高度
         if (widget.screenshotMode) {
+          final codeSpan = isAnsi
+              ? _buildAnsiTextSpan(
+                  text,
+                  baseStyle,
+                  defaultForeground: _kAnsiDefaultForeground,
+                  defaultBackground: _kAnsiDefaultBackground,
+                )
+              : _tokens != null
+              ? HighlighterService.instance.tokensToSpan(
+                  _tokens!,
+                  isDark: isDark,
+                  baseStyle: baseStyle,
+                )
+              : TextSpan(text: text, style: baseStyle);
+
           return Listener(
             behavior: HitTestBehavior.translucent,
-            onPointerDown: (_) {
-              scheduleMicrotask(() {
-                CodeSelectionContextTracker.instance.set(
-                  CodeSelectionContext(language: displayLanguage.toLowerCase()),
-                );
-              });
-            },
+            onPointerDown: (_) => recordCodeSelectionContext(),
             child: Padding(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(_kCodePadding),
               child: Text.rich(codeSpan, softWrap: true),
             ),
           );
         }
+
+        if (useVirtualization) {
+          _ensureVirtualCache(text, className, isAnsi);
+          final lineIndex = _cachedLineIndex!;
+          final displayText = _cachedDisplayText!;
+          final textScaler = MediaQuery.textScalerOf(context);
+          final effectiveBaseStyle = isAnsi
+              ? baseStyle.copyWith(color: _kAnsiDefaultForeground)
+              : baseStyle;
+          final measuredLineHeight = VirtualizedCodeMetrics.measureLineHeight(
+            effectiveBaseStyle,
+            textScaler,
+          );
+          final virtualContentHeight =
+              lineIndex.lineCount * measuredLineHeight + _kVerticalPadding;
+          final virtualNeedsVerticalScroll =
+              virtualContentHeight > _kCollapsedMaxHeight;
+          final virtualHeight = virtualContentHeight.clamp(
+            0.0,
+            _kCollapsedMaxHeight,
+          );
+          final packed = isAnsi
+              ? _cachedAnsiPacked
+              : _obtainHighlightPacked(text, isDark);
+
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              final availableCodeWidth = constraints.maxWidth.isFinite
+                  ? math.max(
+                      1.0,
+                      constraints.maxWidth -
+                          lineNumberWidth -
+                          _kCodePadding * 2 -
+                          2.0,
+                    )
+                  : 320.0;
+
+              final codeContent = RawScrollbar(
+                controller: _hController,
+                thumbVisibility: false,
+                thickness: 4,
+                padding: const EdgeInsets.only(left: 2, right: 2, bottom: 4),
+                radius: const Radius.circular(2),
+                thumbColor: thumbColor,
+                child: SingleChildScrollView(
+                  controller: _hController,
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.all(_kCodePadding),
+                  child: VirtualizedCodeView(
+                    code: displayText,
+                    lineIndex: lineIndex,
+                    spans: packed?.spans,
+                    styleTable: packed?.styleTable ?? const [],
+                    baseStyle: effectiveBaseStyle,
+                    lineHeight: measuredLineHeight,
+                    minWidth: availableCodeWidth,
+                  ),
+                ),
+              );
+
+              final scrollableCode = virtualNeedsVerticalScroll
+                  ? RawScrollbar(
+                      controller: _vController,
+                      thumbVisibility: false,
+                      thickness: 4,
+                      radius: const Radius.circular(2),
+                      padding: const EdgeInsets.only(
+                        right: 2,
+                        top: 2,
+                        bottom: 2,
+                      ),
+                      thumbColor: thumbColor,
+                      child: SingleChildScrollView(
+                        controller: _vController,
+                        scrollDirection: Axis.vertical,
+                        child: codeContent,
+                      ),
+                    )
+                  : codeContent;
+
+              return SizedBox(
+                height: virtualHeight,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // 虚拟化行号列（仅绘制可视行号，避免构建超长行号 TextSpan）
+                    Container(
+                      width: lineNumberWidth,
+                      decoration: BoxDecoration(
+                        border: Border(right: BorderSide(color: borderColor)),
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.02)
+                            : Colors.black.withValues(alpha: 0.02),
+                      ),
+                      child: SelectionContainer.disabled(
+                        child: RepaintBoundary(
+                          child: VirtualizedLineNumberGutter(
+                            lineCount: lineIndex.lineCount,
+                            lineHeight: measuredLineHeight,
+                            width: lineNumberWidth,
+                            textStyle: effectiveBaseStyle.copyWith(
+                              color: lineNumberColor,
+                            ),
+                            verticalPadding: _kCodePadding,
+                            collapsedViewportHeight: virtualNeedsVerticalScroll
+                                ? _kCollapsedMaxHeight
+                                : null,
+                            collapsedScrollController:
+                                virtualNeedsVerticalScroll
+                                ? _vController
+                                : null,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Listener(
+                        behavior: HitTestBehavior.translucent,
+                        onPointerDown: (_) => recordCodeSelectionContext(),
+                        child: scrollableCode,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        }
+
+        final codeSpan = isAnsi
+            ? _buildAnsiTextSpan(
+                text,
+                baseStyle,
+                defaultForeground: _kAnsiDefaultForeground,
+                defaultBackground: _kAnsiDefaultBackground,
+              )
+            : _tokens != null
+            ? HighlighterService.instance.tokensToSpan(
+                _tokens!,
+                isDark: isDark,
+                baseStyle: baseStyle,
+              )
+            : TextSpan(text: text, style: baseStyle);
 
         return SizedBox(
           height: estimatedHeight,
@@ -448,7 +848,7 @@ class _CodeBlockWidgetState extends State<_CodeBlockWidget> {
                       physics: const NeverScrollableScrollPhysics(),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
-                          vertical: 12,
+                          vertical: _kCodePadding,
                           horizontal: 8,
                         ),
                         child: Text(
@@ -468,15 +868,7 @@ class _CodeBlockWidgetState extends State<_CodeBlockWidget> {
               Expanded(
                 child: Listener(
                   behavior: HitTestBehavior.translucent,
-                  onPointerDown: (_) {
-                    scheduleMicrotask(() {
-                      CodeSelectionContextTracker.instance.set(
-                        CodeSelectionContext(
-                          language: displayLanguage.toLowerCase(),
-                        ),
-                      );
-                    });
-                  },
+                  onPointerDown: (_) => recordCodeSelectionContext(),
                   child: RawScrollbar(
                     controller: _vController,
                     thumbVisibility: false,
@@ -506,7 +898,7 @@ class _CodeBlockWidgetState extends State<_CodeBlockWidget> {
                           controller: _hController,
                           scrollDirection: Axis.horizontal,
                           child: Padding(
-                            padding: const EdgeInsets.all(12),
+                            padding: const EdgeInsets.all(_kCodePadding),
                             child: Text.rich(codeSpan, softWrap: false),
                           ),
                         ),

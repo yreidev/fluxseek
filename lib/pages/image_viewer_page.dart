@@ -1,9 +1,11 @@
 import 'package:common_ui/common_ui.dart' show InteractionPageRouteBuilder;
 import 'package:app_icons/app_icons.dart';
+import 'dart:async' show unawaited;
 import 'dart:math' as math;
 
 import 'package:cross_file/cross_file.dart';
 import 'package:extended_image_lite/extended_image_lite.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +17,7 @@ import '../l10n/s.dart';
 import '../models/shortcut_binding.dart';
 import '../providers/shortcut_provider.dart';
 import '../services/app_cache_manager.dart';
+import '../services/image_decode_spec_memo.dart';
 import '../services/toast_service.dart';
 import '../utils/dialog_utils.dart';
 import '../utils/double_tap_zoom_controller.dart';
@@ -25,6 +28,7 @@ import '../utils/share_utils.dart';
 import '../utils/svg_utils.dart';
 import '../widgets/common/image_context_menu.dart';
 import '../widgets/common/loading_spinner.dart';
+import '../widgets/layout/immersive_insets_hold.dart';
 
 /// 图片查看器纯算法与策略工具（供主页面与单元测试复用）。
 abstract final class ImageViewerHelpers {
@@ -371,6 +375,11 @@ class _ImageViewerPageState extends State<ImageViewerPage>
   bool _memoryPressurePaused = false;
   bool _heroEnabled = true;
 
+  /// 系统栏是否被本页隐藏（沉浸模式）。退场起点据此提前恢复并配对释放安全区冻结。
+  bool _systemUiHidden = false;
+  ModalRoute<dynamic>? _route;
+  ValueListenable<bool>? _navUserGesture;
+
   final AppCacheManager _cacheManager = AppCacheManager();
   final Map<String, Size> _imageSizeCache = {};
   final Map<int, GlobalKey<ExtendedImageGestureState>> _gestureKeys = {};
@@ -418,11 +427,45 @@ class _ImageViewerPageState extends State<ImageViewerPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (!identical(route, _route)) {
+      _route?.animation?.removeStatusListener(_onRouteAnimationStatus);
+      _route = route;
+      _route?.animation?.addStatusListener(_onRouteAnimationStatus);
+    }
+    final userGesture = route?.navigator?.userGestureInProgressNotifier;
+    if (!identical(userGesture, _navUserGesture)) {
+      _navUserGesture?.removeListener(_onNavUserGestureChanged);
+      _navUserGesture = userGesture;
+      _navUserGesture?.addListener(_onNavUserGestureChanged);
+    }
     // 若从弹窗/对话框打开（非 PageRoute），关闭 Hero 退化为纯淡入淡出
-    _heroEnabled = ModalRoute.of(context) is PageRoute;
+    _heroEnabled = route is PageRoute;
     if (!_heroEnabled) {
       HeroVisibilityController.instance.setHiddenTagSilent(null);
     }
+  }
+
+  /// 退场起点（按钮/程序化 pop）：路由动画转 reverse 的第一帧即恢复系统栏。
+  void _onRouteAnimationStatus(AnimationStatus status) {
+    if (status != AnimationStatus.reverse) return;
+    _restoreSystemUIForExit();
+  }
+
+  /// 退场起点（预测返回/iOS 侧滑返回）：手势置位即恢复系统栏，取消时重新进入沉浸。
+  void _onNavUserGestureChanged() {
+    if (!(_route?.isCurrent ?? false)) return;
+    if (_navUserGesture?.value == true) {
+      _restoreSystemUIForExit();
+    } else if (!_showUI && !_systemUiHidden) {
+      _updateSystemUI();
+    }
+  }
+
+  /// 退场一开始就恢复系统栏，不等 dispose（退场动画播完才触发）。
+  /// 否则整段退场里底下页面都拿着归零的安全区。
+  void _restoreSystemUIForExit() {
+    if (_systemUiHidden) unawaited(_restoreSystemUI());
   }
 
   @override
@@ -434,13 +477,15 @@ class _ImageViewerPageState extends State<ImageViewerPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _route?.animation?.removeStatusListener(_onRouteAnimationStatus);
+    _navUserGesture?.removeListener(_onNavUserGestureChanged);
     _stopSpringAnimation();
     _springZoomController.dispose();
     _pageController?.dispose();
     _scrubScrollController.dispose();
     HeroVisibilityController.instance.clear();
     _activeHeroPage.dispose();
-    _restoreSystemUI();
+    unawaited(_restoreSystemUI());
     super.dispose();
   }
 
@@ -621,14 +666,41 @@ class _ImageViewerPageState extends State<ImageViewerPage>
 
   void _updateSystemUI() {
     if (_showUI) {
-      _restoreSystemUI();
+      unawaited(_restoreSystemUI());
     } else {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
+      if (_systemUiHidden || !mounted) return;
+      // 用 immersiveSticky 而非 manual+overlays:[]。
+      // Android 15+ 默认 edge-to-edge，manual 模式会被系统忽略导致隐藏后
+      // 无法恢复。immersiveSticky 是专为 fullscreen 设计的模式，Android 15+
+      // 仍正常工作，且边缘上滑可临时显示 system bars。
+      _systemUiHidden = true;
+      ImmersiveInsetsHold.begin(MediaQuery.of(context));
+      unawaited(
+        SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky),
+      );
     }
   }
 
-  void _restoreSystemUI() {
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  Future<void> _restoreSystemUI() async {
+    // 未进入沉浸模式，或已在退场起点恢复时，不再切换系统栏模式。
+    // 多余的 manual → edgeToEdge 切换也会触发安全区变化；普通查看时
+    // 没有启用安全区冻结，会让底下的输入框在 dispose 后上下跳动。
+    if (!_systemUiHidden) return;
+    _systemUiHidden = false;
+    ImmersiveInsetsHold.release();
+    // Flutter 3.41+ 引擎在 setSystemChromeEnabledSystemUIMode 的 EDGE_TO_EDGE
+    // 分支不清除前一个模式（immersiveSticky）设的 SYSTEM_UI_FLAG_FULLSCREEN
+    // 和 SYSTEM_UI_FLAG_HIDE_NAVIGATION，导致直接切 edgeToEdge 不能恢复 bars。
+    //
+    // 解决：先走 manual+all overlays 路径（对应 setSystemChromeEnabledSystemUIOverlays），
+    // 该路径会显式清除上述 immersive flags 并显示 bars；然后再切回 edgeToEdge
+    // 恢复全局 edge-to-edge 布局。
+    await SystemChrome.setEnabledSystemUIMode(
+      SystemUiMode.manual,
+      overlays: SystemUiOverlay.values,
+    );
+    if (_systemUiHidden) return;
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   }
 
   void _handleSingleTap(TapUpDetails details) {
@@ -1573,6 +1645,14 @@ class _ImageViewerPageState extends State<ImageViewerPage>
         onDoubleTap: (state) => _handleDoubleTap(state, imageUrl: url),
         loadStateChanged: (state) {
           if (state.extendedImageLoadState == LoadState.loading) {
+            final memo =
+                (thumbUrl != null ? ImageDecodeSpecMemo.peek(thumbUrl) : null) ??
+                ImageDecodeSpecMemo.peek(url);
+            if (memo != null) {
+              // 直接复用源图登记的精确 provider 实例，切勿重包 ResizeImage/wrapViewerProvider，
+              // 否则会破坏 ImageCache key 导致 miss。
+              return Image(image: memo, fit: BoxFit.contain);
+            }
             if (thumbUrl != null && thumbUrl != url) {
               return Image(
                 image: ImageViewerHelpers.wrapViewerProvider(
