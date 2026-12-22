@@ -1,17 +1,17 @@
 import 'dart:async';
 
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../settings/settings_model.dart';
 import '../../settings/settings_renderer.dart';
 
-/// 通用数据驱动设置页。
+import 'package:m3e_ui/m3e_ui.dart';
+
+/// 通用数据驱动设置页
 ///
-/// 接收 [SettingsGroup] 列表，使用 [SegmentedCardGroup] 渲染分段卡片列表
-/// （自动跟随主题 `SurfaceStyle`：segmented / outlined / flat，并为带稳定 key
-/// 的条目提供展开/收起动画），支持通过 [highlightId] 滚动定位并高亮。
+/// 接收 [SettingsGroup] 列表，渲染为 section header + 分段卡片 + SettingsRenderer 列表。
+/// 支持通过 [highlightId] 滚动定位到指定设置项并高亮。
 class SettingsGroupPage extends ConsumerStatefulWidget {
   final String title;
   final List<SettingsGroup> Function(BuildContext context) groupsBuilder;
@@ -67,6 +67,7 @@ class _SettingsGroupPageState extends ConsumerState<SettingsGroupPage> {
         alignment: 0.3,
       );
     }
+    // 2 秒后清除高亮
     _highlightTimer?.cancel();
     _highlightTimer = Timer(const Duration(seconds: 2), () {
       if (mounted) setState(() => _highlightedId = null);
@@ -85,6 +86,9 @@ class _SettingsGroupPageState extends ConsumerState<SettingsGroupPage> {
     final theme = Theme.of(context);
     final listView = ListView(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      // 搜索跳转定位依赖 GlobalKey.currentContext,而懒加载列表不会为视口外
+      // 的条目挂载 Element,ensureVisible 拿不到 context 会静默失败。带
+      // highlightId 进来时强制全量布局(设置页条目有限,代价可控)保证可达。
       scrollCacheExtent: widget.highlightId != null
           ? const ScrollCacheExtent.pixels(double.maxFinite)
           : null,
@@ -92,16 +96,15 @@ class _SettingsGroupPageState extends ConsumerState<SettingsGroupPage> {
         for (final group in groups)
           if (_hasVisibleItems(group)) ...[
             if (group.title.isNotEmpty) ...[
-              _buildSectionHeader(theme, group.title, group.icon),
+              _buildSectionHeader(
+                theme,
+                group.title,
+                group.icon,
+                group.trailing,
+              ),
               const SizedBox(height: 12),
             ],
-            if (group.wrapInCard)
-              SegmentedCardGroup(
-                gap: 3,
-                children: _buildKeyedItems(theme, group),
-              )
-            else
-              _buildLooseItems(theme, group),
+            _buildGroupItems(theme, group),
             const SizedBox(height: 24),
           ],
       ],
@@ -123,29 +126,26 @@ class _SettingsGroupPageState extends ConsumerState<SettingsGroupPage> {
     );
   }
 
-  List<Widget> _buildKeyedItems(ThemeData theme, SettingsGroup group) {
-    final effectiveItems = group.items.where((item) {
-      if (item is PlatformConditionalModel) return item.shouldShow;
-      return true;
-    }).toList();
-
-    return [for (final item in effectiveItems) _buildItem(theme, item)];
-  }
-
-  Widget _buildLooseItems(ThemeData theme, SettingsGroup group) {
-    final effectiveItems = group.items.where((item) {
-      if (item is PlatformConditionalModel) return item.shouldShow;
-      return true;
-    }).toList();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (int i = 0; i < effectiveItems.length; i++) ...[
-          _buildItem(theme, effectiveItems[i]),
-          if (i < effectiveItems.length - 1) const SizedBox(height: 12),
+  Widget _buildGroupItems(ThemeData theme, SettingsGroup group) {
+    // 先按 isVisible 过滤（含 SwitchModel.enabledWhen / PlatformConditionalModel）：
+    // 隐藏项若留在分段卡片组里会以零高占位，顶掉组尾的大圆角。
+    final effectiveItems = group.items
+        .where((item) => item.isVisible(ref))
+        .toList();
+    if (!group.wrapInCard) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (int i = 0; i < effectiveItems.length; i++) ...[
+            if (i > 0) const SizedBox(height: 12),
+            _buildItem(theme, effectiveItems[i]),
+          ],
         ],
-      ],
+      );
+    }
+
+    return SegmentedCardGroup(
+      children: [for (final item in effectiveItems) _buildItem(theme, item)],
     );
   }
 
@@ -161,28 +161,33 @@ class _SettingsGroupPageState extends ConsumerState<SettingsGroupPage> {
       color: isHighlighted
           ? theme.colorScheme.primaryContainer.withValues(alpha: 0.4)
           : Colors.transparent,
-      child: SettingsRenderer(model: model),
+      child: SettingsRenderer(model: model, visibilityChecked: true),
     );
   }
 
   bool _hasVisibleItems(SettingsGroup group) {
-    return group.items.any((item) {
-      if (item is PlatformConditionalModel) return item.shouldShow;
-      return true;
-    });
+    return group.items.any((item) => item.isVisible(ref));
   }
 
-  Widget _buildSectionHeader(ThemeData theme, String title, IconData icon) {
+  Widget _buildSectionHeader(
+    ThemeData theme,
+    String title,
+    IconData icon,
+    Widget? trailing,
+  ) {
     return Row(
       children: [
         Icon(icon, size: 18, color: context.emphasis.accent),
         const SizedBox(width: 8),
-        Text(
-          title,
-          style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w500,
+        Expanded(
+          child: Text(
+            title,
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w500,
+            ),
           ),
         ),
+        ?trailing,
       ],
     );
   }

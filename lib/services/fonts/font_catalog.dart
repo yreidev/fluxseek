@@ -163,6 +163,10 @@ class FontCatalog {
     return null;
   }
 
+  /// 从已加载的进程级目录缓存中按 id 查找字体条目。
+  static FontCatalogEntry? cachedById(String? id) =>
+      byId(_cached ?? const [], id);
+
   @visibleForTesting
   static void resetCache() => _cached = null;
 }

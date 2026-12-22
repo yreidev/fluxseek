@@ -383,10 +383,14 @@ class _MainAppState extends ConsumerState<MainApp> {
         // 仅注入 fontFamilyFallback，不调用 chinese_font_library 的
         // ThemeData.useSystemChineseFont（其基于 flutter/material 且会
         // 覆盖 Android OEM 字体并导致视觉偏粗）。
+        final hasPageBackground =
+            ref.watch(appBackgroundProvider.select((b) => b.hasImage)) ||
+            ref.watch(paperTextureEnabledProvider);
         final chineseFallback = SystemChineseFont.fontFamilyFallback;
         final themes = themeVisual.buildThemes(
           fontFamilyFallback: chineseFallback,
           fullscreenSwipeBack: fullscreenSwipeBack,
+          pageBackground: hasPageBackground,
           pageTransitionStyle: pageTransitionStyle,
           predictiveBackMode: predictiveBackMode,
         );
@@ -798,9 +802,11 @@ class _MainPageState extends ConsumerState<MainPage>
         // 恢复 cf_clearance 自动续期监控
         CfClearanceRefreshService().resume();
         // 检测剪贴板中的话题链接（FNV-1a 去重避免重复弹窗）
-        final navContext = navigatorKey.currentContext;
-        if (navContext != null) {
-          unawaited(ClipboardTopicLinkService.checkAndPrompt(navContext));
+        if (ref.read(preferencesProvider).clipboardTopicLinkDetection) {
+          final navContext = navigatorKey.currentContext;
+          if (navContext != null) {
+            unawaited(ClipboardTopicLinkService.checkAndPrompt(navContext));
+          }
         }
       });
     }
@@ -948,7 +954,8 @@ class _MainPageState extends ConsumerState<MainPage>
           NotificationQuickPanel.dismiss();
           return;
         }
-        if (_backExitGuard.shouldExit()) {
+        if (ref.read(preferencesProvider).exitOnSingleBack ||
+            _backExitGuard.shouldExit()) {
           SystemNavigator.pop();
         } else {
           ToastService.showInfo(S.current.toast_pressAgainToExit);

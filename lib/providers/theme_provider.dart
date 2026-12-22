@@ -210,12 +210,14 @@ class ThemeVisualKey {
   ({ThemeData light, ThemeData dark}) buildThemes({
     List<String>? fontFamilyFallback,
     bool fullscreenSwipeBack = true,
+    bool pageBackground = false,
     PageTransitionStyle pageTransitionStyle = PageTransitionStyle.slideParallax,
     PredictiveBackMode predictiveBackMode = PredictiveBackMode.nativeCard,
   }) => _ThemeDataMemoCache.getOrBuild(
     visualKey: this,
     fontFamilyFallback: fontFamilyFallback,
     fullscreenSwipeBack: fullscreenSwipeBack,
+    pageBackground: pageBackground,
     pageTransitionStyle: pageTransitionStyle,
     predictiveBackMode: predictiveBackMode,
   );
@@ -256,6 +258,7 @@ class _ThemeBuildCacheKey {
     required this.schemeVariant,
     required this.m3eEnabled,
     required this.fullscreenSwipeBack,
+    required this.pageBackground,
     required this.pageTransitionStyle,
     required this.predictiveBackMode,
     required this.activeAccentId,
@@ -270,6 +273,7 @@ class _ThemeBuildCacheKey {
   final DynamicSchemeVariant schemeVariant;
   final bool m3eEnabled;
   final bool fullscreenSwipeBack;
+  final bool pageBackground;
   final PageTransitionStyle pageTransitionStyle;
   final PredictiveBackMode predictiveBackMode;
   final String? activeAccentId;
@@ -287,6 +291,7 @@ class _ThemeBuildCacheKey {
           other.schemeVariant == schemeVariant &&
           other.m3eEnabled == m3eEnabled &&
           other.fullscreenSwipeBack == fullscreenSwipeBack &&
+          other.pageBackground == pageBackground &&
           other.pageTransitionStyle == pageTransitionStyle &&
           other.predictiveBackMode == predictiveBackMode &&
           other.activeAccentId == activeAccentId &&
@@ -302,6 +307,7 @@ class _ThemeBuildCacheKey {
     schemeVariant,
     m3eEnabled,
     fullscreenSwipeBack,
+    pageBackground,
     pageTransitionStyle,
     predictiveBackMode,
     activeAccentId,
@@ -341,6 +347,7 @@ class _ThemeDataMemoCache {
     required ThemeVisualKey visualKey,
     List<String>? fontFamilyFallback,
     bool fullscreenSwipeBack = true,
+    bool pageBackground = false,
     PageTransitionStyle pageTransitionStyle = PageTransitionStyle.slideParallax,
     PredictiveBackMode predictiveBackMode = PredictiveBackMode.nativeCard,
   }) {
@@ -354,6 +361,7 @@ class _ThemeDataMemoCache {
       schemeVariant: visualKey.schemeVariant,
       m3eEnabled: visualKey.m3eEnabled,
       fullscreenSwipeBack: fullscreenSwipeBack,
+      pageBackground: pageBackground,
       pageTransitionStyle: pageTransitionStyle,
       predictiveBackMode: predictiveBackMode,
       activeAccentId: visualKey.activeAccentId,
@@ -381,6 +389,7 @@ class _ThemeDataMemoCache {
       schemeVariant: visualKey.schemeVariant,
       m3eEnabled: visualKey.m3eEnabled,
       fullscreenSwipeBack: fullscreenSwipeBack,
+      pageBackground: pageBackground,
       pageTransitionStyle: pageTransitionStyle,
       predictiveBackMode: predictiveBackMode,
       accentId: visualKey.activeAccentId,

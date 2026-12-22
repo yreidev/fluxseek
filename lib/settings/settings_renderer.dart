@@ -1,49 +1,24 @@
-import 'package:app_icons/app_icons.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:m3e_ui/m3e_ui.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../l10n/s.dart';
 import 'settings_model.dart';
 
-/// 条件可见性动画包装器（前置开关关闭时平滑收起子项）。
-class SettingsConditionalVisibility extends StatelessWidget {
-  const SettingsConditionalVisibility({
-    super.key,
-    required this.visible,
-    required this.child,
-  });
-
-  final bool visible;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedSize(
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOutCubic,
-      alignment: Alignment.topCenter,
-      child: AnimatedOpacity(
-        duration: const Duration(milliseconds: 180),
-        opacity: visible ? 1.0 : 0.0,
-        child: visible
-            ? child
-            : const SizedBox(width: double.infinity, height: 0),
-      ),
-    );
-  }
-}
-
-/// 根据 SettingsModel 类型分派到对应的 Widget。
-///
-/// - `SwitchModel` 使用 [M3eSwitchListTile] 并附带轻触震动反馈；
-/// - `DoubleSliderModel` 移除局部 `SliderTheme` 覆写，跟随全局 M3E 滑块样式；
-/// - `PlatformConditionalModel` 带平滑展开/收起动画。
+/// 根据 SettingsModel 类型分派到对应的 Widget
 class SettingsRenderer extends ConsumerWidget {
   final SettingsModel model;
 
-  const SettingsRenderer({super.key, required this.model});
+  /// 分组已处理可见性时，退场动画继续渲染原内容。
+  final bool visibilityChecked;
+
+  const SettingsRenderer({
+    super.key,
+    required this.model,
+    this.visibilityChecked = false,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -55,10 +30,10 @@ class SettingsRenderer extends ConsumerWidget {
       IntSliderModel m => _buildIntSlider(context, ref, theme, m),
       ActionModel m => _buildAction(context, ref, theme, m),
       CustomModel m => m.builder(context, ref),
-      PlatformConditionalModel m => SettingsConditionalVisibility(
-        visible: m.shouldShow,
-        child: SettingsRenderer(model: m.inner),
-      ),
+      PlatformConditionalModel m =>
+        m.shouldShow
+            ? SettingsRenderer(model: m.inner)
+            : const SizedBox.shrink(),
     };
   }
 
@@ -68,10 +43,15 @@ class SettingsRenderer extends ConsumerWidget {
     ThemeData theme,
     SwitchModel m,
   ) {
+    // 依赖的前置开关关闭时整行隐藏(展示无意义;前置开启当场出现)
+    if (!visibilityChecked && !(m.enabledWhen?.call(ref) ?? true)) {
+      return const SizedBox.shrink();
+    }
     final value = m.getValue(ref);
+    final subtitle = m.subtitleBuilder?.call(ref) ?? m.subtitle;
     return M3eSwitchListTile(
       title: Text(m.title),
-      subtitle: m.subtitle != null ? Text(m.subtitle!) : null,
+      subtitle: subtitle != null ? Text(subtitle) : null,
       secondary: Icon(
         m.icon,
         color: value
@@ -126,6 +106,8 @@ class SettingsRenderer extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: 8),
+          // 不再本地覆盖 SliderTheme:滑块样式统一走全局主题
+          // (M3E 开 = year2023:false 新样式,关 = M3 经典)。
           Slider(
             value: value,
             min: m.min,
@@ -207,8 +189,10 @@ class SettingsRenderer extends ConsumerWidget {
       subtitle: displaySub != null
           ? Text(
               displaySub,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              maxLines: m.wrapSubtitle ? null : 1,
+              overflow: m.wrapSubtitle
+                  ? TextOverflow.visible
+                  : TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 12,
                 color: theme.colorScheme.onSurfaceVariant,

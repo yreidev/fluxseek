@@ -10,7 +10,21 @@ import '../navigation/nav_action_bus.dart';
 import '../services/network/request_scheduler_config.dart';
 import '../services/cf_clearance_refresh_service.dart';
 import '../services/network/cookie/android_cdp_feature.dart';
+import '../utils/blocked_user_filter.dart';
 import 'theme_provider.dart';
+
+/// 收藏页打开模式
+enum BookmarksOpenMode {
+  defaultRoute,
+  tabbedWorkspace;
+
+  static BookmarksOpenMode fromStorage(String? value) {
+    return BookmarksOpenMode.values.firstWhere(
+      (e) => e.name == value,
+      orElse: () => BookmarksOpenMode.defaultRoute,
+    );
+  }
+}
 
 /// 嵌套视图连接线样式
 enum NestedLineStyle {
@@ -113,6 +127,36 @@ class AppPreferences {
   /// 底栏入口 id 列表（顺序即显示顺序）
   final List<String> bottomNavIds;
 
+  /// 首页悬浮刷新按钮（独立于顶部下拉刷新）
+  final bool homeRefreshButton;
+
+  /// 剪贴板话题链接自动检测
+  final bool clipboardTopicLinkDetection;
+
+  /// 话题关键词过滤列表（本地）
+  final List<String> topicFilterKeywords;
+
+  /// 本地屏蔽用户名列表
+  final List<String> blockedUsernames;
+
+  /// 信息流显示已过滤条数提示
+  final bool showFilterHint;
+
+  /// Android 单次返回直接退出
+  final bool exitOnSingleBack;
+
+  /// 图片查看器直接划词选字（OCR）
+  final bool imageDirectTextSelect;
+
+  /// 稍后读入口位置（false=悬浮气泡, true=首页顶部卡片）
+  final bool readLaterInFeed;
+
+  /// 话题详情底栏滑动/长按手势开关
+  final bool progressGesturesEnabled;
+
+  /// 收藏页打开方式
+  final BookmarksOpenMode bookmarksOpenMode;
+
   const AppPreferences({
     required this.autoPanguSpacing,
     required this.displayPanguSpacing,
@@ -145,6 +189,16 @@ class AppPreferences {
     required this.bottomSingleTapAction,
     required this.bottomDoubleTapAction,
     required this.bottomNavIds,
+    this.homeRefreshButton = false,
+    this.clipboardTopicLinkDetection = true,
+    this.topicFilterKeywords = const [],
+    this.blockedUsernames = const [],
+    this.showFilterHint = true,
+    this.exitOnSingleBack = false,
+    this.imageDirectTextSelect = false,
+    this.readLaterInFeed = false,
+    this.progressGesturesEnabled = true,
+    this.bookmarksOpenMode = BookmarksOpenMode.defaultRoute,
   });
 
   AppPreferences copyWith({
@@ -179,6 +233,16 @@ class AppPreferences {
     NavTapAction? bottomSingleTapAction,
     NavTapAction? bottomDoubleTapAction,
     List<String>? bottomNavIds,
+    bool? homeRefreshButton,
+    bool? clipboardTopicLinkDetection,
+    List<String>? topicFilterKeywords,
+    List<String>? blockedUsernames,
+    bool? showFilterHint,
+    bool? exitOnSingleBack,
+    bool? imageDirectTextSelect,
+    bool? readLaterInFeed,
+    bool? progressGesturesEnabled,
+    BookmarksOpenMode? bookmarksOpenMode,
   }) {
     return AppPreferences(
       autoPanguSpacing: autoPanguSpacing ?? this.autoPanguSpacing,
@@ -215,6 +279,19 @@ class AppPreferences {
       bottomDoubleTapAction:
           bottomDoubleTapAction ?? this.bottomDoubleTapAction,
       bottomNavIds: bottomNavIds ?? this.bottomNavIds,
+      homeRefreshButton: homeRefreshButton ?? this.homeRefreshButton,
+      clipboardTopicLinkDetection:
+          clipboardTopicLinkDetection ?? this.clipboardTopicLinkDetection,
+      topicFilterKeywords: topicFilterKeywords ?? this.topicFilterKeywords,
+      blockedUsernames: blockedUsernames ?? this.blockedUsernames,
+      showFilterHint: showFilterHint ?? this.showFilterHint,
+      exitOnSingleBack: exitOnSingleBack ?? this.exitOnSingleBack,
+      imageDirectTextSelect:
+          imageDirectTextSelect ?? this.imageDirectTextSelect,
+      readLaterInFeed: readLaterInFeed ?? this.readLaterInFeed,
+      progressGesturesEnabled:
+          progressGesturesEnabled ?? this.progressGesturesEnabled,
+      bookmarksOpenMode: bookmarksOpenMode ?? this.bookmarksOpenMode,
     );
   }
 }
@@ -255,6 +332,19 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
   static const String _bottomDoubleTapActionKey =
       'pref_bottom_double_tap_action';
   static const String _bottomNavIdsKey = 'pref_bottom_nav_ids';
+  static const String _homeRefreshButtonKey = 'pref_home_refresh_button';
+  static const String _clipboardTopicLinkDetectionKey =
+      'pref_clipboard_topic_link_detection';
+  static const String _topicFilterKeywordsKey = 'pref_topic_filter_keywords';
+  static const String _blockedUsernamesKey = 'pref_blocked_usernames';
+  static const String _showFilterHintKey = 'pref_show_filter_hint';
+  static const String _exitOnSingleBackKey = 'pref_exit_on_single_back';
+  static const String _imageDirectTextSelectKey =
+      'pref_image_direct_text_select';
+  static const String _readLaterInFeedKey = 'pref_read_later_in_feed';
+  static const String _progressGesturesEnabledKey =
+      'pref_progress_gestures_enabled';
+  static const String _bookmarksOpenModeKey = 'pref_bookmarks_open_mode';
 
   static const _crashlyticsChannel = MethodChannel(
     'com.akuma.fluxseek/crashlytics',
@@ -309,6 +399,27 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
           bottomNavIds:
               _prefs.getStringList(_bottomNavIdsKey) ??
               const [NavEntryIds.home, NavEntryIds.profile],
+          homeRefreshButton: _prefs.getBool(_homeRefreshButtonKey) ?? false,
+          clipboardTopicLinkDetection:
+              _prefs.getBool(_clipboardTopicLinkDetectionKey) ?? true,
+          topicFilterKeywords: List.unmodifiable(
+            _prefs.getStringList(_topicFilterKeywordsKey) ?? const [],
+          ),
+          blockedUsernames: List.unmodifiable(
+            BlockedUserFilter.sanitizeUsernames(
+              _prefs.getStringList(_blockedUsernamesKey) ?? const [],
+            ),
+          ),
+          showFilterHint: _prefs.getBool(_showFilterHintKey) ?? true,
+          exitOnSingleBack: _prefs.getBool(_exitOnSingleBackKey) ?? false,
+          imageDirectTextSelect:
+              _prefs.getBool(_imageDirectTextSelectKey) ?? false,
+          readLaterInFeed: _prefs.getBool(_readLaterInFeedKey) ?? false,
+          progressGesturesEnabled:
+              _prefs.getBool(_progressGesturesEnabledKey) ?? true,
+          bookmarksOpenMode: BookmarksOpenMode.fromStorage(
+            _prefs.getString(_bookmarksOpenModeKey),
+          ),
         ),
       ) {
     isPortraitLocked = state.portraitLock;
@@ -500,6 +611,86 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
   Future<void> setBottomNavIds(List<String> ids) async {
     state = state.copyWith(bottomNavIds: ids);
     await _prefs.setStringList(_bottomNavIdsKey, ids);
+  }
+
+  Future<void> setHomeRefreshButton(bool enabled) async {
+    if (state.homeRefreshButton == enabled) return;
+    state = state.copyWith(homeRefreshButton: enabled);
+    await _prefs.setBool(_homeRefreshButtonKey, enabled);
+  }
+
+  Future<void> setClipboardTopicLinkDetection(bool enabled) async {
+    if (state.clipboardTopicLinkDetection == enabled) return;
+    state = state.copyWith(clipboardTopicLinkDetection: enabled);
+    await _prefs.setBool(_clipboardTopicLinkDetectionKey, enabled);
+  }
+
+  Future<void> setTopicFilterKeywords(List<String> keywords) async {
+    final cleaned = <String>[];
+    final seen = <String>{};
+    for (final item in keywords) {
+      final t = item.trim();
+      if (t.isEmpty || !seen.add(t.toLowerCase())) continue;
+      cleaned.add(t);
+    }
+    state = state.copyWith(topicFilterKeywords: List.unmodifiable(cleaned));
+    await _prefs.setStringList(_topicFilterKeywordsKey, cleaned);
+  }
+
+  Future<void> setBlockedUsernames(List<String> usernames) async {
+    final cleaned = BlockedUserFilter.sanitizeUsernames(usernames);
+    state = state.copyWith(blockedUsernames: List.unmodifiable(cleaned));
+    await _prefs.setStringList(_blockedUsernamesKey, cleaned);
+  }
+
+  Future<void> addBlockedUsername(String username) async {
+    final cleaned = BlockedUserFilter.stripAtPrefix(username);
+    if (cleaned.isEmpty) return;
+    await setBlockedUsernames([...state.blockedUsernames, cleaned]);
+  }
+
+  Future<void> removeBlockedUsername(String username) async {
+    final target = BlockedUserFilter.normalizeUsername(username);
+    final next = state.blockedUsernames
+        .where((u) => BlockedUserFilter.normalizeUsername(u) != target)
+        .toList();
+    await setBlockedUsernames(next);
+  }
+
+  Future<void> setShowFilterHint(bool enabled) async {
+    if (state.showFilterHint == enabled) return;
+    state = state.copyWith(showFilterHint: enabled);
+    await _prefs.setBool(_showFilterHintKey, enabled);
+  }
+
+  Future<void> setExitOnSingleBack(bool enabled) async {
+    if (state.exitOnSingleBack == enabled) return;
+    state = state.copyWith(exitOnSingleBack: enabled);
+    await _prefs.setBool(_exitOnSingleBackKey, enabled);
+  }
+
+  Future<void> setImageDirectTextSelect(bool enabled) async {
+    if (state.imageDirectTextSelect == enabled) return;
+    state = state.copyWith(imageDirectTextSelect: enabled);
+    await _prefs.setBool(_imageDirectTextSelectKey, enabled);
+  }
+
+  Future<void> setReadLaterInFeed(bool enabled) async {
+    if (state.readLaterInFeed == enabled) return;
+    state = state.copyWith(readLaterInFeed: enabled);
+    await _prefs.setBool(_readLaterInFeedKey, enabled);
+  }
+
+  Future<void> setProgressGesturesEnabled(bool enabled) async {
+    if (state.progressGesturesEnabled == enabled) return;
+    state = state.copyWith(progressGesturesEnabled: enabled);
+    await _prefs.setBool(_progressGesturesEnabledKey, enabled);
+  }
+
+  Future<void> setBookmarksOpenMode(BookmarksOpenMode mode) async {
+    if (state.bookmarksOpenMode == mode) return;
+    state = state.copyWith(bookmarksOpenMode: mode);
+    await _prefs.setString(_bookmarksOpenModeKey, mode.name);
   }
 
   void _syncSchedulerConfig() {
