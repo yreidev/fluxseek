@@ -1,26 +1,22 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:m3e_ui/m3e_ui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../l10n/s.dart';
 import '../../models/category.dart';
+import '../../pages/category_topics_page.dart';
 import '../../providers/nodeseek_providers.dart';
 import '../../providers/pinned_categories_provider.dart';
-import '../../utils/font_awesome_helper.dart';
 import '../../services/app_cache_manager.dart';
+import '../../utils/font_awesome_helper.dart';
 import '../../utils/url_helper.dart';
-import '../../pages/category_topics_page.dart';
-import '../../widgets/common/dismissible_popup_menu.dart';
-import '../../../../../l10n/s.dart';
+import '../common/category_tags_line.dart';
 
 // ============================================================
 // 工具函数
 // ============================================================
-
-Color _parseColor(String hex) {
-  try {
-    return Color(int.parse('FF$hex', radix: 16));
-  } catch (e) {
-    return Colors.grey;
-  }
-}
 
 /// 构建分类图标 widget
 /// [preferImage] 为 true 时图片优先（用于网格），false 时图标优先（用于 chips）
@@ -34,7 +30,6 @@ Widget _buildCategoryIcon(
   final faIcon = FontAwesomeHelper.getIcon(category.icon);
 
   if (preferImage) {
-    // 图片优先：logo → FA 图标 → lock → 色点
     if (logoUrl != null && logoUrl.isNotEmpty) {
       return Image(
         image: appImageProvider(UrlHelper.resolveUrlWithCdn(logoUrl)),
@@ -51,7 +46,6 @@ Widget _buildCategoryIcon(
     }
     if (faIcon != null) return Icon(faIcon, size: size * 0.7, color: color);
   } else {
-    // 图标优先：FA 图标 → logo → lock → 色点
     if (faIcon != null) return Icon(faIcon, size: size * 0.7, color: color);
     if (logoUrl != null && logoUrl.isNotEmpty) {
       return Image(
@@ -65,7 +59,7 @@ Widget _buildCategoryIcon(
   }
 
   if (category.readRestricted) {
-    return Icon(Icons.lock, size: size * 0.7, color: color);
+    return Icon(Symbols.lock_rounded, size: size * 0.7, color: color);
   }
 
   return _buildColorDot(color, size * 0.5);
@@ -95,10 +89,11 @@ Future<void> _showSubcategoryMenu({
       Rect.fromCenter(center: tapPosition, width: 0, height: 0),
       Offset.zero & overlay.size,
     ),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    shape: RoundedSuperellipseBorder(
+      borderRadius: context.shapes.borderRadius(16),
+    ),
     elevation: 6,
     items: [
-      // "全部"
       PopupMenuItem<Category>(
         value: parent,
         child: Row(
@@ -107,14 +102,16 @@ Future<void> _showSubcategoryMenu({
             const SizedBox(width: 10),
             Text(
               S.current.common_all,
-              style: const TextStyle(fontWeight: FontWeight.w600),
+              style: const TextStyle(fontWeight: FontWeight.w500),
             ),
           ],
         ),
       ),
-      // 子分类
       ...subcategories.map((sub) {
-        final subColor = _parseColor(sub.color);
+        final subColor = CategoryColorUtils.category(
+          sub.color,
+          Theme.of(context),
+        );
         return PopupMenuItem<Category>(
           value: sub,
           child: Row(
@@ -132,7 +129,9 @@ Future<void> _showSubcategoryMenu({
   if (result != null && context.mounted) {
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => CategoryTopicsPage(category: result)),
+      InteractionPageRoute(
+        builder: (_) => CategoryTopicsPage(category: result),
+      ),
     );
   }
 }
@@ -149,57 +148,23 @@ class CategoryTabManagerSheet extends ConsumerWidget {
     final pinnedIds = ref.watch(pinnedCategoriesProvider);
     final categoriesAsync = ref.watch(categoriesProvider);
     final categoryMapAsync = ref.watch(categoryMapProvider);
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
 
-    return Container(
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // 拖动柄
-          Center(
-            child: Container(
-              margin: const EdgeInsets.only(top: 12),
-              width: 32,
-              height: 4,
-              decoration: BoxDecoration(
-                color: colorScheme.outlineVariant.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          ),
-          // 标题
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-            child: Text(
-              S.current.category_browse,
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-          // 内容
-          Expanded(
-            child: categoriesAsync.when(
-              data: (categories) {
-                final categoryMap = categoryMapAsync.value ?? {};
-                return _BrowseContent(
-                  pinnedIds: pinnedIds,
-                  categories: categories,
-                  categoryMap: categoryMap,
-                );
-              },
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (e, _) => Center(
-                child: Text(S.current.category_loadFailed(e.toString())),
-              ),
-            ),
-          ),
-        ],
+    return AppSheetScaffold(
+      title: S.current.category_browse,
+      showCloseButton: false,
+      contentPadding: EdgeInsets.zero,
+      child: categoriesAsync.when(
+        data: (categories) {
+          final categoryMap = categoryMapAsync.value ?? {};
+          return _BrowseContent(
+            pinnedIds: pinnedIds,
+            categories: categories,
+            categoryMap: categoryMap,
+          );
+        },
+        loading: () => const Center(child: LoadingSpinner()),
+        error: (e, _) =>
+            Center(child: Text(S.current.category_loadFailed(e.toString()))),
       ),
     );
   }
@@ -226,17 +191,15 @@ class _BrowseContent extends ConsumerWidget {
         .whereType<Category>()
         .toList();
 
-    // 所有顶级分类
     final topCategories = categories
         .where((c) => c.parentCategoryId == null)
         .toList();
 
-    // 父→子映射
     final Map<int, List<Category>> subcategoryMap = {};
     for (final c in categories) {
       if (c.parentCategoryId != null) {
         subcategoryMap.putIfAbsent(c.parentCategoryId!, () => []);
-        subcategoryMap[c.parentCategoryId]!.add(c);
+        subcategoryMap[c.parentCategoryId!]!.add(c);
       }
     }
 
@@ -249,7 +212,7 @@ class _BrowseContent extends ConsumerWidget {
             Text(
               S.current.category_myCategories,
               style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w600,
+                fontWeight: FontWeight.w500,
                 color: colorScheme.outline,
                 letterSpacing: 0.5,
               ),
@@ -259,12 +222,12 @@ class _BrowseContent extends ConsumerWidget {
               onPressed: () {
                 Navigator.push(
                   context,
-                  MaterialPageRoute(
+                  InteractionPageRoute(
                     builder: (_) => const PinnedCategoryEditPage(),
                   ),
                 );
               },
-              icon: const Icon(Icons.edit_outlined, size: 14),
+              icon: const Icon(Symbols.edit_rounded, size: 14),
               label: Text(S.current.common_edit),
               style: TextButton.styleFrom(
                 visualDensity: VisualDensity.compact,
@@ -290,7 +253,10 @@ class _BrowseContent extends ConsumerWidget {
               spacing: 8,
               runSpacing: 8,
               children: pinnedCategories.map((category) {
-                final color = _parseColor(category.color);
+                final color = CategoryColorUtils.category(
+                  category.color,
+                  theme,
+                );
                 return _buildQuickChip(context, category, color);
               }).toList(),
             ),
@@ -302,14 +268,13 @@ class _BrowseContent extends ConsumerWidget {
         Text(
           S.current.category_allCategories,
           style: theme.textTheme.labelMedium?.copyWith(
-            fontWeight: FontWeight.w600,
+            fontWeight: FontWeight.w500,
             color: colorScheme.outline,
             letterSpacing: 0.5,
           ),
         ),
         const SizedBox(height: 12),
 
-        // 网格：全部 + 顶级分类
         GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
@@ -322,7 +287,7 @@ class _BrowseContent extends ConsumerWidget {
           itemCount: topCategories.length,
           itemBuilder: (context, index) {
             final category = topCategories[index];
-            final color = _parseColor(category.color);
+            final color = CategoryColorUtils.category(category.color, theme);
             final subs = subcategoryMap[category.id];
             final hasSubs = subs != null && subs.isNotEmpty;
 
@@ -350,7 +315,7 @@ class _BrowseContent extends ConsumerWidget {
                 } else {
                   Navigator.push(
                     context,
-                    MaterialPageRoute(
+                    InteractionPageRoute(
                       builder: (_) => CategoryTopicsPage(category: category),
                     ),
                   );
@@ -363,19 +328,17 @@ class _BrowseContent extends ConsumerWidget {
     );
   }
 
-  /// 我的分类区域的快捷 Chip（切换到对应 Tab）
   Widget _buildQuickChip(BuildContext context, Category category, Color color) {
     return GestureDetector(
-      onTap: () {
-        // 返回 category ID，TopicsPage 负责切换到对应 Tab
-        Navigator.pop(context, category.id);
-      },
+      onTap: () => Navigator.pop(context, category.id),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
+        decoration: ShapeDecoration(
           color: color.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: color.withValues(alpha: 0.2)),
+          shape: RoundedSuperellipseBorder(
+            borderRadius: context.shapes.borderRadius(6),
+            side: BorderSide(color: color.withValues(alpha: 0.2)),
+          ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -423,21 +386,22 @@ class _CategoryGridItem extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          // 圆形图标容器
           Container(
             width: 48,
             height: 48,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
+            decoration: ShapeDecoration(
               color: isSelected
                   ? color.withValues(alpha: 0.2)
                   : colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
-              border: isSelected ? Border.all(color: color, width: 2) : null,
+              shape: context.shapes.circle(
+                side: isSelected
+                    ? BorderSide(color: color, width: 2)
+                    : BorderSide.none,
+              ),
             ),
             child: Center(child: iconWidget ?? const SizedBox.shrink()),
           ),
           const SizedBox(height: 6),
-          // 名称 + 子分类箭头
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             mainAxisSize: MainAxisSize.min,
@@ -450,7 +414,7 @@ class _CategoryGridItem extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: isSelected
-                        ? FontWeight.bold
+                        ? FontWeight.w600
                         : FontWeight.normal,
                     color: isSelected ? color : colorScheme.onSurface,
                   ),
@@ -458,7 +422,7 @@ class _CategoryGridItem extends StatelessWidget {
               ),
               if (hasSubs)
                 Icon(
-                  Icons.arrow_drop_down,
+                  Symbols.arrow_drop_down_rounded,
                   size: 14,
                   color: colorScheme.outline,
                 ),
@@ -501,7 +465,7 @@ class PinnedCategoryEditPage extends ConsumerWidget {
             colorScheme: colorScheme,
           );
         },
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const Center(child: LoadingSpinner()),
         error: (e, _) =>
             Center(child: Text(S.current.category_loadFailed(e.toString()))),
       ),
@@ -531,28 +495,25 @@ class _EditContent extends ConsumerWidget {
         .whereType<Category>()
         .toList();
 
-    // 未 pin 的顶级分类
     final topLevel = categories
         .where((c) => c.parentCategoryId == null && !pinnedIds.contains(c.id))
         .toList();
 
-    // 未 pin 的子分类映射
     final Map<int, List<Category>> subMap = {};
     for (final c in categories) {
       if (c.parentCategoryId != null && !pinnedIds.contains(c.id)) {
         subMap.putIfAbsent(c.parentCategoryId!, () => []);
-        subMap[c.parentCategoryId]!.add(c);
+        subMap[c.parentCategoryId!]!.add(c);
       }
     }
 
     return ListView(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       children: [
-        // ---- 已添加 ----
         Text(
           S.current.common_added,
           style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w600,
+            fontWeight: FontWeight.w500,
             color: colorScheme.onSurfaceVariant,
           ),
         ),
@@ -586,13 +547,15 @@ class _EditContent extends ConsumerWidget {
             proxyDecorator: (child, index, animation) {
               return Material(
                 elevation: 2,
-                borderRadius: BorderRadius.circular(8),
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: context.shapes.borderRadius(8),
+                ),
                 child: child,
               );
             },
             itemBuilder: (context, index) {
               final category = pinnedCategories[index];
-              final color = _parseColor(category.color);
+              final color = CategoryColorUtils.category(category.color, theme);
               return _PinnedCategoryTile(
                 key: ValueKey(category.id),
                 category: category,
@@ -612,17 +575,15 @@ class _EditContent extends ConsumerWidget {
         const Divider(height: 1),
         const SizedBox(height: 12),
 
-        // ---- 可添加（网格） ----
         Text(
           S.current.category_available,
           style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w600,
+            fontWeight: FontWeight.w500,
             color: colorScheme.onSurfaceVariant,
           ),
         ),
         const SizedBox(height: 8),
 
-        // 网格展示可添加的顶级分类
         GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
@@ -635,7 +596,7 @@ class _EditContent extends ConsumerWidget {
           itemCount: topLevel.length,
           itemBuilder: (context, index) {
             final category = topLevel[index];
-            final color = _parseColor(category.color);
+            final color = CategoryColorUtils.category(category.color, theme);
             final subs = subMap[category.id];
             final hasSubs = subs != null && subs.isNotEmpty;
 
@@ -671,7 +632,6 @@ class _EditContent extends ConsumerWidget {
     );
   }
 
-  /// 弹出子分类菜单（添加模式：选择添加哪个）
   Future<void> _showAddSubcategoryMenu({
     required BuildContext context,
     required WidgetRef ref,
@@ -689,10 +649,15 @@ class _EditContent extends ConsumerWidget {
         Rect.fromCenter(center: tapPosition, width: 0, height: 0),
         Offset.zero & overlay.size,
       ),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      shape: RoundedSuperellipseBorder(
+        borderRadius: context.shapes.borderRadius(16),
+      ),
       elevation: 6,
       items: allItems.map((cat) {
-        final color = _parseColor(cat.color);
+        final color = CategoryColorUtils.category(
+          cat.color,
+          Theme.of(context),
+        );
         final isParent = cat.id == parent.id;
         return PopupMenuItem<Category>(
           value: cat,
@@ -704,7 +669,7 @@ class _EditContent extends ConsumerWidget {
                 child: Text(
                   isParent ? S.current.category_parentAll(cat.name) : cat.name,
                   style: TextStyle(
-                    fontWeight: isParent ? FontWeight.w600 : FontWeight.normal,
+                    fontWeight: isParent ? FontWeight.w500 : FontWeight.normal,
                   ),
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -750,9 +715,11 @@ class _PinnedCategoryTile extends StatelessWidget {
 
     return Container(
       margin: const EdgeInsets.only(bottom: 4),
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-        borderRadius: BorderRadius.circular(8),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: context.shapes.borderRadius(8),
+        ),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -785,7 +752,7 @@ class _PinnedCategoryTile extends StatelessWidget {
             GestureDetector(
               onTap: onRemove,
               child: Icon(
-                Icons.remove_circle_outline,
+                Symbols.remove_circle_rounded,
                 size: 20,
                 color: colorScheme.error,
               ),
@@ -794,7 +761,7 @@ class _PinnedCategoryTile extends StatelessWidget {
             ReorderableDragStartListener(
               index: index,
               child: Icon(
-                Icons.drag_indicator,
+                Symbols.drag_indicator_rounded,
                 size: 20,
                 color: colorScheme.outline,
               ),

@@ -1,20 +1,25 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:m3e_ui/m3e_ui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../l10n/s.dart';
+import '../models/category.dart';
 import '../models/topic.dart';
 import '../providers/nodeseek_providers.dart';
-import '../providers/selected_topic_provider.dart';
 import '../providers/preferences_provider.dart';
+import '../providers/selected_topic_provider.dart';
+import '../services/app_error_handler.dart';
 import '../utils/pagination_helper.dart';
-import '../widgets/topic/topic_list_skeleton.dart';
+import '../widgets/common/error_view.dart';
+import '../widgets/desktop_refresh_indicator.dart';
 import '../widgets/topic/sort_and_tags_bar.dart';
 import '../widgets/topic/topic_item_builder.dart';
-import '../widgets/common/error_view.dart';
-import 'topic_detail_page/topic_detail_page.dart';
+import '../widgets/topic/topic_list_skeleton.dart';
 import 'search_page.dart';
-import 'package:dio/dio.dart';
-import '../services/app_error_handler.dart';
-import '../l10n/s.dart';
-import '../widgets/desktop_refresh_indicator.dart';
+import 'topic_detail_page/topic_detail_page.dart';
 
 /// 标签话题列表页面
 class TagTopicsPage extends ConsumerStatefulWidget {
@@ -36,7 +41,6 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage> {
   int _page = 0;
   Object? _error;
 
-  // 本地筛选、排序状态（初始值从持久化偏好读取）
   late TopicListFilter _currentFilter;
   TopicSortOrder _currentOrder = TopicSortOrder.defaultOrder;
   bool _ascending = false;
@@ -112,7 +116,6 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage> {
     }
   }
 
-  /// 静默刷新（不显示 loading）
   Future<void> _silentRefresh() async {
     try {
       final service = ref.read(nodeSeekClientProvider);
@@ -216,10 +219,8 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage> {
   }
 
   Future<void> _openTopic(Topic topic) async {
-    // 标签详情页是独立 push 的页面，不在首页 MasterDetailLayout 内，
-    // 始终 push 全屏详情页，禁用 autoSwitchToMasterDetail 防止双栏模式下自动 pop。
     await Navigator.of(context).push(
-      MaterialPageRoute(
+      InteractionPageRoute(
         builder: (_) => TopicDetailPage(
           topicId: topic.id,
           initialTitle: topic.title,
@@ -228,7 +229,6 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage> {
       ),
     );
 
-    // 从话题详情返回后，静默刷新
     if (mounted) {
       _silentRefresh();
     }
@@ -238,6 +238,8 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage> {
   Widget build(BuildContext context) {
     final selectedTopicId = ref.watch(selectedTopicProvider).topicId;
     final isLoggedIn = ref.watch(currentUserProvider).value != null;
+    final categoryMap =
+        ref.watch(categoryMapProvider).value ?? const <int, Category>{};
 
     return Scaffold(
       appBar: AppBar(
@@ -245,10 +247,10 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage> {
         centerTitle: false,
         actions: [
           IconButton(
-            icon: const Icon(Icons.search),
+            icon: const Icon(Symbols.search_rounded),
             onPressed: () => Navigator.push(
               context,
-              MaterialPageRoute(
+              InteractionPageRoute(
                 builder: (_) => SearchPage(initialQuery: widget.tagName),
               ),
             ),
@@ -258,7 +260,6 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage> {
       ),
       body: Column(
         children: [
-          // 筛选 + 排序栏（不需要标签选择功能）
           SortAndTagsBar(
             currentFilter: _currentFilter,
             isLoggedIn: isLoggedIn,
@@ -270,14 +271,13 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage> {
             selectedTags: const [],
             onTagRemoved: (_) {},
           ),
-          // 列表
-          Expanded(child: _buildBody(selectedTopicId)),
+          Expanded(child: _buildBody(selectedTopicId, categoryMap)),
         ],
       ),
     );
   }
 
-  Widget _buildBody(int? selectedTopicId) {
+  Widget _buildBody(int? selectedTopicId, Map<int, Category> categoryMap) {
     if (_isLoading) {
       return const TopicListSkeleton(padding: EdgeInsets.all(12));
     }
@@ -287,19 +287,9 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage> {
     }
 
     if (_topics.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.inbox_outlined,
-              size: 48,
-              color: Theme.of(context).colorScheme.outline,
-            ),
-            const SizedBox(height: 12),
-            Text(context.l10n.tagTopics_empty),
-          ],
-        ),
+      return AppEmptyState(
+        icon: const Icon(Symbols.inbox_rounded),
+        title: context.l10n.tagTopics_empty,
       );
     }
 
@@ -318,7 +308,9 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage> {
                 child: Center(
                   child: Text(
                     context.l10n.common_noMore,
-                    style: const TextStyle(color: Colors.grey),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.outline,
+                    ),
                   ),
                 ),
               );
@@ -336,7 +328,7 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          Icons.refresh,
+                          Symbols.refresh_rounded,
                           size: 16,
                           color: Theme.of(context).colorScheme.primary,
                         ),
@@ -356,7 +348,7 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage> {
             }
             return const Padding(
               padding: EdgeInsets.all(16.0),
-              child: Center(child: CircularProgressIndicator()),
+              child: Center(child: LoadingSpinner(size: 24)),
             );
           }
 
@@ -368,9 +360,13 @@ class _TagTopicsPageState extends ConsumerState<TagTopicsPage> {
           return buildTopicItem(
             context: context,
             topic: topic,
+            style: topic.pinned
+                ? TopicItemStyle.compact
+                : TopicItemStyle.standard,
             isSelected: topic.id == selectedTopicId,
             onTap: () => _openTopic(topic),
             enableLongPress: enableLongPress,
+            categoryMap: categoryMap,
           );
         },
       ),

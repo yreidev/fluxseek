@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:app_icons/app_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -377,7 +378,7 @@ class _TopicTimelineSheetState extends State<TopicTimelineSheet> {
                                     ),
                                     const SizedBox(width: 6),
                                     Icon(
-                                      Icons.edit_outlined,
+                                      Symbols.edit_rounded,
                                       size: 16,
                                       color: theme.colorScheme.onSurfaceVariant
                                           .withValues(alpha: 0.5),

@@ -1,25 +1,29 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../models/topic.dart';
+import 'package:m3e_ui/m3e_ui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../l10n/s.dart';
 import '../models/category.dart';
+import '../models/search_filter.dart';
+import '../models/topic.dart';
 import '../providers/nodeseek_providers.dart';
-import '../providers/selected_topic_provider.dart';
 import '../providers/preferences_provider.dart';
+import '../providers/selected_topic_provider.dart';
+import '../services/app_error_handler.dart';
+import '../utils/dialog_utils.dart';
 import '../utils/pagination_helper.dart';
-import '../widgets/topic/topic_list_skeleton.dart';
+import '../widgets/common/error_view.dart';
+import '../widgets/common/tag_selection_sheet.dart';
+import '../widgets/desktop_refresh_indicator.dart';
 import '../widgets/topic/sort_and_tags_bar.dart';
 import '../widgets/topic/topic_item_builder.dart';
-import '../widgets/common/tag_selection_sheet.dart';
-import '../widgets/common/error_view.dart';
-import 'topic_detail_page/topic_detail_page.dart';
-import 'search_page.dart';
-import '../models/search_filter.dart';
-import 'package:dio/dio.dart';
-import '../services/app_error_handler.dart';
-import '../l10n/s.dart';
-import '../widgets/desktop_refresh_indicator.dart';
+import '../widgets/topic/topic_list_skeleton.dart';
 import 'create_topic_page.dart';
-import '../utils/dialog_utils.dart';
+import 'search_page.dart';
+import 'topic_detail_page/topic_detail_page.dart';
 
 /// 分类话题列表页面（独立页面，不影响首页筛选）
 class CategoryTopicsPage extends ConsumerStatefulWidget {
@@ -42,7 +46,6 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage> {
   Object? _error;
   String? _parentSlug;
 
-  // 本地筛选、排序和标签状态（独立于首页，初始值从持久化偏好读取）
   late TopicListFilter _currentFilter;
   TopicSortOrder _currentOrder = TopicSortOrder.defaultOrder;
   bool _ascending = false;
@@ -132,7 +135,6 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage> {
     }
   }
 
-  /// 静默刷新（不显示 loading）
   Future<void> _silentRefresh() async {
     try {
       final service = ref.read(nodeSeekClientProvider);
@@ -277,7 +279,7 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage> {
   Future<void> _createTopic() async {
     final topicId = await Navigator.push<int>(
       context,
-      MaterialPageRoute(
+      InteractionPageRoute(
         builder: (_) => CreateTopicPage(
           initialCategoryId: widget.category.id,
           initialTags: _selectedTags.isNotEmpty ? _selectedTags : null,
@@ -290,10 +292,8 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage> {
   }
 
   Future<void> _openTopic(Topic topic) async {
-    // 分类详情页是独立 push 的页面，不在首页 MasterDetailLayout 内，
-    // 始终 push 全屏详情页，禁用 autoSwitchToMasterDetail 防止双栏模式下自动 pop。
     await Navigator.of(context).push(
-      MaterialPageRoute(
+      InteractionPageRoute(
         builder: (_) => TopicDetailPage(
           topicId: topic.id,
           initialTitle: topic.title,
@@ -302,7 +302,6 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage> {
       ),
     );
 
-    // 从话题详情返回后，静默刷新最新状态
     if (mounted) {
       _silentRefresh();
     }
@@ -312,6 +311,8 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage> {
   Widget build(BuildContext context) {
     final selectedTopicId = ref.watch(selectedTopicProvider).topicId;
     final isLoggedIn = ref.watch(currentUserProvider).value != null;
+    final categoryMap =
+        ref.watch(categoryMapProvider).value ?? const <int, Category>{};
 
     return Scaffold(
       appBar: AppBar(
@@ -319,10 +320,10 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage> {
         centerTitle: false,
         actions: [
           IconButton(
-            icon: const Icon(Icons.search),
+            icon: const Icon(Symbols.search_rounded),
             onPressed: () => Navigator.push(
               context,
-              MaterialPageRoute(
+              InteractionPageRoute(
                 builder: (_) => SearchPage(
                   initialFilter: SearchFilter(
                     categoryId: widget.category.id,
@@ -339,7 +340,6 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage> {
       ),
       body: Column(
         children: [
-          // 筛选 + 排序 + 标签栏
           SortAndTagsBar(
             currentFilter: _currentFilter,
             isLoggedIn: isLoggedIn,
@@ -355,14 +355,13 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage> {
                 ? _CreateTopicButton(onPressed: _createTopic)
                 : null,
           ),
-          // 列表
-          Expanded(child: _buildBody(selectedTopicId)),
+          Expanded(child: _buildBody(selectedTopicId, categoryMap)),
         ],
       ),
     );
   }
 
-  Widget _buildBody(int? selectedTopicId) {
+  Widget _buildBody(int? selectedTopicId, Map<int, Category> categoryMap) {
     if (_isLoading) {
       return const TopicListSkeleton(padding: EdgeInsets.all(12));
     }
@@ -372,19 +371,9 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage> {
     }
 
     if (_topics.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.inbox_outlined,
-              size: 48,
-              color: Theme.of(context).colorScheme.outline,
-            ),
-            const SizedBox(height: 12),
-            Text(context.l10n.categoryTopics_empty),
-          ],
-        ),
+      return AppEmptyState(
+        icon: const Icon(Symbols.inbox_rounded),
+        title: context.l10n.categoryTopics_empty,
       );
     }
 
@@ -403,7 +392,9 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage> {
                 child: Center(
                   child: Text(
                     context.l10n.common_noMore,
-                    style: const TextStyle(color: Colors.grey),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.outline,
+                    ),
                   ),
                 ),
               );
@@ -421,7 +412,7 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          Icons.refresh,
+                          Symbols.refresh_rounded,
                           size: 16,
                           color: Theme.of(context).colorScheme.primary,
                         ),
@@ -441,7 +432,7 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage> {
             }
             return const Padding(
               padding: EdgeInsets.all(16.0),
-              child: Center(child: CircularProgressIndicator()),
+              child: Center(child: LoadingSpinner(size: 24)),
             );
           }
 
@@ -453,9 +444,13 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage> {
           return buildTopicItem(
             context: context,
             topic: topic,
+            style: topic.pinned
+                ? TopicItemStyle.compact
+                : TopicItemStyle.standard,
             isSelected: topic.id == selectedTopicId,
             onTap: () => _openTopic(topic),
             enableLongPress: enableLongPress,
+            categoryMap: categoryMap,
           );
         },
       ),
@@ -463,7 +458,6 @@ class _CategoryTopicsPageState extends ConsumerState<CategoryTopicsPage> {
   }
 }
 
-/// 创建话题快捷按钮（紧凑 chip 样式）
 class _CreateTopicButton extends StatelessWidget {
   final VoidCallback onPressed;
 
@@ -479,17 +473,21 @@ class _CreateTopicButton extends StatelessWidget {
       color: Colors.transparent,
       child: InkWell(
         onTap: onPressed,
-        borderRadius: BorderRadius.circular(8),
+        customBorder: RoundedSuperellipseBorder(
+          borderRadius: context.shapes.borderRadius(8),
+        ),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(
+          decoration: ShapeDecoration(
             color: bgColor,
-            borderRadius: BorderRadius.circular(8),
+            shape: RoundedSuperellipseBorder(
+              borderRadius: context.shapes.borderRadius(8),
+            ),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.edit_outlined, size: 14, color: fgColor),
+              Icon(Symbols.edit_rounded, size: 14, color: fgColor),
               const SizedBox(width: 4),
               Text(
                 context.l10n.categoryTopics_createPost,

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:collection';
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -34,7 +36,6 @@ class _ExcerptImageFetchLimiter {
     if (cached != null) return cached;
     final pending = _inFlight[topicId];
     if (pending != null) return pending;
-    // 严格单并发 + 最小间隔，宁可本次跳过也不堆积请求触发 429/CF
     if (_busy) return const [];
     final elapsed = DateTime.now().difference(_lastFetchAt);
     if (elapsed < minInterval) return const [];
@@ -147,7 +148,7 @@ class TopicExpandableExcerpt extends StatefulWidget {
     super.key,
     required this.text,
     this.topicId,
-    this.maxCollapsedLines = 2,
+    this.maxCollapsedLines = 3,
     this.style,
     this.dimmed = false,
     this.imageUrls = const [],
@@ -196,6 +197,9 @@ class _TopicExpandableExcerptState extends State<TopicExpandableExcerpt> {
   @override
   void didUpdateWidget(covariant TopicExpandableExcerpt oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.topicId != widget.topicId) {
+      _expanded = false;
+    }
     if (oldWidget.topicId != widget.topicId ||
         oldWidget.allowFetch != widget.allowFetch ||
         oldWidget.enableImageStrip != widget.enableImageStrip) {
@@ -234,7 +238,7 @@ class _TopicExpandableExcerptState extends State<TopicExpandableExcerpt> {
     final trimmed = widget.text.trim();
     if (trimmed.isEmpty) return;
     Clipboard.setData(ClipboardData(text: trimmed));
-    HapticFeedback.selectionClick();
+    HapticFeedback.lightImpact();
     ToastService.showSuccess(S.current.feedSocialUx_excerptCopied);
   }
 
@@ -247,13 +251,20 @@ class _TopicExpandableExcerptState extends State<TopicExpandableExcerpt> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final baseColor = theme.colorScheme.onSurfaceVariant;
-    final effectiveStyle = (widget.style ?? theme.textTheme.bodySmall)?.copyWith(
-      color: widget.dimmed ? baseColor.withValues(alpha: 0.6) : baseColor,
-      height: 1.4,
-    );
+    final effectiveStyle =
+        (widget.style ?? theme.textTheme.bodyMedium?.copyWith(fontSize: 13))
+            ?.copyWith(
+              color: widget.dimmed
+                  ? baseColor.withValues(alpha: 0.7)
+                  : baseColor,
+              height: 1.45,
+            );
     final images = widget.imageUrls.isNotEmpty
         ? widget.imageUrls.map(UrlHelper.resolveUrlWithCdn).toList()
         : _fetchedImages;
+    final reducedMotion =
+        MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.reduceMotionOf(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -279,22 +290,14 @@ class _TopicExpandableExcerptState extends State<TopicExpandableExcerpt> {
                     : TextOverflow.ellipsis,
               );
 
-              return GestureDetector(
+              final content = GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onLongPress: _copyExcerpt,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (hasOverflow || _expanded)
-                      AnimatedSize(
-                        duration: const Duration(milliseconds: 220),
-                        curve: Curves.easeOutCubic,
-                        alignment: Alignment.topLeft,
-                        child: excerptWidget,
-                      )
-                    else
-                      excerptWidget,
+                    excerptWidget,
                     if (hasOverflow || _expanded)
                       Padding(
                         padding: const EdgeInsets.only(top: 3),
@@ -308,7 +311,7 @@ class _TopicExpandableExcerptState extends State<TopicExpandableExcerpt> {
                                 _expanded
                                     ? context.l10n.feedSocialUx_collapseExcerpt
                                     : context.l10n.feedSocialUx_expandExcerpt,
-                                style: theme.textTheme.labelSmall?.copyWith(
+                                style: theme.textTheme.labelMedium?.copyWith(
                                   color: widget.dimmed
                                       ? theme.colorScheme.primary.withValues(
                                           alpha: 0.65,
@@ -320,9 +323,9 @@ class _TopicExpandableExcerptState extends State<TopicExpandableExcerpt> {
                               const SizedBox(width: 2),
                               Icon(
                                 _expanded
-                                    ? Icons.keyboard_arrow_up_rounded
-                                    : Icons.keyboard_arrow_down_rounded,
-                                size: 14,
+                                    ? Symbols.expand_less_rounded
+                                    : Symbols.expand_more_rounded,
+                                size: 16,
                                 color: widget.dimmed
                                     ? theme.colorScheme.primary.withValues(
                                         alpha: 0.65,
@@ -336,6 +339,16 @@ class _TopicExpandableExcerptState extends State<TopicExpandableExcerpt> {
                   ],
                 ),
               );
+
+              if ((hasOverflow || _expanded) && !reducedMotion) {
+                return AnimatedSize(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeInOut,
+                  alignment: Alignment.topLeft,
+                  child: content,
+                );
+              }
+              return content;
             },
           ),
         if (widget.enableImageStrip && images.isNotEmpty) ...[
@@ -360,10 +373,9 @@ class _TopicExpandableExcerptState extends State<TopicExpandableExcerpt> {
   }) {
     if (!maxWidth.isFinite || maxWidth <= 0) return false;
     final textScaler = MediaQuery.textScalerOf(context);
-    final baseFontSize = style?.fontSize ?? 12.0;
+    final baseFontSize = style?.fontSize ?? 13.0;
     final scaledFontSize = textScaler.scale(baseFontSize);
 
-    // 单行短文本快路径：即使全宽 CJK 字符也不可能超出一行，跳过 TextPainter 排版
     if (!text.contains('\n') &&
         text.length * scaledFontSize * 1.15 <= maxWidth * 0.9) {
       return false;
@@ -430,8 +442,8 @@ class _ThumbnailStrip extends StatelessWidget {
                   initialIndex: i,
                   enableShare: true,
                 ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
+                child: ClipRSuperellipse(
+                  borderRadius: context.shapes.borderRadius(8),
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
@@ -445,7 +457,7 @@ class _ThumbnailStrip extends StatelessWidget {
                           gaplessPlayback: true,
                           errorBuilder: (_, _, _) => Center(
                             child: Icon(
-                              Icons.broken_image_outlined,
+                              Symbols.broken_image_rounded,
                               size: 18,
                               color: theme.colorScheme.outline,
                             ),

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
+import '../../models/category.dart';
 import '../../models/topic.dart';
 import '../../providers/theme_provider.dart';
 import '../topic/topic_card.dart';
@@ -23,9 +24,10 @@ class _TopicCardPreviewState extends State<TopicCardPreview> {
     const Duration(minutes: 12),
   );
   Topic? _cachedTopic;
+  Map<int, Category>? _cachedCategoryMap;
   String? _cachedSignature;
 
-  Topic _previewTopic(BuildContext context) {
+  (Topic, Map<int, Category>) _previewData(BuildContext context) {
     final l10n = context.l10n;
     final signature = [
       l10n.themeGallery_previewTitle,
@@ -37,19 +39,29 @@ class _TopicCardPreviewState extends State<TopicCardPreview> {
 
     if (_cachedTopic == null || _cachedSignature != signature) {
       _cachedSignature = signature;
+      const previewCategoryId = 1;
+      _cachedCategoryMap = {
+        previewCategoryId: Category(
+          id: previewCategoryId,
+          name: l10n.themeGallery_previewCategory,
+          color: '25AAE2',
+          textColor: 'FFFFFF',
+          slug: 'tech',
+        ),
+      };
       _cachedTopic = Topic(
         id: -1,
         title: l10n.themeGallery_previewTitle,
         slug: 'theme-preview',
-        postsCount: 24,
-        replyCount: 23,
+        postsCount: 25,
+        replyCount: 24,
         views: 1280,
         likeCount: 42,
         excerpt: l10n.themeGallery_previewExcerpt,
         createdAt: _anchorTime,
         lastPostedAt: _anchorTime,
         lastPosterUsername: 'FluxSeek',
-        categoryId: '0',
+        categoryId: '$previewCategoryId',
         categorySlug: 'tech',
         categoryName: l10n.themeGallery_previewCategory,
         tags: [
@@ -68,12 +80,12 @@ class _TopicCardPreviewState extends State<TopicCardPreview> {
         unseen: true,
       );
     }
-    return _cachedTopic!;
+    return (_cachedTopic!, _cachedCategoryMap!);
   }
 
   @override
   Widget build(BuildContext context) {
-    final topic = _previewTopic(context);
+    final (topic, categoryMap) = _previewData(context);
     return IgnorePointer(
       child: AnimatedSize(
         duration: const Duration(milliseconds: 260),
@@ -88,6 +100,9 @@ class _TopicCardPreviewState extends State<TopicCardPreview> {
             child: TopicCard(
               topic: topic,
               displayConfig: widget.config,
+              categoryMap: categoryMap,
+              // 预览卡传入充裕可用宽度，确保在设置页开关点赞/浏览量时立刻所见即所得
+              statsAvailableWidth: 500,
             ),
           ),
         ),

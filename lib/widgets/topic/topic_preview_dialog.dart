@@ -1,5 +1,7 @@
 import 'dart:collection';
 
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,14 +17,14 @@ import '../../pages/topic_detail_page/topic_detail_page.dart';
 import '../../providers/nodeseek_providers.dart';
 import '../../providers/preferences_provider.dart';
 import '../../providers/read_later_provider.dart';
-import '../../services/app_cache_manager.dart';
+import '../../services/nodeseek/node_seek_client.dart';
 import '../../services/toast_service.dart';
-import '../../utils/dialog_utils.dart';
-import '../../utils/font_awesome_helper.dart';
+import '../../theme/app_colors.dart';
 import '../../utils/number_utils.dart';
 import '../../utils/share_utils.dart';
-import '../../utils/url_helper.dart';
+import '../common/category_tags_line.dart';
 import '../common/emoji_text.dart';
+import '../common/morphing_dialog_anchor.dart' as morphing;
 import '../common/relative_time_text.dart';
 import '../common/skeleton.dart';
 import '../common/smart_avatar.dart';
@@ -54,12 +56,20 @@ class TopicPreviewDialog extends ConsumerStatefulWidget {
   final Topic topic;
   final VoidCallback? onOpen;
   final List<PreviewAction>? actions;
+  final WidgetBuilder? customActionPanelBuilder;
+  final Future<String?> Function()? firstPostLoader;
+
+  /// 弹窗路由提供统一表面时，只构建内部内容。
+  final bool embedded;
 
   const TopicPreviewDialog({
     super.key,
     required this.topic,
     this.onOpen,
     this.actions,
+    this.customActionPanelBuilder,
+    this.firstPostLoader,
+    this.embedded = false,
   });
 
   static const int _maxCacheEntries = 16;
@@ -71,9 +81,17 @@ class TopicPreviewDialog extends ConsumerStatefulWidget {
 
   /// 预加载首帖 HTML（在长按 250ms 意图或桌面右键按下时调用）。
   static Future<String?> preload(WidgetRef ref, int topicId) {
+    return preloadWithClient(ref.read(nodeSeekClientProvider), topicId);
+  }
+
+  /// 通过 [NodeSeekClient] 直接预加载（供非 ConsumerWidget 处调用）。
+  static Future<String?> preloadWithClient(
+    NodeSeekClient client,
+    int topicId,
+  ) {
     return preloadWithLoader(
       topicId,
-      () => ref.read(nodeSeekClientProvider).getTopicFirstPostCooked(topicId),
+      () => client.getTopicFirstPostCooked(topicId),
     );
   }
 
@@ -114,91 +132,57 @@ class TopicPreviewDialog extends ConsumerStatefulWidget {
     return entry;
   }
 
-  /// 一镜到底预览弹窗入口；当提供 [sourceRect] 时从卡片位置展开。
+  /// 一镜到底预览弹窗入口；优先从 [sourceContext] 的 [MorphingDialogAnchor]
+  /// 截取快照平滑展开，退化到 [anchorRect]/[sourceRect] 或轻量淡入。
   static Future<void> show(
     BuildContext context, {
     required Topic topic,
     VoidCallback? onOpen,
     List<PreviewAction>? actions,
+    WidgetBuilder? customActionPanelBuilder,
+    Future<String?> Function()? firstPostLoader,
+    BuildContext? sourceContext,
+    Rect? anchorRect,
     Rect? sourceRect,
+    Color? anchorColor,
+    double anchorRadius = 10,
   }) {
-    return showMorphingPreviewDialog(
+    HapticFeedback.mediumImpact();
+    return morphing.showMorphingPreviewDialog(
       context,
-      topic: topic,
-      onOpen: onOpen,
-      actions: actions,
-      sourceRect: sourceRect,
+      sourceContext: sourceContext,
+      anchorRect: anchorRect ?? sourceRect,
+      anchorColor: anchorColor,
+      anchorRadius: anchorRadius,
+      builder: (context) => TopicPreviewDialog(
+        topic: topic,
+        onOpen: onOpen,
+        actions: actions,
+        customActionPanelBuilder: customActionPanelBuilder,
+        firstPostLoader: firstPostLoader,
+        embedded: true,
+      ),
     );
   }
 
-  /// 从 [sourceRect] 平滑形变至居中预览卡片。
+  /// 兼容旧入口：从 [sourceRect] 或 [sourceContext] 平滑形变至居中预览卡片。
   static Future<void> showMorphingPreviewDialog(
     BuildContext context, {
     required Topic topic,
     VoidCallback? onOpen,
     List<PreviewAction>? actions,
     Rect? sourceRect,
+    BuildContext? sourceContext,
+    Color? anchorColor,
   }) {
-    HapticFeedback.mediumImpact();
-
-    return showAppGeneralDialog(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: S.current.common_closePreview,
-      barrierColor: Colors.black54,
-      transitionDuration: const Duration(milliseconds: 240),
-      pageBuilder: (context, animation, secondaryAnimation) {
-        return TopicPreviewDialog(
-          topic: topic,
-          onOpen: onOpen,
-          actions: actions,
-        );
-      },
-      transitionBuilder: (context, animation, secondaryAnimation, child) {
-        final curved = CurvedAnimation(
-          parent: animation,
-          curve: Curves.easeOutCubic,
-          reverseCurve: Curves.easeInCubic,
-        );
-        if (sourceRect == null) {
-          return ScaleTransition(
-            scale: Tween<double>(begin: 0.92, end: 1.0).animate(curved),
-            child: FadeTransition(opacity: curved, child: child),
-          );
-        }
-
-        final screenSize = MediaQuery.sizeOf(context);
-        final targetWidth = (screenSize.width * 0.9).clamp(300.0, 500.0);
-        final targetHeight = (screenSize.height * 0.68).clamp(240.0, 620.0);
-        final targetRect = Rect.fromCenter(
-          center: Offset(screenSize.width / 2, screenSize.height / 2),
-          width: targetWidth,
-          height: targetHeight,
-        );
-        return FadeTransition(
-          opacity: curved,
-          child: AnimatedBuilder(
-            animation: curved,
-            child: RepaintBoundary(child: child),
-            builder: (context, cachedChild) {
-              final t = curved.value;
-              final current = Rect.lerp(sourceRect, targetRect, t)!;
-              final scaleX = (current.width / targetWidth).clamp(0.45, 1.0);
-              final scaleY = (current.height / targetHeight).clamp(0.45, 1.0);
-              final offset = current.center - targetRect.center;
-
-              return Transform.translate(
-                offset: offset,
-                child: Transform.scale(
-                  scaleX: scaleX,
-                  scaleY: scaleY,
-                  child: cachedChild,
-                ),
-              );
-            },
-          ),
-        );
-      },
+    return show(
+      context,
+      topic: topic,
+      onOpen: onOpen,
+      actions: actions,
+      sourceContext: sourceContext,
+      anchorRect: sourceRect,
+      anchorColor: anchorColor,
     );
   }
 
@@ -213,48 +197,15 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
   String? _firstPostCooked;
   bool _isLoading = true;
   bool _loadFailed = false;
-  bool _transitionSettled = false;
-  Animation<double>? _routeAnimation;
 
   Topic get topic => widget.topic;
+
+  bool get _canReadLater => topic.id > 0;
 
   @override
   void initState() {
     super.initState();
     _loadFirstPost();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_transitionSettled) return;
-    final animation = ModalRoute.of(context)?.animation;
-    if (animation == null ||
-        animation.status == AnimationStatus.completed ||
-        animation.value >= 0.99) {
-      _transitionSettled = true;
-      return;
-    }
-    if (!identical(_routeAnimation, animation)) {
-      _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
-      _routeAnimation = animation;
-      _routeAnimation!.addStatusListener(_onRouteAnimationStatus);
-    }
-  }
-
-  void _onRouteAnimationStatus(AnimationStatus status) {
-    if (status == AnimationStatus.completed && mounted && !_transitionSettled) {
-      _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
-      _routeAnimation = null;
-      setState(() => _transitionSettled = true);
-    }
-  }
-
-  @override
-  void dispose() {
-    _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
-    _routeAnimation = null;
-    super.dispose();
   }
 
   Future<void> _loadFirstPost() async {
@@ -266,7 +217,9 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
     }
 
     try {
-      final cooked = await TopicPreviewDialog.preload(ref, topic.id);
+      final cooked = widget.firstPostLoader != null
+          ? await widget.firstPostLoader!()
+          : await TopicPreviewDialog.preload(ref, topic.id);
       if (!mounted) return;
       setState(() {
         _firstPostCooked = cooked;
@@ -285,7 +238,6 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final cs = theme.colorScheme;
     final screenSize = MediaQuery.sizeOf(context);
     final maxWidth = screenSize.width * 0.9;
     final maxHeight = screenSize.height * 0.7;
@@ -294,17 +246,76 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
     final categoryId = int.tryParse(topic.categoryId);
     final category = _resolvePreviewCategory(topic, categoryMap?[categoryId]);
 
-    IconData? faIcon = FontAwesomeHelper.getIcon(category?.icon);
-    String? logoUrl = category?.uploadedLogo;
-    if (faIcon == null &&
-        (logoUrl == null || logoUrl.isEmpty) &&
-        category?.parentCategoryId != null) {
-      final parent = categoryMap?[category!.parentCategoryId];
-      faIcon = FontAwesomeHelper.getIcon(parent?.icon);
-      logoUrl = parent?.uploadedLogo;
-    }
-
     final hasActions = widget.actions != null && widget.actions!.isNotEmpty;
+    final hasCustomActionPanel = widget.customActionPanelBuilder != null;
+    final isMorphing = widget.embedded;
+
+    final sheetBody = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (hasCustomActionPanel)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+            child: widget.customActionPanelBuilder!(context),
+          ),
+        Flexible(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              hasCustomActionPanel ? 12 : 16,
+              20,
+              16,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildTitle(context, theme),
+                const SizedBox(height: 8),
+                _buildMetaRow(context, theme, category),
+                if (topic.tags.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  _buildTagsLine(context, theme),
+                ],
+                const SizedBox(height: 12),
+                _buildPostContent(context, theme),
+                if (_canReadLater) ...[
+                  const SizedBox(height: 12),
+                  _buildStats(theme),
+                ],
+              ],
+            ),
+          ),
+        ),
+        _buildBottomBar(context, theme),
+      ],
+    );
+
+    final contentColumn = Column(
+      key: const ValueKey('topic-preview-root'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: isMorphing
+              ? Material(type: MaterialType.transparency, child: sheetBody)
+              : Material(
+                  color: theme.colorScheme.surface,
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: context.shapes.borderRadius(20),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  elevation: 8,
+                  child: sheetBody,
+                ),
+        ),
+        if (hasActions) ...[
+          const SizedBox(height: 8),
+          _buildCustomActions(context, theme),
+        ],
+      ],
+    );
+
+    if (isMorphing) return contentColumn;
 
     return Center(
       child: ConstrainedBox(
@@ -312,59 +323,7 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
           maxWidth: maxWidth.clamp(300, 500),
           maxHeight: maxHeight,
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: Material(
-                color: cs.surface,
-                borderRadius: BorderRadius.circular(20),
-                clipBehavior: Clip.antiAlias,
-                elevation: 8,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Flexible(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            _buildTitle(context, theme),
-                            const SizedBox(height: 10),
-                            _buildAuthorInfo(context, theme),
-                            if (category != null || topic.tags.isNotEmpty) ...[
-                              const SizedBox(height: 10),
-                              _buildCategoryAndTags(
-                                context,
-                                theme,
-                                category,
-                                faIcon,
-                                logoUrl,
-                              ),
-                            ],
-                            const SizedBox(height: 14),
-                            _buildPostContent(context, theme),
-                            const SizedBox(height: 14),
-                            if (topic.posters.length > 1)
-                              _buildParticipants(context, theme),
-                            _buildCompactStats(context, theme),
-                          ],
-                        ),
-                      ),
-                    ),
-                    _buildActions(context, theme),
-                  ],
-                ),
-              ),
-            ),
-            if (hasActions) ...[
-              const SizedBox(height: 8),
-              _buildCustomActions(context, theme),
-            ],
-          ],
-        ),
+        child: contentColumn,
       ),
     );
   }
@@ -374,22 +333,21 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SkeletonBox(width: double.infinity, height: 14, borderRadius: 6),
-          SizedBox(height: 8),
-          SkeletonBox(width: double.infinity, height: 14, borderRadius: 6),
-          SizedBox(height: 8),
-          SkeletonBox(width: 220, height: 14, borderRadius: 6),
-          SizedBox(height: 12),
-          SkeletonBox(width: 150, height: 14, borderRadius: 6),
+          SkeletonBox(height: 12, width: double.infinity),
+          SizedBox(height: 10),
+          SkeletonBox(height: 12, width: double.infinity),
+          SizedBox(height: 10),
+          FractionallySizedBox(
+            widthFactor: 0.72,
+            child: SkeletonBox(height: 12),
+          ),
         ],
       ),
     );
   }
 
   Widget _buildPostContent(BuildContext context, ThemeData theme) {
-    if (_isLoading || !_transitionSettled) {
-      return _buildBodySkeleton();
-    }
+    if (_isLoading) return _buildBodySkeleton();
 
     if (_firstPostCooked != null &&
         _firstPostCooked!.isNotEmpty &&
@@ -401,14 +359,15 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
         html: _firstPostCooked!,
         compact: true,
         textStyle: theme.textTheme.bodyMedium?.copyWith(
-          height: 1.55,
+          height: 1.5,
           fontSize:
               (theme.textTheme.bodyMedium?.fontSize ?? 14) * contentFontScale,
         ),
         onInternalLinkTap: (topicId, topicSlug, postNumber) {
-          Navigator.of(context).pop();
-          Navigator.of(context).push(
-            MaterialPageRoute(
+          final navigator = Navigator.of(context);
+          navigator.pop();
+          navigator.push(
+            InteractionPageRoute(
               builder: (_) => TopicDetailPage(
                 topicId: topicId,
                 initialTitle: topicSlug,
@@ -427,7 +386,6 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
     return const SizedBox.shrink();
   }
 
-  /// 无色块轻风格 3 行降级摘要。
   Widget _buildExcerptFallback(ThemeData theme) {
     final cleanExcerpt = topic.excerpt!
         .replaceAll(_excerptHtmlTagRegex, ' ')
@@ -449,20 +407,20 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
       cleanExcerpt,
       style: theme.textTheme.bodyMedium?.copyWith(
         color: theme.colorScheme.onSurfaceVariant,
-        height: 1.55,
+        height: 1.6,
         fontSize:
             (theme.textTheme.bodyMedium?.fontSize ?? 14) * contentFontScale,
       ),
-      maxLines: 3,
+      maxLines: 8,
       overflow: TextOverflow.ellipsis,
     );
   }
 
   Widget _buildTitle(BuildContext context, ThemeData theme) {
     final titleStyle = theme.textTheme.titleMedium?.copyWith(
-      fontSize: 18,
-      fontWeight: FontWeight.bold,
-      height: 1.32,
+      fontSize: 17,
+      fontWeight: FontWeight.w600,
+      height: 1.35,
     );
     return Text.rich(
       TextSpan(
@@ -472,10 +430,10 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
             WidgetSpan(
               alignment: PlaceholderAlignment.middle,
               child: Padding(
-                padding: const EdgeInsets.only(right: 6),
+                padding: const EdgeInsets.only(right: 5),
                 child: Icon(
-                  Icons.lock_outline,
-                  size: 18,
+                  Symbols.lock_rounded,
+                  size: 17,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
@@ -484,339 +442,290 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
             WidgetSpan(
               alignment: PlaceholderAlignment.middle,
               child: Padding(
-                padding: const EdgeInsets.only(right: 6),
+                padding: const EdgeInsets.only(right: 5),
                 child: Icon(
-                  Icons.push_pin_rounded,
-                  size: 18,
-                  color: theme.colorScheme.primary,
+                  Symbols.push_pin_rounded,
+                  size: 17,
+                  color: context.emphasis.selected,
                 ),
               ),
             ),
           if (topic.hasAcceptedAnswer)
-            const WidgetSpan(
+            WidgetSpan(
               alignment: PlaceholderAlignment.middle,
               child: Padding(
-                padding: EdgeInsets.only(right: 6),
-                child: Icon(Icons.check_box, size: 18, color: Colors.green),
+                padding: const EdgeInsets.only(right: 5),
+                child: Icon(
+                  Symbols.check_box_rounded,
+                  size: 17,
+                  color: context.appColors.green,
+                ),
               ),
             ),
           ...EmojiText.buildEmojiSpans(context, topic.title, titleStyle),
         ],
       ),
+      maxLines: 3,
+      overflow: TextOverflow.ellipsis,
     );
   }
 
-  Widget _buildAuthorInfo(BuildContext context, ThemeData theme) {
+  Widget _buildMetaRow(
+    BuildContext context,
+    ThemeData theme,
+    Category? category,
+  ) {
     String? avatarUrl;
     String username;
-
     if (topic.posters.isNotEmpty && topic.posters.first.user != null) {
       final op = topic.posters.first.user!;
-      avatarUrl = op.getAvatarUrl(size: 56);
+      avatarUrl = op.getAvatarUrl(size: 40);
       username = op.username;
     } else {
       username = topic.lastPosterUsername ?? '';
     }
+    final metaColor = theme.colorScheme.onSurfaceVariant;
+    final separator = Text(
+      '·',
+      style: theme.textTheme.labelSmall?.copyWith(color: metaColor),
+    );
 
     return Row(
       children: [
-        SmartAvatar(imageUrl: avatarUrl, radius: 13, fallbackText: username),
+        SmartAvatar(imageUrl: avatarUrl, radius: 10, fallbackText: username),
         const SizedBox(width: 8),
-        Flexible(
-          child: Text(
-            username,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              fontWeight: FontWeight.w500,
-              color: theme.colorScheme.onSurface,
-            ),
-            overflow: TextOverflow.ellipsis,
+        Expanded(
+          child: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  username,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurface,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (category != null) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 5),
+                  child: separator,
+                ),
+                Flexible(
+                  child: GestureDetector(
+                    onTap: () {
+                      final navigator = Navigator.of(context);
+                      navigator.pop();
+                      navigator.push(
+                        InteractionPageRoute(
+                          builder: (_) =>
+                              CategoryTopicsPage(category: category),
+                        ),
+                      );
+                    },
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildCategoryDot(context, category),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            category.name,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: metaColor,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5),
+                child: separator,
+              ),
+              RelativeTimeText(
+                dateTime: topic.lastPostedAt,
+                style: theme.textTheme.labelSmall?.copyWith(color: metaColor),
+              ),
+            ],
           ),
         ),
-        if (topic.createdAt != null) ...[
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Text(
-              '·',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-          RelativeTimeText(
-            dateTime: topic.createdAt,
-            displayStyle: TimeDisplayStyle.prefixed,
-            prefix: S.current.topic_createdAt,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
+        if (topic.posters.length > 1) ...[
+          const SizedBox(width: 8),
+          _buildParticipantsStack(theme),
         ],
       ],
     );
   }
 
-  Widget _buildCategoryAndTags(
-    BuildContext context,
-    ThemeData theme,
-    Category? category,
-    IconData? faIcon,
-    String? logoUrl,
-  ) {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 6,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        if (category != null)
-          InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: () {
-              Navigator.of(context).pop();
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => CategoryTopicsPage(category: category),
-                ),
-              );
-            },
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-              decoration: BoxDecoration(
-                color: _parseColor(category.color).withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: _parseColor(category.color).withValues(alpha: 0.28),
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (faIcon != null)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 5),
-                      child: Icon(
-                        faIcon,
-                        size: 12,
-                        color: _parseColor(category.color),
-                      ),
-                    )
-                  else if (logoUrl != null && logoUrl.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 5),
-                      child: Image(
-                        image: appImageProvider(
-                          UrlHelper.resolveUrlWithCdn(logoUrl),
-                        ),
-                        width: 12,
-                        height: 12,
-                        fit: BoxFit.contain,
-                        errorBuilder: (_, _, _) => _buildCategoryDot(category),
-                      ),
-                    )
-                  else
-                    Padding(
-                      padding: const EdgeInsets.only(right: 5),
-                      child: _buildCategoryDot(category),
-                    ),
-                  Text(
-                    category.name,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      fontWeight: FontWeight.w500,
-                      color: theme.colorScheme.onSurface,
-                    ),
-                  ),
-                ],
-              ),
+  Widget _buildParticipantsStack(ThemeData theme) {
+    final participants = topic.posters.take(4).toList();
+    return SizedBox(
+      height: 18,
+      width: 18 + (participants.length - 1) * 12,
+      child: Stack(
+        children: List.generate(participants.length, (index) {
+          final poster = participants[index];
+          String? avatarUrl;
+          String fallback = '';
+          if (poster.user != null) {
+            avatarUrl = poster.user!.getAvatarUrl(size: 36);
+            fallback = poster.user!.username;
+          }
+          return Positioned(
+            left: index * 12.0,
+            child: SmartAvatar(
+              imageUrl: avatarUrl,
+              radius: 9,
+              fallbackText: fallback,
+              border: Border.all(color: theme.colorScheme.surface, width: 1.5),
             ),
-          ),
-        // 轻文本可点击 #tag 样式
+          );
+        }),
+      ),
+    );
+  }
+
+  Widget _buildTagsLine(BuildContext context, ThemeData theme) {
+    final metaColor = theme.colorScheme.onSurfaceVariant;
+    final style = theme.textTheme.labelSmall?.copyWith(color: metaColor);
+    final hashStyle = theme.textTheme.labelSmall?.copyWith(
+      color: metaColor.withValues(alpha: 0.6),
+    );
+    return Wrap(
+      spacing: 10,
+      runSpacing: 4,
+      children: [
         for (final tag in topic.tags)
-          InkWell(
-            borderRadius: BorderRadius.circular(6),
+          GestureDetector(
             onTap: () {
-              Navigator.of(context).pop();
-              Navigator.of(context).push(
-                MaterialPageRoute(
+              final navigator = Navigator.of(context);
+              navigator.pop();
+              navigator.push(
+                InteractionPageRoute(
                   builder: (_) => TagTopicsPage(tagName: tag.name),
                 ),
               );
             },
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-              child: Text(
-                '#${tag.name}',
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w400,
-                ),
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: '#', style: hashStyle),
+                  TextSpan(text: tag.name),
+                ],
               ),
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildParticipants(BuildContext context, ThemeData theme) {
-    final participants = topic.posters.take(5).toList();
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Row(
-        children: [
-          Text(
-            S.current.topic_participants,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: SizedBox(
-              height: 26,
-              child: Stack(
-                children: List.generate(participants.length, (index) {
-                  final poster = participants[index];
-                  String? avatarUrl;
-                  String fallback = '';
-                  if (poster.user != null) {
-                    avatarUrl = poster.user!.getAvatarUrl(size: 52);
-                    fallback = poster.user!.username;
-                  }
-                  return Positioned(
-                    left: index * 18.0,
-                    child: SmartAvatar(
-                      imageUrl: avatarUrl,
-                      radius: 13,
-                      fallbackText: fallback,
-                      border: Border.all(
-                        color: theme.colorScheme.surface,
-                        width: 1.5,
-                      ),
-                    ),
-                  );
-                }),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCompactStats(BuildContext context, ThemeData theme) {
-    final cs = theme.colorScheme;
-    final style = theme.textTheme.bodySmall?.copyWith(
-      color: cs.onSurfaceVariant,
-    );
-    return Wrap(
-      spacing: 14,
-      runSpacing: 6,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        _buildStatItem(
-          Icons.chat_bubble_outline_rounded,
-          '${(topic.postsCount - 1).clamp(0, 999999)}',
-          cs,
-          style,
-        ),
-        _buildStatItem(
-          Icons.favorite_border_rounded,
-          NumberUtils.formatCount(topic.likeCount),
-          cs,
-          style,
-        ),
-        _buildStatItem(
-          Icons.visibility_outlined,
-          NumberUtils.formatCount(topic.views),
-          cs,
-          style,
-        ),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.access_time, size: 14, color: cs.onSurfaceVariant),
-            const SizedBox(width: 4),
-            RelativeTimeText(
-              dateTime: topic.lastPostedAt,
-              displayStyle: TimeDisplayStyle.prefixed,
-              prefix: S.current.topic_lastReply,
               style: style,
             ),
-          ],
-        ),
+          ),
       ],
     );
   }
 
-  Widget _buildStatItem(
-    IconData icon,
-    String text,
-    ColorScheme cs,
-    TextStyle? style,
-  ) {
-    return Row(
+  Widget _buildStats(ThemeData theme) {
+    final metaColor = theme.colorScheme.onSurfaceVariant;
+    final statStyle = theme.textTheme.labelSmall?.copyWith(
+      color: metaColor,
+      fontWeight: FontWeight.w500,
+    );
+    final replies = (topic.postsCount - 1).clamp(0, 999999);
+
+    Widget stat(IconData icon, int count) => Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 14, color: cs.onSurfaceVariant),
-        const SizedBox(width: 4),
-        Text(text, style: style),
+        Icon(icon, size: 14, color: metaColor),
+        const SizedBox(width: 3),
+        Text(NumberUtils.formatCount(count), style: statStyle),
+      ],
+    );
+
+    return Wrap(
+      spacing: 14,
+      runSpacing: 4,
+      children: [
+        stat(Symbols.chat_bubble_rounded, replies),
+        stat(Symbols.favorite_border_rounded, topic.likeCount),
+        stat(Symbols.visibility_rounded, topic.views),
       ],
     );
   }
 
-  Widget _buildActions(BuildContext context, ThemeData theme) {
+  Widget _buildReadLaterButton(BuildContext context) {
     final isInReadLater = ref.watch(
       readLaterProvider.select((list) => list.any((e) => e.topicId == topic.id)),
     );
+    return IconButton(
+      onPressed: () {
+        final notifier = ref.read(readLaterProvider.notifier);
+        if (isInReadLater) {
+          notifier.remove(topic.id);
+          ToastService.showSuccess(S.current.feedSocialUx_readLaterRemoved);
+          Navigator.of(context).pop();
+        } else {
+          final added = notifier.add(
+            ReadLaterItem(
+              topicId: topic.id,
+              title: topic.title,
+              scrollToPostNumber: topic.lastReadPostNumber,
+              addedAt: DateTime.now(),
+            ),
+          );
+          ToastService.showSuccess(
+            added
+                ? S.current.feedSocialUx_readLaterAdded
+                : S.current.feedSocialUx_readLaterFull,
+          );
+          if (added) {
+            Navigator.of(context).pop();
+          }
+        }
+      },
+      icon: Icon(
+        Symbols.book_ribbon_rounded,
+        size: 20,
+        fill: isInReadLater ? 1 : 0,
+      ),
+      tooltip: isInReadLater
+          ? context.l10n.topicDetail_removeFromReadLater
+          : context.l10n.topicDetail_addToReadLater,
+      visualDensity: VisualDensity.compact,
+    );
+  }
+
+  Widget _buildBottomBar(BuildContext context, ThemeData theme) {
+    final details = FilledButton.icon(
+      style: _canReadLater
+          ? FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+            )
+          : null,
+      onPressed: () {
+        Navigator.of(context).pop();
+        widget.onOpen?.call();
+      },
+      icon: const Icon(Symbols.open_in_new_rounded, size: 18),
+      label: Text(S.current.common_viewDetails),
+    );
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      padding: EdgeInsets.fromLTRB(_canReadLater ? 12 : 20, 8, 12, 8),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerLow,
         border: Border(
           top: BorderSide(
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
+            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
           ),
         ),
       ),
       child: Row(
         children: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(S.current.common_close),
-          ),
-          const Spacer(),
-          IconButton(
-            onPressed: () {
-              final notifier = ref.read(readLaterProvider.notifier);
-              if (isInReadLater) {
-                notifier.remove(topic.id);
-                ToastService.showSuccess(
-                  S.current.feedSocialUx_readLaterRemoved,
-                );
-              } else {
-                final added = notifier.add(
-                  ReadLaterItem(
-                    topicId: topic.id,
-                    title: topic.title,
-                    scrollToPostNumber: topic.lastReadPostNumber,
-                    addedAt: DateTime.now(),
-                  ),
-                );
-                ToastService.showSuccess(
-                  added
-                      ? S.current.feedSocialUx_readLaterAdded
-                      : S.current.feedSocialUx_readLaterFull,
-                );
-              }
-            },
-            icon: Icon(
-              isInReadLater
-                  ? Icons.bookmark_added_rounded
-                  : Icons.bookmark_add_outlined,
-              size: 20,
-              color: isInReadLater ? theme.colorScheme.primary : null,
-            ),
-            tooltip: context.l10n.feedSocialUx_readLater,
-          ),
+          if (!_canReadLater) Expanded(child: _buildStats(theme)),
           IconButton(
             onPressed: () {
               final user = ref.read(currentUserProvider).value;
@@ -828,18 +737,23 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
               );
               SharePlus.instance.share(ShareParams(text: url));
             },
-            icon: const Icon(Icons.share_outlined, size: 20),
+            icon: const Icon(Symbols.share_rounded, size: 20),
             tooltip: S.current.common_share,
+            visualDensity: VisualDensity.compact,
           ),
-          const SizedBox(width: 6),
-          FilledButton.icon(
-            onPressed: () {
-              Navigator.of(context).pop();
-              widget.onOpen?.call();
-            },
-            icon: const Icon(Icons.open_in_new, size: 17),
-            label: Text(S.current.common_viewDetails),
-          ),
+          if (_canReadLater) ...[
+            _buildReadLaterButton(context),
+            Expanded(
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                heightFactor: 1,
+                child: details,
+              ),
+            ),
+          ] else ...[
+            const SizedBox(width: 4),
+            details,
+          ],
         ],
       ),
     );
@@ -848,7 +762,9 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
   Widget _buildCustomActions(BuildContext context, ThemeData theme) {
     return Material(
       color: theme.colorScheme.surface,
-      borderRadius: BorderRadius.circular(14),
+      shape: RoundedSuperellipseBorder(
+        borderRadius: context.shapes.borderRadius(14),
+      ),
       clipBehavior: Clip.antiAlias,
       elevation: 8,
       child: Column(
@@ -899,13 +815,19 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
     );
   }
 
-  Widget _buildCategoryDot(Category category) {
+  Widget _buildCategoryDot(BuildContext context, Category category) {
+    final theme = Theme.of(context);
     return Container(
       width: 8,
       height: 8,
-      decoration: BoxDecoration(
-        color: _parseColor(category.color),
-        shape: BoxShape.circle,
+      decoration: ShapeDecoration(
+        color: CategoryColorUtils.readableOn(
+          CategoryColorUtils.category(category.color, theme),
+          theme.brightness,
+        ),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: context.shapes.borderRadius(2),
+        ),
       ),
     );
   }
@@ -924,14 +846,5 @@ class _TopicPreviewDialogState extends ConsumerState<TopicPreviewDialog> {
       textColor: 'FFFFFF',
       slug: slug ?? '',
     );
-  }
-
-  Color _parseColor(String hex) {
-    final cleaned = hex.replaceAll('#', '');
-    if (cleaned.length == 6) {
-      final parsed = int.tryParse('0xFF$cleaned');
-      if (parsed != null) return Color(parsed);
-    }
-    return Colors.grey;
   }
 }

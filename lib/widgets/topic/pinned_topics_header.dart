@@ -1,195 +1,145 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/s.dart';
+import '../../utils/responsive.dart';
 
-/// 可折叠置顶话题分组容器。
-///
-/// 折叠态展示置顶数量、未读角标与一键已读按钮；
-/// 展开态将置顶卡片收纳在轻量的分段圆角卡片组中，降低首屏噪音。
-class PinnedTopicsHeader extends StatefulWidget {
-  const PinnedTopicsHeader({
-    super.key,
-    required this.pinnedCount,
-    this.unreadCount = 0,
-    this.initiallyExpanded = false,
-    this.expanded,
-    this.onToggle,
-    this.onMarkAllRead,
-    required this.children,
-  });
+/// 置顶话题分组的形状：标题行与各置顶话题按分段卡片的规则逐项绘制
+/// （[SegmentedCardItem]），外观随主题的分段卡片样式切换。
+abstract final class PinnedTopicsGroup {
+  static const double outerRadius = 12;
+  static const double innerRadius = 4;
+  static const double gap = 2;
 
-  final int pinnedCount;
-  final int unreadCount;
-  final bool initiallyExpanded;
-  final bool? expanded;
-  final ValueChanged<bool>? onToggle;
-  final VoidCallback? onMarkAllRead;
-  final List<Widget> children;
-
-  @override
-  State<PinnedTopicsHeader> createState() => _PinnedTopicsHeaderState();
+  /// 分组之后与普通话题之间的距离
+  static const double trailingGap = 8;
 }
 
-class _PinnedTopicsHeaderState extends State<PinnedTopicsHeader> {
-  late bool _localExpanded;
+/// 置顶话题分组入口，折叠时仍可查看数量并一键已读。
+class PinnedTopicsHeader extends StatelessWidget {
+  const PinnedTopicsHeader({
+    super.key,
+    required this.count,
+    required this.unreadCount,
+    required this.expanded,
+    required this.markingRead,
+    required this.onToggle,
+    this.onMarkRead,
+  });
 
-  bool get _isExpanded => widget.expanded ?? _localExpanded;
-
-  @override
-  void initState() {
-    super.initState();
-    _localExpanded = widget.initiallyExpanded;
-  }
-
-  void _handleToggle() {
-    final next = !_isExpanded;
-    if (widget.expanded == null) {
-      setState(() => _localExpanded = next);
-    }
-    widget.onToggle?.call(next);
-  }
+  final int count;
+  final int unreadCount;
+  final bool expanded;
+  final bool markingRead;
+  final VoidCallback onToggle;
+  final VoidCallback? onMarkRead;
 
   @override
   Widget build(BuildContext context) {
-    if (widget.pinnedCount <= 0) return const SizedBox.shrink();
-
     final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final expanded = _isExpanded;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Material(
-        color: cs.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(14),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            InkWell(
-              onTap: _handleToggle,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 9,
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.push_pin_rounded,
-                      size: 16,
-                      color: cs.primary,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      context.l10n.feedSocialUx_pinnedTopics,
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: cs.onSurface,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: cs.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        context.l10n.feedSocialUx_pinnedCount(
-                          widget.pinnedCount,
-                        ),
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: cs.onSurfaceVariant,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                    if (widget.unreadCount > 0) ...[
-                      const SizedBox(width: 6),
-                      Container(
+    final colors = theme.colorScheme;
+    // 展开时标题行是分组首项，后面紧跟各置顶话题；折叠时自成一组
+    final segments = expanded ? count + 1 : 1;
+    final shape = RoundedSuperellipseBorder(
+      borderRadius: SegmentedCardItem.borderRadiusOf(
+        context,
+        index: 0,
+        count: segments,
+        outerRadius: PinnedTopicsGroup.outerRadius,
+        innerRadius: PinnedTopicsGroup.innerRadius,
+      ),
+    );
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          maxWidth: Breakpoints.maxContentWidth,
+        ),
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: expanded ? 0 : PinnedTopicsGroup.trailingGap,
+          ),
+          child: SegmentedCardItem(
+            index: 0,
+            count: segments,
+            outerRadius: PinnedTopicsGroup.outerRadius,
+            innerRadius: PinnedTopicsGroup.innerRadius,
+            gap: PinnedTopicsGroup.gap,
+            color: _baseColor(context),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Semantics(
+                    button: true,
+                    expanded: expanded,
+                    child: InkWell(
+                      key: const ValueKey('pinned-topics-toggle'),
+                      onTap: onToggle,
+                      customBorder: shape,
+                      child: Padding(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 1,
+                          horizontal: 12,
+                          vertical: 14,
                         ),
-                        decoration: BoxDecoration(
-                          color: cs.primary,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          widget.unreadCount > 99
-                              ? '99+'
-                              : '${widget.unreadCount}',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: cs.onPrimary,
-                            fontWeight: FontWeight.w600,
-                            fontSize: 10,
-                          ),
-                        ),
-                      ),
-                    ],
-                    const Spacer(),
-                    if (widget.onMarkAllRead != null && widget.unreadCount > 0)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 4),
-                        child: TextButton(
-                          onPressed: widget.onMarkAllRead,
-                          style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 2,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${context.l10n.feedSocialUx_pinnedTopics} · ${context.l10n.feedSocialUx_pinnedCount(count)}',
+                                style: theme.textTheme.labelLarge,
+                              ),
                             ),
-                            minimumSize: const Size(0, 28),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          child: Text(
-                            context.l10n.feedSocialUx_markPinnedRead,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: cs.primary,
-                              fontWeight: FontWeight.w600,
+                            if (unreadCount > 0) ...[
+                              const SizedBox(width: 4),
+                              Badge(
+                                label: Text(
+                                  unreadCount > 99 ? '99+' : '$unreadCount',
+                                ),
+                              ),
+                            ],
+                            const SizedBox(width: 4),
+                            AnimatedRotation(
+                              turns: expanded ? 0.5 : 0,
+                              duration:
+                                  (MediaQuery.disableAnimationsOf(context) ||
+                                      MediaQuery.reduceMotionOf(context))
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 180),
+                              child: Icon(
+                                Symbols.expand_more_rounded,
+                                size: 20,
+                                color: colors.onSurfaceVariant,
+                              ),
                             ),
-                          ),
-                        ),
-                      ),
-                    Tooltip(
-                      message: expanded
-                          ? context.l10n.feedSocialUx_collapsePinned
-                          : context.l10n.feedSocialUx_expandPinned,
-                      child: AnimatedRotation(
-                        turns: expanded ? 0.5 : 0.0,
-                        duration: const Duration(milliseconds: 220),
-                        curve: Curves.easeOutCubic,
-                        child: Icon(
-                          Icons.keyboard_arrow_down_rounded,
-                          size: 20,
-                          color: cs.onSurfaceVariant,
+                          ],
                         ),
                       ),
                     ),
-                  ],
+                  ),
                 ),
-              ),
+                if (onMarkRead != null || markingRead)
+                  IconButton(
+                    key: const ValueKey('pinned-topics-mark-read'),
+                    tooltip: context.l10n.feedSocialUx_markPinnedRead,
+                    onPressed: markingRead ? null : onMarkRead,
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
+                    icon: markingRead
+                        ? const LoadingSpinner(size: 20)
+                        : const Icon(Symbols.done_all_rounded, size: 20),
+                  ),
+              ],
             ),
-            AnimatedSize(
-              duration: const Duration(milliseconds: 240),
-              curve: Curves.easeOutCubic,
-              alignment: Alignment.topCenter,
-              child: expanded
-                  ? Padding(
-                      padding: const EdgeInsets.fromLTRB(6, 0, 6, 4),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: widget.children,
-                      ),
-                    )
-                  : const SizedBox.shrink(),
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
+
+  /// 与置顶话题行相同的底色：有页面背景时透出背景，否则按分段卡片样式
+  static Color? _baseColor(BuildContext context) =>
+      PageBackgroundScope.isActive(context) ? Colors.transparent : null;
 }

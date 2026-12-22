@@ -1,11 +1,14 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../../l10n/s.dart';
 import '../../providers/topic_list/filter_provider.dart';
 import '../../providers/topic_list/sort_provider.dart';
 import '../common/topic_badges.dart';
 import 'filter_dropdown.dart';
-import '../../../../../l10n/s.dart';
 
-/// 筛选选项定义
+/// 筛选选项定义（仅 NodeSeek 可靠支持的模式）
 List<(TopicListFilter, String)> get filterOptions => [
   for (final filter in supportedTopicListFilters)
     if (filter == TopicListFilter.latest)
@@ -20,7 +23,7 @@ String filterLabel(TopicListFilter filter) {
   return S.current.topic_filterLatest;
 }
 
-/// 筛选下拉 + 排序下拉 + 标签 chips（固定在 Tab 和列表之间）
+/// 筛选下拉 + 排序下拉 + 标签 chips（用于分类话题页 / 标签话题页）
 ///
 /// 纯 callback-based，不再内部读写任何 provider。
 class SortAndTagsBar extends StatelessWidget {
@@ -55,60 +58,56 @@ class SortAndTagsBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    return Container(
-      color: Theme.of(context).scaffoldBackgroundColor,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      child: Row(
-        children: [
-          // 筛选下拉
-          FilterDropdown(
-            currentFilter: currentFilter,
-            isLoggedIn: isLoggedIn,
-            onFilterChanged: onFilterChanged,
-          ),
-          const SizedBox(width: 6),
-          // 排序下拉
-          OrderDropdown(
-            currentOrder: currentOrder,
-            ascending: ascending,
-            onOrderChanged: onOrderChanged,
-            onToggleAscending: onToggleAscending,
-          ),
-          const SizedBox(width: 8),
-          // 标签区域
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  // 已选标签 chips
-                  ...selectedTags.map(
-                    (tag) => Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: RemovableTagBadge(
-                        name: tag,
-                        onDeleted: () => onTagRemoved(tag),
-                        size: const BadgeSize(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
+    return PageBackdrop(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: Row(
+          children: [
+            FilterDropdown(
+              currentFilter: currentFilter,
+              isLoggedIn: isLoggedIn,
+              onFilterChanged: onFilterChanged,
+            ),
+            const SizedBox(width: 6),
+            OrderDropdown(
+              currentOrder: currentOrder,
+              ascending: ascending,
+              onOrderChanged: onOrderChanged,
+              onToggleAscending: onToggleAscending,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    ...selectedTags.map(
+                      (tag) => Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: RemovableTagBadge(
+                          name: tag,
+                          onDeleted: () => onTagRemoved(tag),
+                          size: const BadgeSize(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            radius: 6,
+                            iconSize: 12,
+                            fontSize: 12,
                           ),
-                          radius: 6,
-                          iconSize: 12,
-                          fontSize: 12,
                         ),
                       ),
                     ),
-                  ),
-                  // 添加标签按钮
-                  if (onAddTag != null)
-                    _AddTagButton(colorScheme: colorScheme, onTap: onAddTag!),
-                ],
+                    if (onAddTag != null)
+                      _AddTagButton(colorScheme: colorScheme, onTap: onAddTag!),
+                  ],
+                ),
               ),
             ),
-          ),
-          if (trailing != null) ...[const SizedBox(width: 8), trailing!],
-        ],
+            if (trailing != null) ...[const SizedBox(width: 8), trailing!],
+          ],
+        ),
       ),
     );
   }
@@ -124,22 +123,30 @@ class _AddTagButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
+      customBorder: RoundedSuperellipseBorder(
+        borderRadius: context.shapes.borderRadius(6),
+      ),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          border: Border.all(
-            color: colorScheme.outlineVariant.withValues(alpha: 0.5),
+        decoration: ShapeDecoration(
+          shape: RoundedSuperellipseBorder(
+            borderRadius: context.shapes.borderRadius(6),
+            side: BorderSide(
+              color: colorScheme.outlineVariant.withValues(alpha: 0.5),
+            ),
           ),
-          borderRadius: BorderRadius.circular(6),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.add, size: 14, color: colorScheme.onSurfaceVariant),
+            Icon(
+              Symbols.add_rounded,
+              size: 14,
+              color: colorScheme.onSurfaceVariant,
+            ),
             const SizedBox(width: 2),
             Icon(
-              Icons.label_outline,
+              Symbols.label_rounded,
               size: 14,
               color: colorScheme.onSurfaceVariant,
             ),

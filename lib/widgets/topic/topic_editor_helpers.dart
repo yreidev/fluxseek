@@ -1,3 +1,4 @@
+import 'package:app_icons/app_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pangutext/pangutext.dart';
 
@@ -301,7 +302,7 @@ class CategoryTrigger extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  Icons.category_outlined,
+                  Symbols.category_rounded,
                   size: 18,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -315,7 +316,7 @@ class CategoryTrigger extends StatelessWidget {
                 ),
                 const SizedBox(width: 4),
                 Icon(
-                  Icons.arrow_drop_down,
+                  Symbols.arrow_drop_down_rounded,
                   size: 18,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -366,7 +367,7 @@ class CategoryTrigger extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 4),
-              Icon(Icons.arrow_drop_down, size: 18, color: color),
+              Icon(Symbols.arrow_drop_down_rounded, size: 18, color: color),
             ],
           ),
         ),
@@ -478,7 +479,7 @@ class TagsArea extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  Icons.tag,
+                  Symbols.tag_rounded,
                   size: 14,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -495,7 +496,7 @@ class TagsArea extends StatelessWidget {
                     onTagsChanged(newTags);
                   },
                   child: Icon(
-                    Icons.close,
+                    Symbols.close_rounded,
                     size: 14,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -529,7 +530,7 @@ class TagsArea extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    selectedTags.isEmpty ? Icons.add : Icons.edit_outlined,
+                    selectedTags.isEmpty ? Symbols.add_rounded : Symbols.edit_rounded,
                     size: 16,
                     color: isSatisfied
                         ? theme.colorScheme.primary
