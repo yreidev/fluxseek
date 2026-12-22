@@ -2,14 +2,18 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
+
 import '../../../../../l10n/s.dart';
 import '../../../../../models/topic.dart';
 import '../../../../../modules/ldc_reward/ldc_reward.dart';
 import '../../../../../providers/nodeseek_providers.dart';
 import '../../../../../providers/preferences_provider.dart';
+
 import 'package:dio/dio.dart';
+
 import '../../../../../services/app_error_handler.dart';
 import '../../../../../services/nodeseek/node_seek_client.dart';
+import '../../../../../services/nodeseek/node_seek_service.dart';
 import '../../../../../services/toast_service.dart';
 import '../../../post_links.dart';
 import '../post_action_bar.dart';
@@ -51,6 +55,9 @@ class PostFooterSection extends ConsumerStatefulWidget {
   /// 自定义帖子详情菜单项文本（默认"帖子详情"，弹框中可用"跳转"）
   final String? postDetailLabel;
 
+  /// 测试覆盖：是否按 NodeSeek 官方站点模式处理（默认读取 [NodeSeekService.isOfficialHost]）
+  final bool? isOfficialHostOverride;
+
   const PostFooterSection({
     super.key,
     required this.post,
@@ -69,6 +76,7 @@ class PostFooterSection extends ConsumerStatefulWidget {
     this.hideRepliesButton = false,
     this.onShowPostDetail,
     this.postDetailLabel,
+    this.isOfficialHostOverride,
   });
 
   @override
@@ -76,7 +84,7 @@ class PostFooterSection extends ConsumerStatefulWidget {
 }
 
 class _PostFooterSectionState extends ConsumerState<PostFooterSection> {
-  final NodeSeekClient _service = NodeSeekClient();
+  NodeSeekClient get _service => ref.read(nodeSeekClientProvider);
   final GlobalKey _likeButtonKey = GlobalKey();
   bool _isLiking = false;
   bool _isBookmarked = false;
@@ -100,6 +108,9 @@ class _PostFooterSectionState extends ConsumerState<PostFooterSection> {
   bool _isDeleting = false;
 
   bool get _canLoadMoreReplies => _replies.length < widget.post.replyCount;
+
+  bool get _isOfficialNodeSeekHost =>
+      widget.isOfficialHostOverride ?? NodeSeekService.isOfficialHost;
 
   @override
   void initState() {
@@ -144,6 +155,14 @@ class _PostFooterSectionState extends ConsumerState<PostFooterSection> {
         currentUser != null && currentUser.username == widget.post.username;
     final isGuest = currentUser == null;
 
+    final isOfficialHost = _isOfficialNodeSeekHost;
+    final isOfficialOp = isOfficialHost && widget.post.postNumber == 1;
+    final hideRepliesButton =
+        widget.hideRepliesButton || (isOfficialHost && !isOfficialOp);
+    final VoidCallback? onToggleReplies = isOfficialHost
+        ? (isOfficialOp && widget.onJumpToPost != null ? _toggleReplies : null)
+        : _toggleReplies;
+
     // 预热打赏凭证，避免首次打开更多菜单时因 AsyncLoading 导致打赏选项不显示
     ref.watch(ldcRewardCredentialsProvider);
 
@@ -179,32 +198,34 @@ class _PostFooterSectionState extends ConsumerState<PostFooterSection> {
             replies: _replies,
             isLoadingRepliesNotifier: _isLoadingRepliesNotifier,
             showRepliesNotifier: _showRepliesNotifier,
-            hideRepliesButton: widget.hideRepliesButton,
+            hideRepliesButton: hideRepliesButton,
+            showRepliesExpandIcon: !isOfficialHost,
             onToggleLike: _toggleLike,
             onToggleDislike: _toggleDislike,
             onToggleUpvote: _toggleUpvote,
             onReply: widget.onReply,
             onShowMoreMenu: () => _showMoreMenu(context, theme),
-            onToggleReplies: _toggleReplies,
+            onToggleReplies: onToggleReplies,
           ),
-          ValueListenableBuilder<bool>(
-            valueListenable: _showRepliesNotifier,
-            builder: (context, showReplies, _) {
-              if (!showReplies) return const SizedBox.shrink();
-              return PostRepliesList(
-                replies: _replies,
-                replyCount: widget.post.replyCount,
-                canLoadMore: _canLoadMoreReplies,
-                isLoadingRepliesNotifier: _isLoadingRepliesNotifier,
-                showRepliesNotifier: _showRepliesNotifier,
-                onLoadMore: _loadReplies,
-                onJumpToPost: widget.onJumpToPost,
-                contentFontScale: ref
-                    .watch(preferencesProvider)
-                    .contentFontScale,
-              );
-            },
-          ),
+          if (!isOfficialHost)
+            ValueListenableBuilder<bool>(
+              valueListenable: _showRepliesNotifier,
+              builder: (context, showReplies, _) {
+                if (!showReplies) return const SizedBox.shrink();
+                return PostRepliesList(
+                  replies: _replies,
+                  replyCount: widget.post.replyCount,
+                  canLoadMore: _canLoadMoreReplies,
+                  isLoadingRepliesNotifier: _isLoadingRepliesNotifier,
+                  showRepliesNotifier: _showRepliesNotifier,
+                  onLoadMore: _loadReplies,
+                  onJumpToPost: widget.onJumpToPost,
+                  contentFontScale: ref
+                      .watch(preferencesProvider)
+                      .contentFontScale,
+                );
+              },
+            ),
         ],
       ),
     );

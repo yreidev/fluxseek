@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+
 import '../../../../l10n/s.dart';
 import '../../../../models/topic.dart';
 
@@ -23,8 +24,9 @@ class PostActionBar extends StatelessWidget {
   final VoidCallback onToggleUpvote;
   final VoidCallback? onReply;
   final VoidCallback onShowMoreMenu;
-  final VoidCallback onToggleReplies;
+  final VoidCallback? onToggleReplies;
   final bool hideRepliesButton;
+  final bool showRepliesExpandIcon;
 
   const PostActionBar({
     super.key,
@@ -49,7 +51,44 @@ class PostActionBar extends StatelessWidget {
     required this.onShowMoreMenu,
     required this.onToggleReplies,
     this.hideRepliesButton = false,
+    this.showRepliesExpandIcon = true,
   });
+
+  Widget _buildReplyCountChip(ThemeData theme) {
+    final chip = Container(
+      height: 36,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.chat_bubble_outline_rounded,
+            size: 15,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: 6),
+          Text(
+            '${post.replyCount}',
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (onToggleReplies == null) return chip;
+    return GestureDetector(
+      onTap: onToggleReplies,
+      behavior: HitTestBehavior.opaque,
+      child: chip,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -59,77 +98,84 @@ class PostActionBar extends StatelessWidget {
       children: [
         // 回复数按钮
         if (post.replyCount > 0 && !hideRepliesButton)
-          ValueListenableBuilder<bool>(
-            valueListenable: isLoadingRepliesNotifier,
-            builder: (context, isLoadingReplies, _) {
-              return ValueListenableBuilder<bool>(
-                valueListenable: showRepliesNotifier,
-                builder: (context, showReplies, _) {
-                  return GestureDetector(
-                    onTap: isLoadingReplies ? null : onToggleReplies,
-                    child: Container(
-                      height: 36,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      decoration: BoxDecoration(
-                        color: showReplies
-                            ? theme.colorScheme.primaryContainer.withValues(
-                                alpha: 0.3,
-                              )
-                            : theme.colorScheme.surfaceContainerHighest
-                                  .withValues(alpha: 0.3),
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(
+          if (showRepliesExpandIcon)
+            ValueListenableBuilder<bool>(
+              valueListenable: isLoadingRepliesNotifier,
+              builder: (context, isLoadingReplies, _) {
+                return ValueListenableBuilder<bool>(
+                  valueListenable: showRepliesNotifier,
+                  builder: (context, showReplies, _) {
+                    return GestureDetector(
+                      onTap: isLoadingReplies ? null : onToggleReplies,
+                      child: Container(
+                        height: 36,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
                           color: showReplies
-                              ? theme.colorScheme.primary.withValues(alpha: 0.2)
-                              : Colors.transparent,
+                              ? theme.colorScheme.primaryContainer.withValues(
+                                  alpha: 0.3,
+                                )
+                              : theme.colorScheme.surfaceContainerHighest
+                                    .withValues(alpha: 0.3),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: showReplies
+                                ? theme.colorScheme.primary.withValues(
+                                    alpha: 0.2,
+                                  )
+                                : Colors.transparent,
+                          ),
                         ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (isLoadingReplies && replies.isEmpty)
-                            const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          else ...[
-                            Icon(
-                              Icons.chat_bubble_outline_rounded,
-                              size: 15,
-                              color: showReplies
-                                  ? theme.colorScheme.primary
-                                  : theme.colorScheme.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              '${post.replyCount}',
-                              style: theme.textTheme.labelMedium?.copyWith(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (isLoadingReplies && replies.isEmpty)
+                              const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            else ...[
+                              Icon(
+                                Icons.chat_bubble_outline_rounded,
+                                size: 15,
                                 color: showReplies
                                     ? theme.colorScheme.primary
                                     : theme.colorScheme.onSurfaceVariant,
-                                fontWeight: FontWeight.bold,
                               ),
-                            ),
-                            const SizedBox(width: 4),
-                            Icon(
-                              showReplies
-                                  ? Icons.keyboard_arrow_up
-                                  : Icons.keyboard_arrow_down,
-                              size: 18,
-                              color: showReplies
-                                  ? theme.colorScheme.primary
-                                  : theme.colorScheme.onSurfaceVariant,
-                            ),
+                              const SizedBox(width: 6),
+                              Text(
+                                '${post.replyCount}',
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  color: showReplies
+                                      ? theme.colorScheme.primary
+                                      : theme.colorScheme.onSurfaceVariant,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(
+                                showReplies
+                                    ? Icons.keyboard_arrow_up
+                                    : Icons.keyboard_arrow_down,
+                                size: 18,
+                                color: showReplies
+                                    ? theme.colorScheme.primary
+                                    : theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
-                    ),
-                  );
-                },
-              );
-            },
-          ),
+                    );
+                  },
+                );
+              },
+            )
+          else
+            _buildReplyCountChip(theme),
 
         const Spacer(),
         if (!isGuest) ...[
@@ -146,9 +192,7 @@ class PostActionBar extends StatelessWidget {
           const SizedBox(width: 4),
           // 给鸡腿按钮
           _ActionButton(
-            icon: upvoted
-                ? Icons.thumb_up
-                : Icons.thumb_up_outlined,
+            icon: upvoted ? Icons.thumb_up : Icons.thumb_up_outlined,
             count: upvoteCount,
             active: upvoted,
             activeColor: Colors.orange,
@@ -158,9 +202,7 @@ class PostActionBar extends StatelessWidget {
           const SizedBox(width: 4),
           // 踩按钮
           _ActionButton(
-            icon: disliked
-                ? Icons.thumb_down
-                : Icons.thumb_down_outlined,
+            icon: disliked ? Icons.thumb_down : Icons.thumb_down_outlined,
             count: dislikeCount,
             active: disliked,
             activeColor: theme.colorScheme.onSurfaceVariant,

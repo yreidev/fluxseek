@@ -2,6 +2,7 @@ part of '../post_footer_section.dart';
 
 extension _PostFooterReplyActions on _PostFooterSectionState {
   Future<void> _loadReplies() async {
+    if (_isOfficialNodeSeekHost) return;
     if (_isLoadingRepliesNotifier.value) return;
 
     _isLoadingRepliesNotifier.value = true;
@@ -29,6 +30,13 @@ extension _PostFooterReplyActions on _PostFooterSectionState {
   }
 
   Future<void> _toggleReplies() async {
+    if (_isOfficialNodeSeekHost) {
+      if (widget.post.postNumber == 1) {
+        widget.onJumpToPost?.call(2);
+      }
+      return;
+    }
+
     // 过滤模式：打开弹框展示递归回复
     if (widget.useReplyDialog) {
       showPostRepliesSheet(
