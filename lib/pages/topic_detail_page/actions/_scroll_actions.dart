@@ -260,8 +260,8 @@ extension _ScrollActions on _TopicDetailPageState {
       return false;
     }
 
-    final topBoundary = kToolbarHeight + MediaQuery.of(context).padding.top;
-    final viewportHeight = MediaQuery.of(context).size.height;
+    final topBoundary = kToolbarHeight + MediaQuery.paddingOf(context).top;
+    final viewportHeight = MediaQuery.sizeOf(context).height;
     final pageDelta = viewportHeight - 3 * topBoundary;
     if (pageDelta <= 0) return false;
 
@@ -473,15 +473,11 @@ extension _ScrollActions on _TopicDetailPageState {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
 
-      if (retryCount == 0) {
-        await Future.delayed(const Duration(milliseconds: 50));
-      }
-
-      if (!mounted) return;
-
+      // 移除硬编码 50ms 延时：postFrameCallback 已在布局完成之后执行；
+      // 仅当 ScrollController 尚未挂载 client 时等待下一帧 endOfFrame 重试。
       if (!_controller.scrollController.hasClients) {
         if (retryCount < 5) {
-          await Future.delayed(const Duration(milliseconds: 50));
+          await SchedulerBinding.instance.endOfFrame;
           if (mounted) {
             _doInitialScroll(
               posts,

@@ -229,7 +229,7 @@ class _InlineQuickReplySheetState extends State<InlineQuickReplySheet>
       vsync: this,
       duration: const Duration(milliseconds: 260),
       reverseDuration: const Duration(milliseconds: 200),
-    );
+    )..addStatusListener(_onAnimStatusChanged);
     _curved = CurvedAnimation(
       parent: _animController,
       curve: Curves.easeOutCubic,
@@ -241,12 +241,19 @@ class _InlineQuickReplySheetState extends State<InlineQuickReplySheet>
     }
   }
 
+  void _onAnimStatusChanged(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && mounted) {
+      setState(() {});
+    }
+  }
+
   @override
   void didUpdateWidget(covariant InlineQuickReplySheet oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.session != widget.session) {
       oldWidget.session.removeListener(_onSessionChanged);
       widget.session.addListener(_onSessionChanged);
+      _submitting = widget.session.isSubmitting;
       if (widget.session.isOpen) {
         _animController.forward();
       } else {
@@ -258,6 +265,7 @@ class _InlineQuickReplySheetState extends State<InlineQuickReplySheet>
   @override
   void dispose() {
     widget.session.removeListener(_onSessionChanged);
+    _animController.removeStatusListener(_onAnimStatusChanged);
     _animController.dispose();
     super.dispose();
   }
@@ -308,6 +316,11 @@ class _InlineQuickReplySheetState extends State<InlineQuickReplySheet>
 
   @override
   Widget build(BuildContext context) {
+    // 闭合态直接早退，避免每次楼层滚动重建时构造整棵快捷回复面板子树
+    if (!widget.session.isOpen && _animController.isDismissed) {
+      return const SizedBox.shrink();
+    }
+
     return AnimatedBuilder(
       animation: _curved,
       builder: (context, child) {

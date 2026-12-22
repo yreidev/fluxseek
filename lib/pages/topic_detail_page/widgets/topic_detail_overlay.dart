@@ -125,138 +125,170 @@ class TopicDetailOverlay extends StatelessWidget {
         : null;
     final showSideTimeline =
         !isNestedMode && screenWidth >= sideTimelineBreakpoint && totalCount > 1;
-    final hiddenOffset = -(TopicBottomBarMetrics.occupiedHeight(context) + 16);
+    final occupiedHeight = TopicBottomBarMetrics.occupiedHeight(context);
+    final returnVisibleBottom = occupiedHeight + 10;
+    final returnHiddenBottom = TopicBottomBarMetrics.collapsedBase(context) + 14;
+    final returnSlideDownPx =
+        (returnVisibleBottom - returnHiddenBottom).clamp(0.0, double.infinity);
 
     return Stack(
       children: [
-        // 宽屏右侧常驻时间线（含 32dp 行内跳回胶囊）
+        // 宽屏右侧常驻时间线（含 32dp 行内跳回胶囊），独立 RepaintBoundary 隔离阴影重绘
         if (showSideTimeline)
           Positioned(
             right: 16,
             top: 0,
-            bottom: TopicBottomBarMetrics.occupiedHeight(context) + 16,
+            bottom: occupiedHeight + 16,
             child: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (jumpHistory != null && onReturnFromJump != null) ...[
-                    TopicReturnButton(
-                      history: jumpHistory!,
-                      style: TopicReturnButtonStyle.rail,
-                      onReturn: onReturnFromJump!,
-                      onClear: onClearJumpHistory,
+              child: RepaintBoundary(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (jumpHistory != null && onReturnFromJump != null) ...[
+                      TopicReturnButton(
+                        history: jumpHistory!,
+                        style: TopicReturnButtonStyle.rail,
+                        onReturn: onReturnFromJump!,
+                        onClear: onClearJumpHistory,
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    TopicSideTimeline(
+                      currentFloor: currentStreamIndex,
+                      totalFloors: totalCount,
+                      lastReadFloor: detail.lastReadPostNumber,
+                      startDate: detail.createdAt,
+                      endDate: detail.postStream.posts.lastOrNull?.createdAt,
+                      loadedPosts: detail.postStream.posts,
+                      onJumpToFloor: (floor) {
+                        if (onJumpToFloor != null) {
+                          onJumpToFloor!(floor);
+                        } else {
+                          onProgressTap();
+                        }
+                      },
+                      onOpenFullTimeline: onProgressTap,
                     ),
-                    const SizedBox(height: 10),
                   ],
-                  TopicSideTimeline(
-                    currentFloor: currentStreamIndex,
-                    totalFloors: totalCount,
-                    lastReadFloor: detail.lastReadPostNumber,
-                    startDate: detail.createdAt,
-                    endDate: detail.postStream.posts.lastOrNull?.createdAt,
-                    loadedPosts: detail.postStream.posts,
-                    onJumpToFloor: (floor) {
-                      if (onJumpToFloor != null) {
-                        onJumpToFloor!(floor);
-                      } else {
-                        onProgressTap();
-                      }
-                    },
-                    onOpenFullTimeline: onProgressTap,
-                  ),
-                ],
+                ),
               ),
             ),
           ),
 
-        // 窄屏/无侧栏悬浮跳回胶囊（40dp，贴底栏上方）
+        // 窄屏/无侧栏悬浮跳回胶囊（纯合成位移 Transform.translate，零逐帧 Layout）
         if (!showSideTimeline &&
             jumpHistory != null &&
             onReturnFromJump != null)
-          AnimatedPositioned(
+          Positioned(
             key: const ValueKey('floating_return_button'),
-            duration: TopicBottomBarMetrics.motionDuration,
-            curve: TopicBottomBarMetrics.motionCurve,
             left: 0,
             right: 0,
-            bottom: effectiveShowBar
-                ? TopicBottomBarMetrics.occupiedHeight(context) + 10
-                : TopicBottomBarMetrics.collapsedBase(context) + 14,
-            child: Center(
-              child: TopicReturnButton(
-                history: jumpHistory!,
-                style: TopicReturnButtonStyle.floating,
-                onReturn: onReturnFromJump!,
-                onClear: onClearJumpHistory,
+            bottom: returnVisibleBottom,
+            child: TweenAnimationBuilder<double>(
+              tween: Tween<double>(
+                begin: effectiveShowBar ? 0.0 : returnSlideDownPx,
+                end: effectiveShowBar ? 0.0 : returnSlideDownPx,
+              ),
+              duration: TopicBottomBarMetrics.motionDuration,
+              curve: TopicBottomBarMetrics.motionCurve,
+              builder: (context, dy, child) =>
+                  Transform.translate(offset: Offset(0, dy), child: child),
+              child: Center(
+                child: RepaintBoundary(
+                  child: TopicReturnButton(
+                    history: jumpHistory!,
+                    style: TopicReturnButtonStyle.floating,
+                    onReturn: onReturnFromJump!,
+                    onClear: onClearJumpHistory,
+                  ),
+                ),
               ),
             ),
           ),
 
-        // 隐藏态贴底极细进度线
+        // 隐藏态贴底极细进度线（纯绘制层 AnimatedSlide / FractionalTranslation，零逐帧 Layout）
         if (!isNestedMode)
-          AnimatedPositioned(
+          Positioned(
             key: const ValueKey('collapsed_progress_line'),
-            duration: TopicBottomBarMetrics.motionDuration,
-            curve: TopicBottomBarMetrics.motionCurve,
             left: 0,
             right: 0,
-            bottom: effectiveShowBar
-                ? -(TopicBottomBarMetrics.progressLineHeight + bottomPadding)
-                : bottomPadding,
-            child: IgnorePointer(
-              child: TopicProgressHairline(
-                progress: progress,
-                lastReadProgress: lastReadProgress,
-                activeColor: theme.colorScheme.primary,
-                trackColor: theme.colorScheme.surfaceContainerHighest,
-                markerColor: theme.colorScheme.tertiary,
+            bottom: bottomPadding,
+            child: AnimatedSlide(
+              duration: TopicBottomBarMetrics.motionDuration,
+              curve: TopicBottomBarMetrics.motionCurve,
+              offset: effectiveShowBar
+                  ? Offset(
+                      0,
+                      (bottomPadding /
+                              TopicBottomBarMetrics.progressLineHeight) +
+                          2.0,
+                    )
+                  : Offset.zero,
+              child: IgnorePointer(
+                child: RepaintBoundary(
+                  child: TopicProgressHairline(
+                    progress: progress,
+                    lastReadProgress: lastReadProgress,
+                    activeColor: theme.colorScheme.primary,
+                    trackColor: theme.colorScheme.surfaceContainerHighest,
+                    markerColor: theme.colorScheme.tertiary,
+                  ),
+                ),
               ),
             ),
           ),
 
-        // 底部操作栏（手机贴底 / 宽屏悬浮胶囊）
-        AnimatedPositioned(
+        // 底部操作栏（纯绘制层 AnimatedSlide / FractionalTranslation + RepaintBoundary，零逐帧 Layout）
+        Positioned(
           key: const ValueKey('bottom_bar'),
-          duration: TopicBottomBarMetrics.motionDuration,
-          curve: TopicBottomBarMetrics.motionCurve,
           left: 0,
           right: 0,
-          bottom: effectiveShowBar ? 0 : hiddenOffset,
-          child: Align(
-            alignment: Alignment.bottomCenter,
-            child: TopicBottomBar(
-              currentFloor: currentStreamIndex,
-              totalFloors: totalCount,
-              lastReadFloor: detail.lastReadPostNumber,
-              loadedPosts: detail.postStream.posts,
-              showScrollToTop: showScrollToTop,
-              autoHideEnabled: autoHideEnabled,
-              onAutoHideChanged: onAutoHideChanged,
-              onScrubCommitFloor: onJumpToFloor,
-              onProgressTap: onProgressTap,
-              onScrollToTop: onScrollToTop,
-              onShare: onShare,
-              onShareAsImage: onShareAsImage,
-              onShareMultiPostImage: onShareMultiPostImage,
-              onExport: onExport,
-              onOpenInBrowser: onOpenInBrowser,
-              onOpenPureReading: onOpenPureReading,
-              onQuickReplyTap: onQuickReplyTap ?? onReply,
-              replyEntryState: _replyEntryState,
-              draftTextListenable: quickReplySession?.draftNotifier,
-              replyEntryKey: replyEntryKey,
-              hasSummary: detail.hasSummary,
-              isSummaryMode: isSummaryMode,
-              isAuthorOnlyMode: isAuthorOnlyMode,
-              isTopLevelMode: isTopLevelMode,
-              isNestedMode: isNestedMode,
-              isLoading: isLoading,
-              isPrivateMessage: detail.isPrivateMessage,
-              onShowTopReplies: onShowTopReplies,
-              onShowAuthorOnly: onShowAuthorOnly,
-              onShowTopLevelReplies: onShowTopLevelReplies,
-              onCancelFilter: onCancelFilter,
-              onShowNestedView: onShowNestedView,
+          bottom: 0,
+          child: AnimatedSlide(
+            duration: TopicBottomBarMetrics.motionDuration,
+            curve: TopicBottomBarMetrics.motionCurve,
+            offset: effectiveShowBar ? Offset.zero : const Offset(0, 1.25),
+            child: IgnorePointer(
+              ignoring: !effectiveShowBar,
+              child: RepaintBoundary(
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: TopicBottomBar(
+                    currentFloor: currentStreamIndex,
+                    totalFloors: totalCount,
+                    lastReadFloor: detail.lastReadPostNumber,
+                    loadedPosts: detail.postStream.posts,
+                    showScrollToTop: showScrollToTop,
+                    autoHideEnabled: autoHideEnabled,
+                    onAutoHideChanged: onAutoHideChanged,
+                    onScrubCommitFloor: onJumpToFloor,
+                    onProgressTap: onProgressTap,
+                    onScrollToTop: onScrollToTop,
+                    onShare: onShare,
+                    onShareAsImage: onShareAsImage,
+                    onShareMultiPostImage: onShareMultiPostImage,
+                    onExport: onExport,
+                    onOpenInBrowser: onOpenInBrowser,
+                    onOpenPureReading: onOpenPureReading,
+                    onQuickReplyTap: onQuickReplyTap ?? onReply,
+                    replyEntryState: _replyEntryState,
+                    draftTextListenable: quickReplySession?.draftNotifier,
+                    replyEntryKey: replyEntryKey,
+                    hasSummary: detail.hasSummary,
+                    isSummaryMode: isSummaryMode,
+                    isAuthorOnlyMode: isAuthorOnlyMode,
+                    isTopLevelMode: isTopLevelMode,
+                    isNestedMode: isNestedMode,
+                    isLoading: isLoading,
+                    isPrivateMessage: detail.isPrivateMessage,
+                    onShowTopReplies: onShowTopReplies,
+                    onShowAuthorOnly: onShowAuthorOnly,
+                    onShowTopLevelReplies: onShowTopLevelReplies,
+                    onCancelFilter: onCancelFilter,
+                    onShowNestedView: onShowNestedView,
+                  ),
+                ),
+              ),
             ),
           ),
         ),

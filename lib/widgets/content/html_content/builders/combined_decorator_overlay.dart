@@ -1,6 +1,9 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter_widget_from_html/flutter_widget_from_html.dart'
+    show HtmlWidget;
+import 'package:material_ui/material_ui.dart';
+import '../../../../utils/blur_config.dart';
 import 'scan_boundary.dart';
 import 'inline_decorator_common.dart';
 import 'inline_code_painter.dart';
@@ -16,11 +19,15 @@ class CombinedDecoratorOverlay extends StatefulWidget {
   final Set<String> revealedSpoilers;
   final void Function(String id)? onReveal;
 
+  /// 可选内容签名：内容未变时跳过冗余 RenderTree 重扫
+  final Object? contentSignature;
+
   const CombinedDecoratorOverlay({
     super.key,
     required this.child,
     required this.revealedSpoilers,
     this.onReveal,
+    this.contentSignature,
   });
 
   @override
@@ -33,6 +40,9 @@ class _CombinedDecoratorOverlayState extends State<CombinedDecoratorOverlay>
   Ticker? _ticker;
   Duration _lastElapsed = Duration.zero;
 
+  /// 仅驱动内联 spoiler 粒子重绘，避免每帧 setState 重建整个 overlay 与 child
+  final ValueNotifier<int> _spoilerFrameNotifier = ValueNotifier<int>(0);
+
   // 内联代码组（每组是一个 code 元素的多行矩形）
   List<List<Rect>> _codeGroups = [];
 
@@ -42,6 +52,8 @@ class _CombinedDecoratorOverlayState extends State<CombinedDecoratorOverlay>
   bool _hasScanned = false;
   bool _needsRescan = false;
   int _scanDelayCounter = 0;
+  bool _tickerEnabled = true;
+  bool _sizeCheckScheduled = false;
 
   // 上次扫描时 RenderObject 的尺寸，用于检测布局变化（如 details 展开/收起）
   Size? _lastRenderSize;
@@ -49,12 +61,51 @@ class _CombinedDecoratorOverlayState extends State<CombinedDecoratorOverlay>
   @override
   void initState() {
     super.initState();
+    ModalBlurCoordinator.suspendDynamicContent.addListener(
+      _onDynamicContentSuspendChanged,
+    );
     _scheduleScan();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.valuesOf(context).enabled;
+    if (_tickerEnabled != enabled) {
+      _tickerEnabled = enabled;
+      _syncTickerState();
+    }
+  }
+
+  void _onDynamicContentSuspendChanged() {
+    if (!mounted) return;
+    _syncTickerState();
+  }
+
+  bool get _canRunSpoilerAnimation =>
+      _tickerEnabled && !ModalBlurCoordinator.suspendDynamicContent.value;
+
+  void _syncTickerState() {
+    // 扫描阶段必须允许 ticker 运行直至完成首次扫描
+    if (!_hasScanned || _needsRescan) {
+      _scheduleScan();
+      return;
+    }
+    if (_hasActiveSpoilers() && _canRunSpoilerAnimation) {
+      _ticker ??= createTicker(_onTick);
+      if (!_ticker!.isActive) {
+        _lastElapsed = Duration.zero;
+        _ticker!.start();
+      }
+    } else {
+      _ticker?.stop();
+    }
   }
 
   void _scheduleScan() {
     _ticker ??= createTicker(_onTick);
     if (!_ticker!.isActive) {
+      _lastElapsed = Duration.zero;
       _ticker!.start();
     }
   }
@@ -68,23 +119,30 @@ class _CombinedDecoratorOverlayState extends State<CombinedDecoratorOverlay>
       _scanDelayCounter++;
       // 等待 2 帧确保 RenderTree 完成布局
       if (_scanDelayCounter >= 2) {
+        final hadCode = _codeGroups.isNotEmpty;
+        final hadActiveSpoilers = _hasActiveSpoilers();
         _scan();
         _hasScanned = true;
         _needsRescan = false;
         _scanDelayCounter = 0;
 
-        // 扫描完成后，如果没有活跃的 spoiler，停止 Ticker
-        if (!_hasActiveSpoilers()) {
+        // 扫描完成后，如果没有活跃的 spoiler 或动态内容被挂起，停止 Ticker
+        if (!_hasActiveSpoilers() || !_canRunSpoilerAnimation) {
           _ticker?.stop();
         }
-        // 扫描完成后始终 setState，确保 UI 立即更新
-        setState(() {});
+        // 仅在扫描命中装饰层或装饰层状态发生变化时刷新 UI
+        if (hadCode ||
+            hadActiveSpoilers ||
+            _codeGroups.isNotEmpty ||
+            _hasActiveSpoilers()) {
+          setState(() {});
+        }
       }
       return;
     }
 
-    // 动画阶段：更新 spoiler 粒子
-    if (!_hasActiveSpoilers()) {
+    // 动画阶段：更新 spoiler 粒子（受 TickerMode 与 ModalBlurCoordinator 控制）
+    if (!_hasActiveSpoilers() || !_canRunSpoilerAnimation) {
       _ticker?.stop();
       return;
     }
@@ -107,7 +165,8 @@ class _CombinedDecoratorOverlayState extends State<CombinedDecoratorOverlay>
           group.particleSystem.update(dtMs);
         }
       }
-      setState(() {});
+      // 仅通知 spoiler 粒子层局部重绘，避免整树 setState
+      _spoilerFrameNotifier.value++;
     }
   }
 
@@ -118,19 +177,68 @@ class _CombinedDecoratorOverlayState extends State<CombinedDecoratorOverlay>
     return false;
   }
 
+  bool _isSameContent(
+    CombinedDecoratorOverlay oldWidget,
+    CombinedDecoratorOverlay newWidget,
+  ) {
+    if (oldWidget.contentSignature != null ||
+        newWidget.contentSignature != null) {
+      return oldWidget.contentSignature == newWidget.contentSignature;
+    }
+    final oldChild = oldWidget.child;
+    final newChild = newWidget.child;
+    if (identical(oldChild, newChild)) return true;
+    if (oldChild is HtmlWidget && newChild is HtmlWidget) {
+      return oldChild.html == newChild.html &&
+          oldChild.textStyle == newChild.textStyle;
+    }
+    if (oldChild is Text && newChild is Text) {
+      return oldChild.data == newChild.data &&
+          oldChild.textSpan == newChild.textSpan &&
+          oldChild.style == newChild.style;
+    }
+    return false;
+  }
+
+  void _scheduleSizeCheckOnly() {
+    if (_sizeCheckScheduled) return;
+    _sizeCheckScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _sizeCheckScheduled = false;
+      if (!mounted) return;
+      final ro = context.findRenderObject();
+      if (ro is RenderBox && ro.hasSize && _lastRenderSize != null) {
+        if (ro.size != _lastRenderSize) {
+          _scan();
+          _syncTickerState();
+          setState(() {});
+        }
+      }
+    });
+  }
+
   @override
   void didUpdateWidget(CombinedDecoratorOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.child != widget.child) {
-      _needsRescan = true;
-      _scanDelayCounter = 0;
-      _scheduleScan();
+    if (_isSameContent(oldWidget, widget)) {
+      // 内容未变：跳过完整 RenderTree 重扫，仅在布局尺寸实际改变时更新
+      if (_hasScanned && _lastRenderSize != null) {
+        _scheduleSizeCheckOnly();
+      }
+      return;
     }
+    _needsRescan = true;
+    _scanDelayCounter = 0;
+    _scheduleScan();
   }
 
   @override
   void dispose() {
+    ModalBlurCoordinator.suspendDynamicContent.removeListener(
+      _onDynamicContentSuspendChanged,
+    );
     _ticker?.dispose();
+    _spoilerFrameNotifier.dispose();
     super.dispose();
   }
 
@@ -400,12 +508,9 @@ class _CombinedDecoratorOverlayState extends State<CombinedDecoratorOverlay>
     final hasCodeBackground = _codeGroups.isNotEmpty;
     final hasSpoilerOverlay = activeGroups.isNotEmpty;
 
-    // 没有任何装饰层且从未出现过 spoiler 时，直接返回子组件，避免 Stack 开销
-    // 注意：有 spoiler 组时必须保留 Stack，否则揭示后 widget tree 重构会导致 rescan → ID 变化
-    if (!hasCodeBackground && !hasSpoilerOverlay && _spoilerGroups.isEmpty) {
-      return widget.child;
-    }
-
+    // 始终保持固定树形结构（GestureDetector -> Stack 的固定 3 个槽位），
+    // 确保 Frame 2 扫描发现 <code> 或 spoiler 后，widget.child 永远停留在槽位 1，
+    // 绝不发生 HtmlWidgetState unmount/remount 与二次 DOM 解析。
     return GestureDetector(
       onTapDown: hasSpoilerOverlay
           ? (details) => _handleTap(details.localPosition)
@@ -413,39 +518,44 @@ class _CombinedDecoratorOverlayState extends State<CombinedDecoratorOverlay>
       behavior: HitTestBehavior.translucent,
       child: Stack(
         children: [
-          // Code 背景层（最底层）
-          if (hasCodeBackground)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: ClipRect(
-                  child: CustomPaint(
-                    painter: InlineCodePainter(
-                      groups: _codeGroups,
-                      isDark: isDark,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          // 内容层
-          widget.child,
-          // Spoiler 粒子层（最顶层）
-          if (hasSpoilerOverlay)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: ClipRect(
-                  child: RepaintBoundary(
-                    child: CustomPaint(
-                      painter: InlineSpoilerPainter(
-                        groups: activeGroups,
-                        isDark: isDark,
-                        backgroundColor: backgroundColor,
+          // 槽位 0：Code 背景层（最底层）
+          Positioned.fill(
+            child: hasCodeBackground
+                ? IgnorePointer(
+                    child: ClipRect(
+                      child: CustomPaint(
+                        painter: InlineCodePainter(
+                          groups: _codeGroups,
+                          isDark: isDark,
+                        ),
                       ),
                     ),
-                  ),
-                ),
-              ),
-            ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          // 槽位 1：内容层（固定位置）
+          widget.child,
+          // 槽位 2：Spoiler 粒子层（最顶层，局部订阅帧计数避免重建 child）
+          Positioned.fill(
+            child: hasSpoilerOverlay
+                ? IgnorePointer(
+                    child: ClipRect(
+                      child: RepaintBoundary(
+                        child: ValueListenableBuilder<int>(
+                          valueListenable: _spoilerFrameNotifier,
+                          builder: (context, _, _) => CustomPaint(
+                            painter: InlineSpoilerPainter(
+                              groups: activeGroups,
+                              isDark: isDark,
+                              backgroundColor: backgroundColor,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
         ],
       ),
     );

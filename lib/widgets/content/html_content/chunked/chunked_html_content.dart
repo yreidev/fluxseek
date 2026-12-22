@@ -46,27 +46,70 @@ class ChunkedHtmlContent extends StatefulWidget {
   /// 图片引用回调（长按图片 → 引用 → 打开回复框）
   final void Function(String quote, Post post)? onQuoteImage;
 
+  /// 扩展分块解析 LRU 缓存（容量 300，防止 >100 帖长话题在 HtmlChunkCache 100 上限处发生抖动）
+  static final Map<(int, int), List<HtmlChunk>> _chunkLruCache = {};
+  static const int _maxChunkLruSize = 300;
+  static final Set<(int, int)> _pendingPreloadKeys = {};
+
+  static (int, int) _chunkKeyOf(String html) => (html.hashCode, html.length);
+
+  static List<HtmlChunk>? _getFromChunkLru(String html) {
+    final key = _chunkKeyOf(html);
+    final cached = _chunkLruCache[key];
+    if (cached != null) {
+      _chunkLruCache.remove(key);
+      _chunkLruCache[key] = cached;
+    }
+    return cached;
+  }
+
+  static void _putIntoChunkLru(String html, List<HtmlChunk> chunks) {
+    final key = _chunkKeyOf(html);
+    _chunkLruCache.remove(key);
+    while (_chunkLruCache.length >= _maxChunkLruSize) {
+      _chunkLruCache.remove(_chunkLruCache.keys.first);
+    }
+    _chunkLruCache[key] = chunks;
+  }
+
   /// 获取 HTML 分块结果，不需要分块时返回 null
   static List<HtmlChunk>? getChunks(String html) {
     if (html.length <= chunkThreshold) return null;
 
+    final lruHit = _getFromChunkLru(html);
+    if (lruHit != null) {
+      return lruHit.length <= 1 ? null : lruHit;
+    }
+
     final cached = HtmlChunkCache.instance.get(html);
     final chunks = cached ?? HtmlChunkCache.instance.parseSync(html);
+    _putIntoChunkLru(html, chunks);
 
     if (chunks.length <= 1) return null;
     return chunks;
   }
 
-  /// 提取画廊图片列表（与 GalleryInfo.fromHtml 一致，只收集 lightbox 图片）
+  /// 提取画廊图片列表（与 GalleryInfo.fromHtml 一致，含 lightbox 与 NodeSeek 内容图片）
   static List<String> extractGalleryImages(String html) {
     return GalleryInfo.fromHtml(html).images;
   }
 
-  /// 预加载 HTML 分块（在获取帖子数据后调用）
+  /// 预加载 HTML 分块（在获取帖子数据后调用，跳过已缓存项避免与 parseSync 重复做功）
   static void preload(String html) {
-    if (html.length > chunkThreshold) {
-      HtmlChunkCache.instance.preload(html);
+    if (html.length <= chunkThreshold) return;
+    final key = _chunkKeyOf(html);
+    if (_chunkLruCache.containsKey(key) ||
+        _pendingPreloadKeys.contains(key) ||
+        HtmlChunkCache.instance.isCached(html)) {
+      return;
     }
+    _pendingPreloadKeys.add(key);
+    HtmlChunkCache.instance.parseAsync(html).then((chunks) {
+      _putIntoChunkLru(html, chunks);
+      _pendingPreloadKeys.remove(key);
+    }, onError: (_) {
+      _pendingPreloadKeys.remove(key);
+    });
   }
 
   /// 批量预加载
@@ -129,11 +172,15 @@ class _ChunkedHtmlContentState extends State<ChunkedHtmlContent> {
         (widget.html.length > ChunkedHtmlContent.chunkThreshold);
 
     if (_useChunking) {
-      final cached = HtmlChunkCache.instance.get(widget.html);
+      final cached =
+          ChunkedHtmlContent._getFromChunkLru(widget.html) ??
+          HtmlChunkCache.instance.get(widget.html);
       if (cached != null) {
         _chunks = cached;
+        ChunkedHtmlContent._putIntoChunkLru(widget.html, cached);
       } else {
         _chunks = HtmlChunkCache.instance.parseSync(widget.html);
+        ChunkedHtmlContent._putIntoChunkLru(widget.html, _chunks!);
       }
 
       if (_chunks!.length <= 1) {

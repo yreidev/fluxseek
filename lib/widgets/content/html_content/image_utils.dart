@@ -10,7 +10,7 @@ class GalleryInfo {
   /// 原图 URL 列表（用于画廊显示）
   final List<String> originalUrls;
 
-  /// 每张图片的文件名列表（来自 lightbox title，可能为 null）
+  /// 每张图片的文件名列表（来自 lightbox title 或 img alt/title，可能为 null）
   final List<String?> filenames;
 
   /// 缩略图 URL 到索引的映射（用于快速查找）
@@ -19,9 +19,46 @@ class GalleryInfo {
   /// spoiler 内的图片 URL 集合（揭示前不在画廊中显示）
   final Set<String> _spoilerImageUrls;
 
-  /// 全局 LRU 缓存，避免对同一 HTML 重复执行 DOM 解析
+  /// 全局 LRU 缓存，避免对同一 HTML 重复执行 DOM 解析（容量 300 防止 >100 帖话题抖动）
   static final Map<(int, int), GalleryInfo> _cache = {};
-  static const int _maxCacheSize = 100;
+  static const int _maxCacheSize = 300;
+
+  /// 快速预检正则：若 HTML 不含 `<img` 或 `lightbox`，直接跳过 DOM 解析
+  static final RegExp _hasImageOrLightboxRegExp = RegExp(
+    r'<img|lightbox',
+    caseSensitive: false,
+  );
+
+  /// 共享空画廊单例（零分配返回）
+  static final GalleryInfo _empty = GalleryInfo._(
+    originalUrls: const [],
+    thumbnailToIndex: const {},
+    filenames: const [],
+    spoilerImageUrls: const {},
+  );
+
+  /// 非内容图片的 CSS class 集合（不加入画廊）
+  static const Set<String> _excludedImgClasses = {
+    'emoji',
+    'sticker',
+    'avatar',
+    'site-icon',
+    'favicon',
+    'onebox-avatar',
+    'thumbnail',
+    'ytp-thumbnail-image',
+    'd-icon',
+  };
+
+  /// 仅用于测试验证 fast-path 是否跳过了 DOM 解析
+  @visibleForTesting
+  static int debugDomParseCount = 0;
+
+  @visibleForTesting
+  static void resetDebugState() {
+    debugDomParseCount = 0;
+    _cache.clear();
+  }
 
   GalleryInfo._({
     required this.originalUrls,
@@ -52,9 +89,16 @@ class GalleryInfo {
   }
 
   /// 从 HTML 提取画廊信息
-  /// 收集所有 a.lightbox 内的图片（标记 spoiler 内的，揭示后才加入可见画廊）
-  /// 结果会被全局 LRU 缓存，相同 HTML 不会重复解析 DOM
+  ///
+  /// 同时支持 Discourse `a.lightbox` 和 NodeSeek 普通内容 `<img>`（排除 emoji/贴图/头像/onebox），
+  /// 并标记 spoiler 内的图片（揭示后才加入可见画廊）。
+  /// 结果会被全局 LRU 缓存，且不含图片标记的纯文本 HTML 会零解析快速返回。
   static GalleryInfo fromHtml(String html) {
+    // Fast-path：无 `<img` 且无 `lightbox` 时直接返回空画廊，跳过 parseFragment
+    if (html.isEmpty || !_hasImageOrLightboxRegExp.hasMatch(html)) {
+      return _empty;
+    }
+
     final cacheKey = (html.hashCode, html.length);
 
     // 检查缓存
@@ -71,67 +115,151 @@ class GalleryInfo {
     final Map<String, int> thumbnailToIndex = {};
     final Set<String> spoilerImageUrls = {};
 
+    debugDomParseCount++;
     final doc = html_parser.parseFragment(html);
 
-    // 查找所有 a.lightbox 元素
-    final lightboxLinks = doc.querySelectorAll('a.lightbox');
+    // 按文档顺序同时遍历 a.lightbox 和内容 img
+    final nodes = doc.querySelectorAll('a.lightbox, img');
+    final handledImgs = <dynamic>{};
 
-    for (final anchor in lightboxLinks) {
-      // 检查是否在 spoiler 内
-      bool inSpoiler = false;
-      var parent = anchor.parent;
-      while (parent != null) {
-        if (parent.classes.contains('spoiler') ||
-            parent.classes.contains('spoiled')) {
-          inSpoiler = true;
-          break;
+    for (final node in nodes) {
+      if (node.localName == 'a' && node.classes.contains('lightbox')) {
+        bool inSpoiler = false;
+        var parent = node.parent;
+        while (parent != null) {
+          if (parent.classes.contains('spoiler') ||
+              parent.classes.contains('spoiled')) {
+            inSpoiler = true;
+            break;
+          }
+          parent = parent.parent;
         }
-        parent = parent.parent;
-      }
 
-      // 原图 URL：从 a.lightbox 的 href 获取
-      final href = anchor.attributes['href'];
-      if (href == null || href.isEmpty) continue;
+        final href = node.attributes['href'];
+        if (href == null || href.isEmpty) continue;
 
-      var originalUrl = UrlHelper.resolveUrlWithCdn(href);
+        final originalUrl = UrlHelper.resolveUrlWithCdn(href);
+        final filename = node.attributes['title'];
 
-      // 文件名：从 a.lightbox 的 title 获取
-      final filename = anchor.attributes['title'];
-
-      // 缩略图 URL：从内部 img 的 src 获取
-      final img = anchor.querySelector('img');
-      var thumbnailUrl = img?.attributes['src'];
-      if (thumbnailUrl != null) {
-        thumbnailUrl = UrlHelper.resolveUrlWithCdn(thumbnailUrl);
-      }
-
-      final index = originalUrls.length;
-      originalUrls.add(originalUrl);
-      filenames.add(filename);
-
-      // 标记 spoiler 内的图片
-      if (inSpoiler) {
-        spoilerImageUrls.add(originalUrl);
-      }
-
-      // 用缩略图和原图 URL 都作为索引 key
-      if (thumbnailUrl != null) {
-        thumbnailToIndex[thumbnailUrl] = index;
-        // 缩略图转原图后的 URL 也加入（处理 optimized → original 的情况）
-        final thumbOriginal = ContentImageUtils.getOriginalUrl(thumbnailUrl);
-        if (thumbOriginal != thumbnailUrl) {
-          thumbnailToIndex[thumbOriginal] = index;
+        final img = node.querySelector('img');
+        if (img != null) {
+          handledImgs.add(img);
         }
+        var thumbnailUrl = img?.attributes['src'];
+        if (thumbnailUrl != null && thumbnailUrl.isNotEmpty) {
+          thumbnailUrl = UrlHelper.resolveUrlWithCdn(thumbnailUrl);
+        }
+
+        final index = originalUrls.length;
+        originalUrls.add(originalUrl);
+        filenames.add(filename);
+
+        if (inSpoiler) {
+          spoilerImageUrls.add(originalUrl);
+        }
+
+        if (thumbnailUrl != null && thumbnailUrl.isNotEmpty) {
+          thumbnailToIndex.putIfAbsent(thumbnailUrl, () => index);
+          final thumbOriginal = ContentImageUtils.getOriginalUrl(thumbnailUrl);
+          if (thumbOriginal != thumbnailUrl) {
+            thumbnailToIndex.putIfAbsent(thumbOriginal, () => index);
+          }
+        }
+        thumbnailToIndex.putIfAbsent(originalUrl, () => index);
+        continue;
       }
-      thumbnailToIndex[originalUrl] = index;
+
+      if (node.localName == 'img') {
+        if (handledImgs.contains(node)) continue;
+
+        // 排除非内容图片（emoji / sticker / avatar / onebox 图标等）
+        bool excludedByClass = false;
+        for (final cls in node.classes) {
+          if (_excludedImgClasses.contains(cls)) {
+            excludedByClass = true;
+            break;
+          }
+        }
+        if (excludedByClass) continue;
+
+        // 遍历祖先节点：检查是否在 spoiler、lightbox、onebox、lazy-video、quote title 或非图片链接内
+        bool inSpoiler = false;
+        bool skipImg = false;
+        String? linkedImageHref;
+        var parent = node.parent;
+        while (parent != null) {
+          final pClasses = parent.classes;
+          if (pClasses.contains('spoiler') || pClasses.contains('spoiled')) {
+            inSpoiler = true;
+          }
+          if (parent.localName == 'a') {
+            if (pClasses.contains('lightbox')) {
+              skipImg = true;
+              break;
+            }
+            final href = parent.attributes['href'];
+            if (href != null && href.isNotEmpty) {
+              if (ContentImageUtils.isImageUrl(href)) {
+                linkedImageHref ??= href;
+              } else {
+                // 指向网页链接的图片（如徽章/外链横幅），保留链接点击而非劫持到画廊
+                skipImg = true;
+                break;
+              }
+            }
+          } else if ((parent.localName == 'aside' &&
+                  pClasses.contains('onebox')) ||
+              (parent.localName == 'div' &&
+                  pClasses.contains('lazy-video-container')) ||
+              (pClasses.contains('title') &&
+                  parent.parent?.localName == 'aside' &&
+                  (parent.parent?.classes.contains('quote') ?? false))) {
+            skipImg = true;
+            break;
+          }
+          parent = parent.parent;
+        }
+        if (skipImg) continue;
+
+        final rawSrc = node.attributes['src']?.trim();
+        if (rawSrc == null ||
+            rawSrc.isEmpty ||
+            rawSrc.startsWith('data:') ||
+            ContentImageUtils.isUploadUrl(rawSrc)) {
+          continue;
+        }
+
+        final resolvedSrc = UrlHelper.resolveUrlWithCdn(rawSrc);
+        final originalUrl = linkedImageHref != null
+            ? UrlHelper.resolveUrlWithCdn(linkedImageHref)
+            : ContentImageUtils.getOriginalUrl(resolvedSrc);
+        final alt = node.attributes['alt']?.trim();
+        final title = node.attributes['title']?.trim();
+        final filename = (alt != null && alt.isNotEmpty)
+            ? alt
+            : (title != null && title.isNotEmpty ? title : null);
+
+        final index = originalUrls.length;
+        originalUrls.add(originalUrl);
+        filenames.add(filename);
+
+        if (inSpoiler) {
+          spoilerImageUrls.add(originalUrl);
+        }
+
+        thumbnailToIndex.putIfAbsent(resolvedSrc, () => index);
+        thumbnailToIndex.putIfAbsent(originalUrl, () => index);
+      }
     }
 
-    final result = GalleryInfo._(
-      originalUrls: originalUrls,
-      thumbnailToIndex: thumbnailToIndex,
-      filenames: filenames,
-      spoilerImageUrls: spoilerImageUrls,
-    );
+    final result = originalUrls.isEmpty
+        ? _empty
+        : GalleryInfo._(
+            originalUrls: originalUrls,
+            thumbnailToIndex: thumbnailToIndex,
+            filenames: filenames,
+            spoilerImageUrls: spoilerImageUrls,
+          );
 
     // 存入全局 LRU 缓存
     while (_cache.length >= _maxCacheSize) {
@@ -264,6 +392,11 @@ class ContentImageUtils {
     }
   }
 
+  /// 预编译优化图分辨率后缀正则，避免重复构造 RegExp
+  static final RegExp _optimizedSuffixRegExp = RegExp(
+    r'_\d+_\d+x\d+(?=\.[a-zA-Z0-9]+$)',
+  );
+
   /// 将优化图 URL 转换为原图 URL
   ///
   /// 优化图路径: .../uploads/default/optimized/4X/7/5/c/75c...dc_2_690x270.png
@@ -278,9 +411,8 @@ class ContentImageUtils {
       var original = optimizedUrl.replaceFirst('/optimized/', '/original/');
 
       // 2. 移除分辨率后缀 (e.g. _2_690x270)
-      final regex = RegExp(r'_\d+_\d+x\d+(?=\.[a-zA-Z0-9]+$)');
-      if (regex.hasMatch(original)) {
-        original = original.replaceAll(regex, '');
+      if (_optimizedSuffixRegExp.hasMatch(original)) {
+        original = original.replaceAll(_optimizedSuffixRegExp, '');
       }
 
       return original;

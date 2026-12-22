@@ -73,6 +73,25 @@ class TopicTimelineMath {
   static const double endFeather = 52.0;
   static const double labelMinGap = 18.0;
 
+  static final RegExp _whitespaceRegExp = RegExp(r'\s+');
+
+  /// 按 (postId, cookedHash, cookedLength, maxChars) 缓存已提取的纯文本摘要，避免重复 DOM 解析
+  static final Map<(int, int, int, int), String> _snippetCache = {};
+  static const int _maxSnippetCacheSize = 300;
+
+  @visibleForTesting
+  static int debugSnippetParseCount = 0;
+
+  @visibleForTesting
+  static int debugDateMarkerComputeCount = 0;
+
+  @visibleForTesting
+  static void resetDebugState() {
+    debugSnippetParseCount = 0;
+    debugDateMarkerComputeCount = 0;
+    _snippetCache.clear();
+  }
+
   /// 计算指定楼层所属的 NodeSeek 页码（每页 10 楼）
   static int pageForFloor(int floor) => ShareUtils.topicPageForPostNumber(floor);
 
@@ -117,19 +136,38 @@ class TopicTimelineMath {
   /// 从 HTML 提取精简纯文本预览摘要
   static String extractSnippet(String html, {int maxChars = 72}) {
     if (html.trim().isEmpty) return '';
+    debugSnippetParseCount++;
     final doc = html_parser.parseFragment(html);
     for (final node in doc.querySelectorAll('script, style, blockquote')) {
       node.remove();
     }
-    final normalized = (doc.text ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
+    final normalized = (doc.text ?? '')
+        .replaceAll(_whitespaceRegExp, ' ')
+        .trim();
     if (normalized.isEmpty) {
       // 仅含引用等节点时退回完整文本
       final fallback = (html_parser.parseFragment(html).text ?? '')
-          .replaceAll(RegExp(r'\s+'), ' ')
+          .replaceAll(_whitespaceRegExp, ' ')
           .trim();
       return _truncate(fallback, maxChars);
     }
     return _truncate(normalized, maxChars);
+  }
+
+  static String _cachedSnippetForPost(Post post, {required int maxChars}) {
+    final key = (post.id, post.cooked.hashCode, post.cooked.length, maxChars);
+    final cached = _snippetCache[key];
+    if (cached != null) {
+      _snippetCache.remove(key);
+      _snippetCache[key] = cached;
+      return cached;
+    }
+    final snippet = extractSnippet(post.cooked, maxChars: maxChars);
+    while (_snippetCache.length >= _maxSnippetCacheSize) {
+      _snippetCache.remove(_snippetCache.keys.first);
+    }
+    _snippetCache[key] = snippet;
+    return snippet;
   }
 
   static String _truncate(String text, int maxChars) {
@@ -137,7 +175,7 @@ class TopicTimelineMath {
     return '${text.substring(0, maxChars).trimRight()}…';
   }
 
-  /// 根据已加载的帖子列表构建目标楼层预览信息
+  /// 根据已加载的帖子列表构建目标楼层预览信息（按 post ID 缓存摘要避免重复 DOM 解析）
   static TopicFloorPreview previewForFloor(
     int floor,
     List<Post> loadedPosts, {
@@ -159,7 +197,7 @@ class TopicTimelineMath {
       floor: safeFloor,
       page: page,
       username: matched.username,
-      snippet: extractSnippet(matched.cooked, maxChars: maxChars),
+      snippet: _cachedSnippetForPost(matched, maxChars: maxChars),
       createdAt: matched.createdAt,
       isLoaded: true,
     );
@@ -174,6 +212,7 @@ class TopicTimelineMath {
     List<Post> loadedPosts = const [],
     double minGap = labelMinGap,
   }) {
+    debugDateMarkerComputeCount++;
     if (totalFloors <= 1 || trackHeight <= 0) return const [];
 
     String formatDate(DateTime dt) {
@@ -195,9 +234,19 @@ class TopicTimelineMath {
     }
 
     if (loadedPosts.isNotEmpty) {
-      final sorted = [...loadedPosts]
-        ..sort((a, b) => a.postNumber.compareTo(b.postNumber));
-      for (final post in sorted) {
+      // 仅当未有序时才拷贝排序，常态已按 postNumber 升序则 O(N) 零分配遍历
+      var alreadySorted = true;
+      for (int i = 1; i < loadedPosts.length; i++) {
+        if (loadedPosts[i].postNumber < loadedPosts[i - 1].postNumber) {
+          alreadySorted = false;
+          break;
+        }
+      }
+      final ordered = alreadySorted
+          ? loadedPosts
+          : ([...loadedPosts]
+              ..sort((a, b) => a.postNumber.compareTo(b.postNumber)));
+      for (final post in ordered) {
         if (post.postNumber <= 1 || post.postNumber >= totalFloors) continue;
         candidates.add(
           TopicTimelineDateMarker(
@@ -368,6 +417,37 @@ class _TopicTimelineTrackState extends State<TopicTimelineTrack> {
   late int _displayFloor;
   double _trackX = 24.0;
 
+  /// 缓存日期刻度，避免每滚过 1 楼层即重新排序与计算
+  (bool, int, int, int?, int?, int, int?, int?)? _cachedMarkersKey;
+  List<TopicTimelineDateMarker> _cachedMarkers = const [];
+
+  List<TopicTimelineDateMarker> _getDateMarkers(double trackHeight) {
+    if (!widget.showDateLabels) return const [];
+    final posts = widget.loadedPosts;
+    final key = (
+      widget.showDateLabels,
+      widget.totalFloors,
+      trackHeight.round(),
+      widget.startDate?.millisecondsSinceEpoch,
+      widget.endDate?.millisecondsSinceEpoch,
+      posts.length,
+      posts.firstOrNull?.id,
+      posts.lastOrNull?.id,
+    );
+    if (_cachedMarkersKey == key) {
+      return _cachedMarkers;
+    }
+    _cachedMarkersKey = key;
+    _cachedMarkers = TopicTimelineMath.computeDateMarkers(
+      totalFloors: widget.totalFloors,
+      trackHeight: trackHeight,
+      startDate: widget.startDate,
+      endDate: widget.endDate,
+      loadedPosts: posts,
+    );
+    return _cachedMarkers;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -502,20 +582,15 @@ class _TopicTimelineTrackState extends State<TopicTimelineTrack> {
               )
             : null;
 
-        final markers = widget.showDateLabels
-            ? TopicTimelineMath.computeDateMarkers(
-                totalFloors: widget.totalFloors,
-                trackHeight: trackHeight,
-                startDate: widget.startDate,
-                endDate: widget.endDate,
-                loadedPosts: widget.loadedPosts,
-              )
-            : const <TopicTimelineDateMarker>[];
+        final markers = _getDateMarkers(trackHeight);
 
-        final preview = TopicTimelineMath.previewForFloor(
-          _displayFloor,
-          widget.loadedPosts,
-        );
+        // 仅在真正拖拽且需要渲染预览卡时才构建楼层摘要（彻底避免非拖拽滚动时 DOM 解析）
+        final preview = (_isDragging && widget.dragPreviewBuilder != null)
+            ? TopicTimelineMath.previewForFloor(
+                _displayFloor,
+                widget.loadedPosts,
+              )
+            : null;
 
         final thumbSize = _isDragging ? 22.0 : 18.0;
 
@@ -633,7 +708,7 @@ class _TopicTimelineTrackState extends State<TopicTimelineTrack> {
                 ),
               ),
               // 拖动时的锚点预览浮层
-              if (_isDragging && widget.dragPreviewBuilder != null)
+              if (preview != null && widget.dragPreviewBuilder != null)
                 Positioned(
                   top: (thumbCenterY - 40).clamp(
                     0.0,

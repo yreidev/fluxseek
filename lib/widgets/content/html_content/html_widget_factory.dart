@@ -4,6 +4,7 @@ import 'package:flutter_widget_from_html/flutter_widget_from_html.dart';
 import 'package:jovial_svg/jovial_svg.dart';
 import '../../../models/topic.dart';
 import '../../../services/app_cache_manager.dart';
+import '../../../utils/responsive.dart';
 import '../../../utils/url_helper.dart';
 import '../../common/image_context_menu.dart';
 
@@ -169,6 +170,52 @@ class HtmlWidgetFactory extends WidgetFactory {
     );
   }
 
+  /// 贴图解码尺寸上限计算并应用 ResizeImage 约束（避免 90dp 贴图解码超大纹理）
+  static ImageProvider _boundedStickerProvider(
+    BuildContext context,
+    String url,
+  ) {
+    final base = stickerImageProvider(url);
+    if (AvifImageProvider.isAvifUrl(url)) return base;
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+    final maxPx = (90.0 * dpr).round().clamp(90, 270);
+    return ResizeImage(
+      base,
+      width: maxPx,
+      height: maxPx,
+      policy: ResizeImagePolicy.fit,
+    );
+  }
+
+  /// 计算内联内容图片的 DPR 感知解码宽度上限（防止 20+ 张 4K 图同时全分辨率解码）
+  static int _computeDecodeWidth(
+    BuildContext context, {
+    double? displayWidth,
+  }) {
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+    final screenWidth = MediaQuery.maybeSizeOf(context)?.width ?? 400.0;
+    final logicalWidth = (displayWidth != null && displayWidth > 0)
+        ? displayWidth.clamp(1.0, Breakpoints.maxContentWidth)
+        : (screenWidth - 32.0).clamp(240.0, Breakpoints.maxContentWidth);
+    return (logicalWidth * dpr).round().clamp(128, 1600);
+  }
+
+  /// 为常规光栅内容图片包装 DPR 感知的 ResizeImage 解码上限（共享 AppCacheManager 磁盘缓存）
+  static ImageProvider _boundedContentImageProvider(
+    String url, {
+    required int maxDecodeWidth,
+  }) {
+    final base = appImageProvider(url);
+    if (AvifImageProvider.isAvifUrl(url)) {
+      return base;
+    }
+    return ResizeImage(
+      base,
+      width: maxDecodeWidth,
+      policy: ResizeImagePolicy.fit,
+    );
+  }
+
   /// 构建 NodeSeek 贴图 widget
   ///
   /// 对齐网页端 CSS：`img.sticker { max-width: 90px; vertical-align: middle; }`。
@@ -177,16 +224,18 @@ class HtmlWidgetFactory extends WidgetFactory {
     final resolved = UrlHelper.resolveUrlWithCdn(url);
     return InlineCustomWidget(
       alignment: PlaceholderAlignment.middle,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 90, maxHeight: 90),
-        child: Image(
-          image: stickerImageProvider(resolved),
-          fit: BoxFit.contain,
-          gaplessPlayback: true,
-          errorBuilder: (context, error, stack) => Icon(
-            Icons.broken_image_outlined,
-            size: 24,
-            color: Theme.of(context).colorScheme.outline,
+      child: Builder(
+        builder: (context) => ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 90, maxHeight: 90),
+          child: Image(
+            image: _boundedStickerProvider(context, resolved),
+            fit: BoxFit.contain,
+            gaplessPlayback: true,
+            errorBuilder: (context, error, stack) => Icon(
+              Icons.broken_image_outlined,
+              size: 24,
+              color: Theme.of(context).colorScheme.outline,
+            ),
           ),
         ),
       ),
@@ -219,13 +268,6 @@ class HtmlWidgetFactory extends WidgetFactory {
       );
     }
 
-    // 使用自定义的鉴权 ImageProvider（emoji 使用独立缓存池）
-    final imageProvider = resolvedUrl != null && !isSvg
-        ? (isEmoji
-              ? emojiImageProvider(resolvedUrl)
-              : appImageProvider(resolvedUrl))
-        : null;
-
     // 检查是否在画廊列表中（使用 findIndex 支持缩略图→原图的多种 URL 变体匹配）
     final int galleryIndex = resolvedUrl != null
         ? (galleryInfo?.findIndex(resolvedUrl) ?? -1)
@@ -254,44 +296,22 @@ class HtmlWidgetFactory extends WidgetFactory {
         // 普通 emoji: 1em
         final double displaySize = isOnlyEmoji ? 32.0 : emojiBaseSize;
 
-        // 如果不是画廊图片（通常是 Emoji 或预览中的 upload:// 图片）
-        if (!isGalleryImage || isEmoji) {
-          // SVG 非 emoji、非画廊图片：渲染 SVG 并支持长按菜单
-          if (isSvg && resolvedUrl != null) {
-            final svgWidget = _buildSvgWidget(
-              resolvedUrl,
-              width,
-              height,
-              false,
-            );
-            return GestureDetector(
-              onLongPress: () {
-                _showImageContextMenu(context, resolvedUrl, heroTag);
-              },
-              onSecondaryTapUp: (details) {
-                _showImageContextMenu(
-                  context,
-                  resolvedUrl,
-                  heroTag,
-                  position: details.globalPosition,
-                );
-              },
-              child: svgWidget,
-            );
-          }
-
-          Widget imageWidget = imageProvider != null
+        // 1. Emoji 独立轻量渲染路径（不走 LazyImage / 画廊）
+        if (isEmoji) {
+          final emojiProvider = resolvedUrl != null && !isSvg
+              ? emojiImageProvider(resolvedUrl)
+              : null;
+          final Widget imageWidget = emojiProvider != null
               ? Image(
-                  image: imageProvider,
+                  image: emojiProvider,
                   fit: BoxFit.contain,
-                  // Emoji 使用固定尺寸，普通图片让其自适应（由外层约束控制）
-                  width: isEmoji ? displaySize : null,
-                  height: isEmoji ? displaySize : null,
+                  width: displaySize,
+                  height: displaySize,
                   loadingBuilder: (context, child, loadingProgress) {
                     if (loadingProgress == null) return child;
                     return SizedBox(
-                      width: isEmoji ? displaySize : width ?? 24,
-                      height: isEmoji ? displaySize : height ?? 24,
+                      width: displaySize,
+                      height: displaySize,
                       child: Center(
                         child: SizedBox(
                           width: 12,
@@ -311,13 +331,13 @@ class HtmlWidgetFactory extends WidgetFactory {
                     return Icon(
                       Icons.broken_image,
                       color: Theme.of(context).colorScheme.outline,
-                      size: isEmoji ? displaySize : 24,
+                      size: displaySize,
                     );
                   },
                 )
               : SizedBox(
-                  width: isEmoji ? displaySize : width ?? 24,
-                  height: isEmoji ? displaySize : height ?? 24,
+                  width: displaySize,
+                  height: displaySize,
                   child: const Center(
                     child: SizedBox(
                       width: 12,
@@ -327,141 +347,147 @@ class HtmlWidgetFactory extends WidgetFactory {
                   ),
                 );
 
-          if (isEmoji) {
-            Widget emojiWidget = Container(
-              // only-emoji: 独立大表情添加垂直间距（CSS: margin: .5em 0）
-              margin: isOnlyEmoji
-                  ? EdgeInsets.symmetric(
-                      vertical: emojiBaseSize * 0.5,
-                      horizontal: 1.0,
-                    )
-                  : const EdgeInsets.symmetric(horizontal: 2.0),
-              child: imageWidget,
-            );
-            // 用 SelectableAdapter 包裹，使 emoji 参与文本选择
-            if (emojiTitle != null && emojiTitle.isNotEmpty) {
-              emojiWidget = SelectableAdapter(
-                selectedText: emojiTitle,
-                child: emojiWidget,
-              );
-            }
-            return emojiWidget;
-          }
-
-          // 非画廊图片：不添加点击查看功能，但支持长按/右键菜单查看大图
-          if (resolvedUrl != null) {
-            return GestureDetector(
-              onLongPress: () {
-                _showImageContextMenu(context, resolvedUrl, heroTag);
-              },
-              onSecondaryTapUp: (details) {
-                _showImageContextMenu(
-                  context,
-                  resolvedUrl,
-                  heroTag,
-                  position: details.globalPosition,
-                );
-              },
-              child: imageWidget,
+          Widget emojiWidget = Container(
+            // only-emoji: 独立大表情添加垂直间距（CSS: margin: .5em 0）
+            margin: isOnlyEmoji
+                ? EdgeInsets.symmetric(
+                    vertical: emojiBaseSize * 0.5,
+                    horizontal: 1.0,
+                  )
+                : const EdgeInsets.symmetric(horizontal: 2.0),
+            child: imageWidget,
+          );
+          // 用 SelectableAdapter 包裹，使 emoji 参与文本选择
+          if (emojiTitle != null && emojiTitle.isNotEmpty) {
+            emojiWidget = SelectableAdapter(
+              selectedText: emojiTitle,
+              child: emojiWidget,
             );
           }
-          return imageWidget;
+          return emojiWidget;
         }
 
-        // 画廊图片处理
-        Widget buildGalleryImage() {
-          // SVG 画廊图片：用 _buildSvgWidget 渲染，包裹点击/长按手势
-          if (isSvg && resolvedUrl != null) {
-            final svgWidget = _buildSvgWidget(
-              resolvedUrl,
-              width,
-              height,
-              false,
-            );
-            return GestureDetector(
-              onTap: () {
-                ContentImageUtils.openViewerFiltered(
-                  context: context,
-                  galleryInfo: galleryInfo!,
-                  revealedImageUrls: revealedImageUrls,
-                  imageUrl: resolvedUrl,
-                  heroTag: heroTag,
-                  fullGalleryIndex: galleryIndex,
-                  thumbnailUrl: resolvedUrl,
-                );
-              },
-              onLongPress: () {
-                _showImageContextMenu(context, resolvedUrl, heroTag);
-              },
-              onSecondaryTapUp: (details) {
-                _showImageContextMenu(
-                  context,
-                  resolvedUrl,
-                  heroTag,
-                  position: details.globalPosition,
-                );
-              },
-              child: svgWidget,
-            );
-          }
-
-          if (imageProvider == null) {
-            // URL 解析中，显示占位符
-            final screenWidth = MediaQuery.of(context).size.width;
-            final double displayWidth = screenWidth - 32;
-            final double displayHeight =
-                width != null && height != null && height > 0
-                ? displayWidth * (height / width)
-                : 200.0;
-
-            return Container(
-              width: displayWidth,
-              height: displayHeight,
-              alignment: Alignment.center,
-              color: Theme.of(
-                context,
-              ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.2),
-              child: const SizedBox(
-                width: 24,
-                height: 24,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-            );
-          }
-
-          // 使用 LazyImage 懒加载
-          return LazyImage(
-            imageProvider: imageProvider,
-            width: width,
-            height: height,
-            heroTag: heroTag,
-            cacheKey: resolvedUrl, // 使用稳定的 URL 作为缓存 key
-            onTap: () {
-              ContentImageUtils.openViewerFiltered(
-                context: context,
-                galleryInfo: galleryInfo!,
-                revealedImageUrls: revealedImageUrls,
-                imageUrl: resolvedUrl!,
-                heroTag: heroTag,
-                fullGalleryIndex: galleryIndex,
-                thumbnailUrl: resolvedUrl,
-              );
-            },
+        // 2. SVG 内容图片：渲染 SVG，画廊图片支持点击查看，所有支持长按菜单
+        if (isSvg && resolvedUrl != null) {
+          final svgWidget = _buildSvgWidget(resolvedUrl, width, height, false);
+          return GestureDetector(
+            onTap: isGalleryImage
+                ? () {
+                    ContentImageUtils.openViewerFiltered(
+                      context: context,
+                      galleryInfo: galleryInfo!,
+                      revealedImageUrls: revealedImageUrls,
+                      imageUrl: resolvedUrl,
+                      heroTag: heroTag,
+                      fullGalleryIndex: galleryIndex,
+                      thumbnailUrl: resolvedUrl,
+                    );
+                  }
+                : null,
             onLongPress: () {
-              _showImageContextMenu(context, resolvedUrl!, heroTag);
+              _showImageContextMenu(context, resolvedUrl, heroTag);
             },
             onSecondaryTapUp: (details) {
               _showImageContextMenu(
                 context,
-                resolvedUrl!,
+                resolvedUrl,
                 heroTag,
                 position: details.globalPosition,
               );
             },
+            child: svgWidget,
           );
         }
 
-        return buildGalleryImage();
+        // 3. upload:// 短链接仍在解析中：安全尺寸占位防止 CLS 跳动
+        if (resolvedUrl == null) {
+          final screenWidth = MediaQuery.maybeSizeOf(context)?.width ?? 400.0;
+          final double displayWidth = (screenWidth - 32.0).clamp(
+            120.0,
+            Breakpoints.maxContentWidth,
+          );
+          final double displayHeight =
+              width != null && height != null && width > 0 && height > 0
+              ? displayWidth * (height / width)
+              : 200.0;
+
+          return Container(
+            width: displayWidth,
+            height: displayHeight,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: Theme.of(
+                context,
+              ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.2),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: const SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          );
+        }
+
+        // 4. 所有内容图片（含 Discourse a.lightbox 与 NodeSeek 普通 <img>）
+        // 统一路由到 LazyImage + DPR 感知 ResizeImage 解码上限，防止并发全分辨率解码与布局跳动
+        final int decodeWidth = _computeDecodeWidth(
+          context,
+          displayWidth: width,
+        );
+        final ImageProvider boundedProvider = _boundedContentImageProvider(
+          resolvedUrl,
+          maxDecodeWidth: decodeWidth,
+        );
+
+        Widget lazyWidget = LazyImage(
+          imageProvider: boundedProvider,
+          width: width,
+          height: height,
+          maxDecodeWidth: decodeWidth,
+          heroTag: heroTag,
+          cacheKey: resolvedUrl,
+          onTap: isGalleryImage
+              ? () {
+                  ContentImageUtils.openViewerFiltered(
+                    context: context,
+                    galleryInfo: galleryInfo!,
+                    revealedImageUrls: revealedImageUrls,
+                    imageUrl: resolvedUrl,
+                    heroTag: heroTag,
+                    fullGalleryIndex: galleryIndex,
+                    thumbnailUrl: resolvedUrl,
+                  );
+                }
+              : null,
+          onLongPress: () {
+            _showImageContextMenu(context, resolvedUrl, heroTag);
+          },
+          onSecondaryTapUp: (details) {
+            _showImageContextMenu(
+              context,
+              resolvedUrl,
+              heroTag,
+              position: details.globalPosition,
+            );
+          },
+        );
+
+        // 对非画廊且声明了小尺寸的内联图标/徽章限制容器尺寸，避免被占位高度撑大
+        if (!isGalleryImage &&
+            width != null &&
+            height != null &&
+            width > 0 &&
+            height > 0 &&
+            width <= 48 &&
+            height <= 48) {
+          lazyWidget = ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: width, maxHeight: height),
+            child: lazyWidget,
+          );
+        }
+
+        return lazyWidget;
       },
     );
   }
@@ -472,11 +498,19 @@ class HtmlWidgetFactory extends WidgetFactory {
     Widget child,
     GestureRecognizer recognizer,
   ) {
-    // 对 a.lightbox 不包裹手势，避免与内部图片的 GestureDetector 冲突
-    // 图片的点击由 buildImage 中的 LazyImage/HeroImage 处理
+    // 对 a.lightbox 或直接指向图片资源的 <a><img></a> 不包裹手势，避免与内部 LazyImage 冲突
     final element = tree.element;
-    if (element.localName == 'a' && element.classes.contains('lightbox')) {
-      return child;
+    if (element.localName == 'a') {
+      if (element.classes.contains('lightbox')) {
+        return child;
+      }
+      final href = element.attributes['href'];
+      if (href != null &&
+          href.isNotEmpty &&
+          ContentImageUtils.isImageUrl(href) &&
+          element.querySelector('img') != null) {
+        return child;
+      }
     }
     return super.buildGestureDetector(tree, child, recognizer);
   }

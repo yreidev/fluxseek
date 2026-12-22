@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show SelectedContent;
@@ -30,6 +33,13 @@ class TopicPostList extends StatefulWidget {
   final GlobalKey headerKey;
   final int? selectedPostNumber;
   final int? highlightPostNumber;
+
+  /// 可选的局部监听源（下沉到单帖段，避免高亮/J-K 选中触发整列表 rebuild）
+  final ValueListenable<int?>? selectedPostNumberListenable;
+  final ValueListenable<int?>? highlightPostNumberListenable;
+
+  /// 首帧采用 0px scrollCacheExtent 仅渲染可视区（OP 优先），首帧上屏后再扩至 500px
+  final bool deferCacheExtent;
   final bool isLoggedIn;
   final bool hasMoreBefore;
   final bool hasMoreAfter;
@@ -80,8 +90,11 @@ class TopicPostList extends StatefulWidget {
     required this.scrollController,
     required this.centerKey,
     required this.headerKey,
-    required this.selectedPostNumber,
-    required this.highlightPostNumber,
+    this.selectedPostNumber,
+    this.highlightPostNumber,
+    this.selectedPostNumberListenable,
+    this.highlightPostNumberListenable,
+    this.deferCacheExtent = false,
     required this.isLoggedIn,
     required this.hasMoreBefore,
     required this.hasMoreAfter,
@@ -121,14 +134,42 @@ class TopicPostList extends StatefulWidget {
 }
 
 class _TopicPostListState extends State<TopicPostList> {
+  /// 长帖分段解析 LRU 缓存（容量 300，防止 >100 帖长话题翻页抖动退化为主线程 DOM 重解析）
+  static final Map<(int, int, int), LongPostRenderData> _renderDataCache = {};
+  static const int _maxRenderDataCacheSize = 300;
+
+  static LongPostRenderData _getOrBuildRenderData(Post post) {
+    final key = (post.id, post.cooked.hashCode, post.cooked.length);
+    final cached = _renderDataCache[key];
+    if (cached != null) {
+      _renderDataCache.remove(key);
+      _renderDataCache[key] = cached;
+      return cached;
+    }
+    final data = LongPostRenderData.fromHtml(post.cooked);
+    while (_renderDataCache.length >= _maxRenderDataCacheSize) {
+      _renderDataCache.remove(_renderDataCache.keys.first);
+    }
+    _renderDataCache[key] = data;
+    return data;
+  }
+
   int? _lastReportedPostNumber;
-  bool _isThrottled = false;
+  Timer? _visibilityThrottleTimer;
+  bool _cacheExtentExpanded = true;
+
   List<_PostRenderSegment> _renderSegments = const [];
   Map<int, int> _postIndexToScrollIndex = const {};
   Map<int, int> _scrollIndexToPostNumber = const {};
 
   /// postNumber → postIndex 反查表（避免 indexWhere 线性查找）
   Map<int, int> _postNumberToIndex = const {};
+
+  /// 分段缓存快照键（避免无变化 rebuild 重复全量遍历）
+  List<Post>? _cachedPostsRef;
+  PostStreamGaps? _cachedGapsRef;
+  int _cachedSegmentsFingerprint = 0;
+
   SelectedContent? _lastLongPostSelectedContent;
   Post? _activeLongSelectionPost;
   CodeSelectionContext? _lastLongCodeSelectionContext;
@@ -136,12 +177,72 @@ class _TopicPostListState extends State<TopicPostList> {
   @override
   void initState() {
     super.initState();
-    // 首帧渲染后触发一次可见性检测，确保进入页面时即上报阅读状态
+    _cacheExtentExpanded = !widget.deferCacheExtent || widget.centerPostIndex > 0;
+    _ensureRenderSegments(force: true);
+    // 首帧渲染后触发一次可见性检测，并按需展开 scrollCacheExtent
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _updateFirstVisiblePost();
+      if (!mounted) return;
+      _updateFirstVisiblePost();
+      if (!_cacheExtentExpanded) {
+        setState(() => _cacheExtentExpanded = true);
       }
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant TopicPostList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.centerPostIndex > 0 && !_cacheExtentExpanded) {
+      _cacheExtentExpanded = true;
+    }
+    _ensureRenderSegments();
+  }
+
+  @override
+  void dispose() {
+    _visibilityThrottleTimer?.cancel();
+    _visibilityThrottleTimer = null;
+    super.dispose();
+  }
+
+  int _computeSegmentsFingerprint(List<Post> posts, PostStreamGaps? gaps) {
+    var hash = posts.length;
+    for (int i = 0; i < posts.length; i++) {
+      final p = posts[i];
+      hash = Object.hash(hash, p.id, p.postNumber, p.cooked.length, p.cooked.hashCode);
+    }
+    if (gaps != null) {
+      hash = Object.hash(hash, gaps.before.length, gaps.after.length);
+      for (final entry in gaps.before.entries) {
+        hash = Object.hash(hash, entry.key, entry.value.length);
+      }
+      for (final entry in gaps.after.entries) {
+        hash = Object.hash(hash, entry.key, entry.value.length);
+      }
+    }
+    return hash;
+  }
+
+  void _ensureRenderSegments({bool force = false}) {
+    final posts = detail.postStream.posts;
+    final gaps = detail.postStream.gaps;
+    if (!force &&
+        identical(posts, _cachedPostsRef) &&
+        identical(gaps, _cachedGapsRef)) {
+      return;
+    }
+    final fingerprint = _computeSegmentsFingerprint(posts, gaps);
+    if (!force &&
+        fingerprint == _cachedSegmentsFingerprint &&
+        posts.length == (_cachedPostsRef?.length ?? -1)) {
+      _cachedPostsRef = posts;
+      _cachedGapsRef = gaps;
+      return;
+    }
+    _cachedPostsRef = posts;
+    _cachedGapsRef = gaps;
+    _cachedSegmentsFingerprint = fingerprint;
+    _buildRenderSegments(posts);
   }
 
   // 便捷 getter，简化 widget.xxx 访问
@@ -205,7 +306,7 @@ class _TopicPostListState extends State<TopicPostList> {
     final viewportHeight = position.viewportDimension;
 
     // 视口可见区域的上下边界
-    final topBoundary = kToolbarHeight + MediaQuery.of(context).padding.top;
+    final topBoundary = kToolbarHeight + MediaQuery.paddingOf(context).top;
     final bottomBoundary = viewportHeight;
 
     // === 计算 eyeline 位置 ===
@@ -289,16 +390,18 @@ class _TopicPostListState extends State<TopicPostList> {
     // 先调用原有的滚动通知处理
     final result = onScrollNotification(notification);
 
-    // 在滚动更新时检测可见帖子（节流 16ms）
-    if (notification is ScrollUpdateNotification && !_isThrottled) {
-      _isThrottled = true;
-      Future.delayed(const Duration(milliseconds: 16), () {
-        if (mounted) {
-          _isThrottled = false;
-          _updateFirstVisiblePost();
-        }
-      });
+    // 在滚动更新时检测可见帖子（复用 Timer 节流 50ms，减少每帧 localToGlobal 矩阵扫描）
+    if (notification is ScrollUpdateNotification) {
+      if (!(_visibilityThrottleTimer?.isActive ?? false)) {
+        _visibilityThrottleTimer = Timer(const Duration(milliseconds: 50), () {
+          if (mounted) {
+            _updateFirstVisiblePost();
+          }
+        });
+      }
     } else if (notification is ScrollEndNotification) {
+      _visibilityThrottleTimer?.cancel();
+      _visibilityThrottleTimer = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           _updateFirstVisiblePost();
@@ -368,7 +471,7 @@ class _TopicPostListState extends State<TopicPostList> {
         }
       }
 
-      final renderData = LongPostRenderData.fromHtml(post.cooked);
+      final renderData = _getOrBuildRenderData(post);
       final useLongSegments = renderData.chunks.isNotEmpty;
 
       postIndexToScrollIndex[postIndex] = segments.length;
@@ -457,11 +560,10 @@ class _TopicPostListState extends State<TopicPostList> {
   Widget build(BuildContext context) {
     final posts = detail.postStream.posts;
     final hasFirstPost = posts.isNotEmpty && posts.first.postNumber == 1;
-    _buildRenderSegments(posts);
     final centerScrollIndex = _postIndexToScrollIndex[centerPostIndex] ?? 0;
 
     final loadMoreSkeletonCount = calculateSkeletonCount(
-      MediaQuery.of(context).size.height * 0.4,
+      MediaQuery.sizeOf(context).height * 0.4,
       minCount: 2,
     );
 
@@ -515,7 +617,9 @@ class _TopicPostListState extends State<TopicPostList> {
           child: CustomScrollView(
             controller: scrollController,
             center: centerKey,
-            scrollCacheExtent: const ScrollCacheExtent.pixels(500),
+            scrollCacheExtent: ScrollCacheExtent.pixels(
+              _cacheExtentExpanded ? 500 : 0,
+            ),
             physics: const AlwaysScrollableScrollPhysics(
               parent: BouncingScrollPhysics(),
             ),
@@ -616,7 +720,7 @@ class _TopicPostListState extends State<TopicPostList> {
                 ),
               SliverPadding(
                 padding: EdgeInsets.only(
-                  bottom: 80 + MediaQuery.of(context).padding.bottom,
+                  bottom: 80 + MediaQuery.paddingOf(context).bottom,
                 ),
               ),
             ],
@@ -664,112 +768,127 @@ class _TopicPostListState extends State<TopicPostList> {
     final bottomDateSeparatorLabel = showBottomSeparator
         ? TimeUtils.formatSmartDate(posts_[nextPostIndex].createdAt)
         : null;
-    final isSelectedPost = selectedPostNumber == post.postNumber;
-    final isTargetPost = highlightPostNumber == post.postNumber;
-    final highlight = isTargetPost;
-    final Widget child;
+    final fallbackSelected = selectedPostNumber == post.postNumber;
+    final fallbackHighlight = highlightPostNumber == post.postNumber;
 
-    switch (segment.type) {
-      case _PostRenderSegmentType.shortPost:
-        child = PostItem(
-          post: post,
-          topicId: detail.id,
-          selected: isSelectedPost,
-          highlight: highlight,
-          isTopicOwner: detail.createdBy?.username == post.username,
-          topicHasAcceptedAnswer: detail.hasAcceptedAnswer,
-          acceptedAnswerPostNumber: detail.acceptedAnswerPostNumber,
-          dateSeparatorLabel: dateSeparatorLabel,
-          bottomDateSeparatorLabel: bottomDateSeparatorLabel,
-          onLike: () => ToastService.showInfo(S.current.ai_likeInDev),
-          onReply: isLoggedIn
-              ? () => onReply(post.postNumber == 1 ? null : post)
-              : null,
-          onEdit: isLoggedIn && post.canEdit ? () => onEdit(post) : null,
-          onShareAsImage: onShareAsImage != null
-              ? () => onShareAsImage!(post)
-              : null,
-          onRefreshPost: onRefreshPost,
-          onJumpToPost: onJumpToPost,
-          onSolutionChanged: onSolutionChanged,
-          onQuoteSelection: onQuoteSelection,
-          onQuoteImage: onQuoteImage,
-          onExpandHiddenPost: onExpandHiddenPost,
-          useReplyDialog: useReplyDialog,
-          onShowPostDetail: widget.onShowPostDetail != null
-              ? () => widget.onShowPostDetail!(post)
-              : null,
-        );
-        break;
-      case _PostRenderSegmentType.longHeader:
-        child = LongPostHeaderSegment(
-          post: post,
-          topicId: detail.id,
-          selected: isSelectedPost,
-          highlight: highlight,
-          isTopicOwner: detail.createdBy?.username == post.username,
-          dateSeparatorLabel: dateSeparatorLabel,
-          showDivider: showDivider,
-          onJumpToPost: onJumpToPost,
-        );
-        break;
-      case _PostRenderSegmentType.longChunk:
-        child = LongPostChunkSegment(
-          post: post,
-          topicId: detail.id,
-          selected: isSelectedPost,
-          highlight: highlight,
-          chunk: segment.chunkData!,
-          renderData: segment.renderData!,
-          onQuoteImage: onQuoteImage,
-        );
-        break;
-      case _PostRenderSegmentType.longFooter:
-        child = LongPostFooterSegment(
-          post: post,
-          topicId: detail.id,
-          selected: isSelectedPost,
-          highlight: highlight,
-          topicHasAcceptedAnswer: detail.hasAcceptedAnswer,
-          acceptedAnswerPostNumber: detail.acceptedAnswerPostNumber,
-          bottomDateSeparatorLabel: bottomDateSeparatorLabel,
-          onReply: isLoggedIn
-              ? () => onReply(post.postNumber == 1 ? null : post)
-              : null,
-          onEdit: isLoggedIn && post.canEdit ? () => onEdit(post) : null,
-          onShareAsImage: onShareAsImage != null
-              ? () => onShareAsImage!(post)
-              : null,
-          onRefreshPost: onRefreshPost,
-          onJumpToPost: onJumpToPost,
-          onSolutionChanged: onSolutionChanged,
-          useReplyDialog: useReplyDialog,
-          onShowPostDetail: widget.onShowPostDetail != null
-              ? () => widget.onShowPostDetail!(post)
-              : null,
-        );
-        break;
-      case _PostRenderSegmentType.gapBefore:
-        child = SelectionContainer.disabled(
-          child: _GapIndicator(
-            count: segment.gapCount,
-            onTap: onFillGapBefore != null
-                ? () => onFillGapBefore!(post.id)
+    Widget buildSegmentContent(
+      BuildContext context,
+      bool isSelectedPost,
+      bool highlight,
+    ) {
+      switch (segment.type) {
+        case _PostRenderSegmentType.shortPost:
+          return PostItem(
+            post: post,
+            topicId: detail.id,
+            selected: isSelectedPost,
+            highlight: highlight,
+            isTopicOwner: detail.createdBy?.username == post.username,
+            topicHasAcceptedAnswer: detail.hasAcceptedAnswer,
+            acceptedAnswerPostNumber: detail.acceptedAnswerPostNumber,
+            dateSeparatorLabel: dateSeparatorLabel,
+            bottomDateSeparatorLabel: bottomDateSeparatorLabel,
+            onLike: () => ToastService.showInfo(S.current.ai_likeInDev),
+            onReply: isLoggedIn
+                ? () => onReply(post.postNumber == 1 ? null : post)
                 : null,
-          ),
-        );
-        break;
-      case _PostRenderSegmentType.gapAfter:
-        child = SelectionContainer.disabled(
-          child: _GapIndicator(
-            count: segment.gapCount,
-            onTap: onFillGapAfter != null
-                ? () => onFillGapAfter!(post.id)
+            onEdit: isLoggedIn && post.canEdit ? () => onEdit(post) : null,
+            onShareAsImage: onShareAsImage != null
+                ? () => onShareAsImage!(post)
                 : null,
-          ),
-        );
-        break;
+            onRefreshPost: onRefreshPost,
+            onJumpToPost: onJumpToPost,
+            onSolutionChanged: onSolutionChanged,
+            onQuoteSelection: onQuoteSelection,
+            onQuoteImage: onQuoteImage,
+            onExpandHiddenPost: onExpandHiddenPost,
+            useReplyDialog: useReplyDialog,
+            onShowPostDetail: widget.onShowPostDetail != null
+                ? () => widget.onShowPostDetail!(post)
+                : null,
+          );
+        case _PostRenderSegmentType.longHeader:
+          return LongPostHeaderSegment(
+            post: post,
+            topicId: detail.id,
+            selected: isSelectedPost,
+            highlight: highlight,
+            isTopicOwner: detail.createdBy?.username == post.username,
+            dateSeparatorLabel: dateSeparatorLabel,
+            showDivider: showDivider,
+            onJumpToPost: onJumpToPost,
+          );
+        case _PostRenderSegmentType.longChunk:
+          return LongPostChunkSegment(
+            post: post,
+            topicId: detail.id,
+            selected: isSelectedPost,
+            highlight: highlight,
+            chunk: segment.chunkData!,
+            renderData: segment.renderData!,
+            onQuoteImage: onQuoteImage,
+          );
+        case _PostRenderSegmentType.longFooter:
+          return LongPostFooterSegment(
+            post: post,
+            topicId: detail.id,
+            selected: isSelectedPost,
+            highlight: highlight,
+            topicHasAcceptedAnswer: detail.hasAcceptedAnswer,
+            acceptedAnswerPostNumber: detail.acceptedAnswerPostNumber,
+            bottomDateSeparatorLabel: bottomDateSeparatorLabel,
+            onReply: isLoggedIn
+                ? () => onReply(post.postNumber == 1 ? null : post)
+                : null,
+            onEdit: isLoggedIn && post.canEdit ? () => onEdit(post) : null,
+            onShareAsImage: onShareAsImage != null
+                ? () => onShareAsImage!(post)
+                : null,
+            onRefreshPost: onRefreshPost,
+            onJumpToPost: onJumpToPost,
+            onSolutionChanged: onSolutionChanged,
+            useReplyDialog: useReplyDialog,
+            onShowPostDetail: widget.onShowPostDetail != null
+                ? () => widget.onShowPostDetail!(post)
+                : null,
+          );
+        case _PostRenderSegmentType.gapBefore:
+          return SelectionContainer.disabled(
+            child: _GapIndicator(
+              count: segment.gapCount,
+              onTap: onFillGapBefore != null
+                  ? () => onFillGapBefore!(post.id)
+                  : null,
+            ),
+          );
+        case _PostRenderSegmentType.gapAfter:
+          return SelectionContainer.disabled(
+            child: _GapIndicator(
+              count: segment.gapCount,
+              onTap: onFillGapAfter != null
+                  ? () => onFillGapAfter!(post.id)
+                  : null,
+            ),
+          );
+      }
     }
+
+    final bool needsDynamicSelectionOrHighlight =
+        (widget.selectedPostNumberListenable != null ||
+            widget.highlightPostNumberListenable != null) &&
+        segment.type != _PostRenderSegmentType.gapBefore &&
+        segment.type != _PostRenderSegmentType.gapAfter;
+
+    final Widget child = needsDynamicSelectionOrHighlight
+        ? _PostSelectionHighlightScope(
+            postNumber: post.postNumber,
+            selectedListenable: widget.selectedPostNumberListenable,
+            highlightListenable: widget.highlightPostNumberListenable,
+            fallbackSelected: fallbackSelected,
+            fallbackHighlight: fallbackHighlight,
+            builder: buildSegmentContent,
+          )
+        : buildSegmentContent(context, fallbackSelected, fallbackHighlight);
 
     final wrapped = _wrapContent(
       context,
@@ -982,6 +1101,97 @@ class _GapIndicatorState extends State<_GapIndicator> {
         ),
       ),
     );
+  }
+}
+
+/// 局部订阅单个帖子的高亮与键盘选中状态，仅在该帖自身状态翻转时重建
+class _PostSelectionHighlightScope extends StatefulWidget {
+  final int postNumber;
+  final ValueListenable<int?>? selectedListenable;
+  final ValueListenable<int?>? highlightListenable;
+  final bool fallbackSelected;
+  final bool fallbackHighlight;
+  final Widget Function(BuildContext context, bool selected, bool highlight)
+  builder;
+
+  const _PostSelectionHighlightScope({
+    required this.postNumber,
+    required this.selectedListenable,
+    required this.highlightListenable,
+    required this.fallbackSelected,
+    required this.fallbackHighlight,
+    required this.builder,
+  });
+
+  @override
+  State<_PostSelectionHighlightScope> createState() =>
+      _PostSelectionHighlightScopeState();
+}
+
+class _PostSelectionHighlightScopeState
+    extends State<_PostSelectionHighlightScope> {
+  late bool _selected;
+  late bool _highlight;
+
+  bool _computeSelected() {
+    final listenable = widget.selectedListenable;
+    return listenable != null
+        ? listenable.value == widget.postNumber
+        : widget.fallbackSelected;
+  }
+
+  bool _computeHighlight() {
+    final listenable = widget.highlightListenable;
+    return listenable != null
+        ? listenable.value == widget.postNumber
+        : widget.fallbackHighlight;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _selected = _computeSelected();
+    _highlight = _computeHighlight();
+    widget.selectedListenable?.addListener(_onChanged);
+    widget.highlightListenable?.addListener(_onChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _PostSelectionHighlightScope oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectedListenable != widget.selectedListenable) {
+      oldWidget.selectedListenable?.removeListener(_onChanged);
+      widget.selectedListenable?.addListener(_onChanged);
+    }
+    if (oldWidget.highlightListenable != widget.highlightListenable) {
+      oldWidget.highlightListenable?.removeListener(_onChanged);
+      widget.highlightListenable?.addListener(_onChanged);
+    }
+    _selected = _computeSelected();
+    _highlight = _computeHighlight();
+  }
+
+  void _onChanged() {
+    final nextSelected = _computeSelected();
+    final nextHighlight = _computeHighlight();
+    if (nextSelected != _selected || nextHighlight != _highlight) {
+      setState(() {
+        _selected = nextSelected;
+        _highlight = nextHighlight;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.selectedListenable?.removeListener(_onChanged);
+    widget.highlightListenable?.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return widget.builder(context, _selected, _highlight);
   }
 }
 

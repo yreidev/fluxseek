@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 import '../../../../services/app_cache_manager.dart';
@@ -192,6 +194,12 @@ class _GridImageTileState extends State<_GridImageTile> {
     }
   }
 
+  void _onVisibilityChanged(VisibilityInfo info) {
+    if (!_shouldLoad && info.visibleFraction > 0) {
+      _triggerLoad();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     // 计算显示高度，保持宽高比，限制最大高度
@@ -210,11 +218,7 @@ class _GridImageTileState extends State<_GridImageTile> {
     if (!_shouldLoad) {
       return VisibilityDetector(
         key: Key('grid-lazy-${widget.heroTag}'),
-        onVisibilityChanged: (info) {
-          if (!_shouldLoad && info.visibleFraction > 0) {
-            _triggerLoad();
-          }
-        },
+        onVisibilityChanged: _onVisibilityChanged,
         child: SizedBox(
           width: widget.columnWidth,
           height: displayHeight,
@@ -283,6 +287,30 @@ class _GridImageTileState extends State<_GridImageTile> {
     );
   }
 
+  ImageProvider _buildThumbnailProvider(
+    BuildContext context,
+    String displayUrl,
+    double displayHeight,
+  ) {
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+    final decodeWidth = (widget.columnWidth * dpr).round().clamp(64, 1200);
+    final decodeHeight = (displayHeight * dpr).round().clamp(64, 1200);
+    if (AvifImageProvider.isAvifUrl(displayUrl)) {
+      return AvifImageProvider(
+        displayUrl,
+        singleFrame: true,
+        targetSize: math.max(decodeWidth, decodeHeight),
+        headers: contentImageRequestHeaders(displayUrl),
+      );
+    }
+    return ResizeImage(
+      appImageProvider(displayUrl),
+      width: decodeWidth,
+      height: (decodeHeight * 2).clamp(decodeWidth, 1600),
+      policy: ResizeImagePolicy.fit,
+    );
+  }
+
   Widget _buildImageWidget(
     BuildContext context,
     String displayUrl,
@@ -299,7 +327,7 @@ class _GridImageTileState extends State<_GridImageTile> {
           child: Hero(
             tag: widget.heroTag,
             child: Image(
-              image: appImageProvider(displayUrl),
+              image: _buildThumbnailProvider(context, displayUrl, displayHeight),
               fit: BoxFit.cover,
               width: widget.columnWidth,
               height: displayHeight,

@@ -1,6 +1,7 @@
 import 'package:ai_model_manager/ai_model_manager.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import '../../services/app_error_handler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -133,8 +134,11 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   final GlobalKey _centerKey = GlobalKey();
   final GlobalKey _replyEntryKey = GlobalKey();
   late final QuickReplySessionController _quickReplySession;
-  bool _autoHideBottomBar = true;
-  bool _hasFirstPost = false;
+  final ValueNotifier<bool> _autoHideBottomBarNotifier = ValueNotifier<bool>(
+    true,
+  );
+  final ValueNotifier<bool> _hasFirstPostNotifier = ValueNotifier<bool>(false);
+  final Set<(int, int)> _preloadedPostKeys = {};
   bool _isCheckTitleVisibilityScheduled = false;
   bool _isRefreshing = false;
 
@@ -237,7 +241,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     );
 
     _controller = TopicDetailController(
-      scrollController: AutoScrollController(),
+      scrollController: AutoScrollController(suggestedRowHeight: 180),
       screenTrack: _screenTrack,
       trackEnabled: trackEnabled,
       initialPostNumber: widget.scrollToPostNumber,
@@ -248,11 +252,16 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       },
     );
 
+    // 常规进入话题顶部（无指定楼层跳转）时首帧即刻可见，彻底消除 Frame-0 Opacity(0.0) 空白闪屏
+    if (widget.scrollToPostNumber == null || widget.scrollToPostNumber == 0) {
+      _controller.markPositioned();
+    }
+
     _controller.scrollController.addListener(_onScroll);
     _pageController = PageController(initialPage: 0);
     _quickReplySession = QuickReplySessionController(topicId: widget.topicId);
     unawaited(_quickReplySession.ensureDraftLoaded());
-    unawaited(_loadBottomBarPrefs());
+    _initBottomBarPrefs();
 
     if (widget.initialTitle?.isNotEmpty == true) {
       _recordBrowsingHistory(widget.initialTitle!);
@@ -419,6 +428,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     }
     WidgetsBinding.instance.removeObserver(this);
     _expandController.dispose();
+    _autoHideBottomBarNotifier.dispose();
+    _hasFirstPostNotifier.dispose();
     _showTitleNotifier.dispose();
     _isScrolledUnderNotifier.dispose();
     _isOverlayVisibleNotifier.dispose();
@@ -518,7 +529,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   }
 
   void _checkTitleVisibility() {
-    final barHeight = kToolbarHeight + MediaQuery.of(context).padding.top;
+    final barHeight = kToolbarHeight + MediaQuery.paddingOf(context).top;
     final ctx = _headerKey.currentContext;
 
     if (ctx == null) {
@@ -532,7 +543,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
         _showTitleNotifier.value = false;
         _isScrolledUnderNotifier.value = false;
       } else {
-        if (_hasFirstPost) {
+        if (_hasFirstPostNotifier.value) {
           _showTitleNotifier.value = true;
         }
         _isScrolledUnderNotifier.value = true;
@@ -543,7 +554,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
         final position = box.localToGlobal(Offset.zero);
         final headerVisible = position.dy >= barHeight;
         _showTitleNotifier.value = !headerVisible;
-        _isScrolledUnderNotifier.value = !_hasFirstPost || !headerVisible;
+        _isScrolledUnderNotifier.value =
+            !_hasFirstPostNotifier.value || !headerVisible;
       }
     }
   }
@@ -684,45 +696,46 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     // 正常模式下的 AppBar
     return PreferredSize(
       preferredSize: const Size.fromHeight(kToolbarHeight),
-      child: ValueListenableBuilder<bool>(
-        valueListenable: _showTitleNotifier,
-        builder: (context, showTitle, _) => ValueListenableBuilder<bool>(
-          valueListenable: _isScrolledUnderNotifier,
-          builder: (context, isScrolledUnder, _) => AnimatedBuilder(
-            animation: _expandController,
-            builder: (context, child) {
-              final targetElevation = isScrolledUnder ? 3.0 : 0.0;
-              final currentElevation =
-                  targetElevation * (1.0 - _expandController.value);
-              final expandProgress = _expandController.value;
-              final shouldShowTitle = showTitle || !_hasFirstPost;
+      child: AnimatedBuilder(
+        animation: Listenable.merge([
+          _showTitleNotifier,
+          _isScrolledUnderNotifier,
+          _hasFirstPostNotifier,
+          _expandController,
+        ]),
+        builder: (context, child) {
+          final showTitle = _showTitleNotifier.value;
+          final isScrolledUnder = _isScrolledUnderNotifier.value;
+          final targetElevation = isScrolledUnder ? 3.0 : 0.0;
+          final currentElevation =
+              targetElevation * (1.0 - _expandController.value);
+          final expandProgress = _expandController.value;
+          final shouldShowTitle = showTitle || !_hasFirstPostNotifier.value;
 
-              return AppBar(
-                automaticallyImplyLeading: !widget.embeddedMode,
-                elevation: currentElevation,
-                scrolledUnderElevation: currentElevation,
-                shadowColor: Colors.transparent,
-                surfaceTintColor: theme.colorScheme.surfaceTint.withValues(
-                  alpha: (1.0 - expandProgress).clamp(0.0, 1.0),
-                ),
-                backgroundColor: theme.colorScheme.surface,
-                title: _buildAppBarTitle(
-                  theme: theme,
-                  detail: detail,
-                  shouldShowTitle: shouldShowTitle,
-                  expandProgress: expandProgress,
-                ),
-                centerTitle: false,
-                actions: _buildAppBarActions(
-                  detail: detail,
-                  notifier: notifier,
-                  shouldShowTitle: shouldShowTitle,
-                  expandProgress: expandProgress,
-                ),
-              );
-            },
-          ),
-        ),
+          return AppBar(
+            automaticallyImplyLeading: !widget.embeddedMode,
+            elevation: currentElevation,
+            scrolledUnderElevation: currentElevation,
+            shadowColor: Colors.transparent,
+            surfaceTintColor: theme.colorScheme.surfaceTint.withValues(
+              alpha: (1.0 - expandProgress).clamp(0.0, 1.0),
+            ),
+            backgroundColor: theme.colorScheme.surface,
+            title: _buildAppBarTitle(
+              theme: theme,
+              detail: detail,
+              shouldShowTitle: shouldShowTitle,
+              expandProgress: expandProgress,
+            ),
+            centerTitle: false,
+            actions: _buildAppBarActions(
+              detail: detail,
+              notifier: notifier,
+              shouldShowTitle: shouldShowTitle,
+              expandProgress: expandProgress,
+            ),
+          );
+        },
       ),
     );
   }
@@ -1101,16 +1114,26 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     ];
   }
 
+  void _initBottomBarPrefs() {
+    try {
+      final prefs = ref.read(sharedPreferencesProvider);
+      _autoHideBottomBarNotifier.value =
+          prefs.getBool(TopicBottomBarPrefs.autoHideKey) ?? true;
+    } catch (_) {
+      unawaited(_loadBottomBarPrefs());
+    }
+  }
+
   Future<void> _loadBottomBarPrefs() async {
     final autoHide = await TopicBottomBarPrefs.loadAutoHide();
     if (!mounted) return;
-    if (_autoHideBottomBar != autoHide) {
-      setState(() => _autoHideBottomBar = autoHide);
+    if (_autoHideBottomBarNotifier.value != autoHide) {
+      _autoHideBottomBarNotifier.value = autoHide;
     }
   }
 
   void _handleAutoHideChanged(bool enabled) {
-    setState(() => _autoHideBottomBar = enabled);
+    _autoHideBottomBarNotifier.value = enabled;
     unawaited(TopicBottomBarPrefs.saveAutoHide(enabled));
   }
 
@@ -1322,25 +1345,35 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       }
     });
 
-    // 预解析帖子 HTML
+    // 增量预解析新到达的帖子 HTML（延后至首帧后执行，避免与首帧 parseSync 竞态重复做功）
     ref.listen(topicDetailProvider(params), (previous, next) {
       if (!mounted) return;
       final detail = next.value;
       final posts = detail?.postStream.posts;
       if (posts != null && posts.isNotEmpty) {
-        final htmlList = posts.map((p) => p.cooked).toList();
-        ChunkedHtmlContent.preloadAll(htmlList);
-
-        // 预热 Pangu 混排处理（在 isolate 中执行）
-        if (ref.read(preferencesProvider).displayPanguSpacing) {
-          HtmlContent.preloadPangu(htmlList);
+        final newHtmlList = <String>[];
+        for (final post in posts) {
+          final key = (post.id, post.cooked.hashCode);
+          if (_preloadedPostKeys.add(key)) {
+            newHtmlList.add(post.cooked);
+          }
+        }
+        if (newHtmlList.isNotEmpty) {
+          final enablePangu = ref.read(preferencesProvider).displayPanguSpacing;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            ChunkedHtmlContent.preloadAll(newHtmlList);
+            if (enablePangu) {
+              HtmlContent.preloadPangu(newHtmlList);
+            }
+          });
         }
 
         final hasFirstPost = posts.first.postNumber == 1;
-        if (_hasFirstPost != hasFirstPost) {
+        if (_hasFirstPostNotifier.value != hasFirstPost) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) {
-              setState(() => _hasFirstPost = hasFirstPost);
+              _hasFirstPostNotifier.value = hasFirstPost;
               _scheduleCheckTitleVisibility();
             }
           });
@@ -1397,11 +1430,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       preferencesProvider.select((p) => p.aiSwipeEntry),
     );
 
-    // 保持 AI 聊天 provider 存活，避免 BottomSheet 关闭后状态丢失
-    if (hasAiModel) {
-      ref.watch(topicAiChatProvider(widget.topicId));
-    }
-
     // 首次引导检查（仅滑动入口模式）
     if (useSwipeEntry && hasAiModel && !_aiGuideChecked && detail != null) {
       _aiGuideChecked = true;
@@ -1413,9 +1441,27 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       });
     }
 
-    final topicScaffold = Scaffold(
+    final Widget topicScaffold = Scaffold(
       appBar: _buildAppBar(theme: theme, detail: detail, notifier: notifier),
-      body: _buildBody(context, detailAsync, detail, notifier, isLoggedIn),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          _buildBody(context, detailAsync, detail, notifier, isLoggedIn),
+          // 隔离 AI 聊天 provider 保活，避免流式输出 token 触发整页 TopicDetailPage 重建
+          if (hasAiModel)
+            Positioned(
+              left: 0,
+              top: 0,
+              width: 0,
+              height: 0,
+              child: IgnorePointer(
+                child: ExcludeSemantics(
+                  child: _TopicAiChatKeepAlive(topicId: widget.topicId),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
 
     // 无 AI 模型或非滑动入口模式：普通布局
@@ -1507,7 +1553,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
 
   void _showAiAssistantSheet(TopicDetail detail) {
     // 在 modal 外部获取状态栏高度，因为 showModalBottomSheet 会清零 padding.top
-    final topPadding = MediaQuery.of(context).padding.top;
+    final topPadding = MediaQuery.paddingOf(context).top;
     showAppBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -1601,6 +1647,24 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
     // Stack 组装
     return Stack(
       children: [
+        // 隔离 topicSessionProvider（每 3s 已读上报），仅同步 controller 而不重建整页/列表
+        if (detail != null)
+          Positioned(
+            left: 0,
+            top: 0,
+            width: 0,
+            height: 0,
+            child: IgnorePointer(
+              child: ExcludeSemantics(
+                child: _TopicSessionReadSync(
+                  topicId: widget.topicId,
+                  posts: detail.postStream.posts,
+                  onReadPostNumbersChanged: _updateReadPostNumbers,
+                ),
+              ),
+            ),
+          ),
+
         // 使用 Offstage 保持帖子列表存在但在搜索模式下隐藏，保留滚动位置
         Offstage(offstage: isSearchMode, child: content),
 
@@ -1625,13 +1689,14 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
             animation: Listenable.merge([
               _controller.showBottomBarNotifier,
               _controller.streamIndexNotifier,
+              _autoHideBottomBarNotifier,
               _controller,
             ]),
             builder: (context, _) {
               return TopicDetailOverlay(
                 showBottomBar: _controller.showBottomBarNotifier.value,
                 showScrollToTop: _controller.showBackToTop,
-                autoHideEnabled: _autoHideBottomBar,
+                autoHideEnabled: _autoHideBottomBarNotifier.value,
                 onAutoHideChanged: _handleAutoHideChanged,
                 isLoggedIn: isLoggedIn,
                 currentStreamIndex: _controller.streamIndexNotifier.value,
@@ -1700,7 +1765,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
                         position: _animation,
                         child: Container(
                           constraints: BoxConstraints(
-                            maxHeight: MediaQuery.of(context).size.height * 0.7,
+                            maxHeight: MediaQuery.sizeOf(context).height * 0.7,
                           ),
                           child: Material(
                             color: Theme.of(context).colorScheme.surface,
@@ -1743,18 +1808,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
   ) {
     final posts = detail.postStream.posts;
     final hasFirstPost = posts.isNotEmpty && posts.first.postNumber == 1;
-    final sessionState = ref.watch(topicSessionProvider(widget.topicId));
-
-    if (posts.isNotEmpty) {
-      final readPostNumbers = <int>{};
-      for (final post in posts) {
-        if (post.read) {
-          readPostNumbers.add(post.postNumber);
-        }
-      }
-      readPostNumbers.addAll(sessionState.readPostNumbers);
-      _updateReadPostNumbers(readPostNumbers);
-    }
 
     // 计算分割线位置（热门回复模式下不显示）
     int? dividerPostIndex;
@@ -1777,11 +1830,13 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       final initialTargetPostNumber =
           _controller.jumpTargetPostNumber ?? _resolvedViewportPostNumber;
       if (initialTargetPostNumber == null || initialTargetPostNumber == 0) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && !_controller.isPositioned) {
-            _controller.markPositioned();
-          }
-        });
+        if (!_controller.isPositioned) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && !_controller.isPositioned) {
+              _controller.markPositioned();
+            }
+          });
+        }
       } else {
         _scrollToInitialPosition(posts, dividerPostIndex);
       }
@@ -1820,63 +1875,55 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       return _wrapWithConstraint(nestedView);
     }
 
-    // 使用 ValueListenableBuilder 隔离选中/高亮状态变化
-    Widget scrollView = ValueListenableBuilder<int?>(
-      valueListenable: _controller.selectedPostNumberNotifier,
-      builder: (context, selectedPostNumber, _) {
-        return ValueListenableBuilder<int?>(
-          valueListenable: _controller.highlightNotifier,
-          builder: (context, highlightPostNumber, _) {
-            return TopicPostList(
-              detail: detail,
-              scrollController: _controller.scrollController,
-              centerKey: _centerKey,
-              headerKey: _headerKey,
-              selectedPostNumber: selectedPostNumber,
-              highlightPostNumber: highlightPostNumber,
-              isLoggedIn: isLoggedIn,
-              hasMoreBefore: notifier.hasMoreBefore,
-              hasMoreAfter: notifier.hasMoreAfter,
-              isLoadingPrevious: notifier.isLoadingPrevious,
-              isLoadingMore: notifier.isLoadingMore,
-              isLoadMoreFailed: notifier.isLoadMoreFailed,
-              isLoadPreviousFailed: notifier.isLoadPreviousFailed,
-              onRetryLoadMore: () => notifier.retryLoadMore(),
-              onRetryLoadPrevious: () => notifier.retryLoadPrevious(),
-              centerPostIndex: centerPostIndex,
-              dividerPostIndex: dividerPostIndex,
-              onFirstVisiblePostChanged: _updateStreamIndexForPostNumber,
-              onVisiblePostsChanged: _updateVisiblePosts,
-              onScrollIndexMappingChanged: _controller.updateScrollIndexMapping,
-              onScrollIndexToPostNumberChanged:
-                  _controller.updateScrollIndexToPostNumber,
-              onPostSegmentRangesChanged: _controller.updatePostSegmentRanges,
-              onJumpToPost: _jumpToPostWithHistory,
-              onReply: _handleReply,
-              onEdit: _handleEdit,
-              onShareAsImage: _sharePostAsImage,
-              onRefreshPost: _handleRefreshPost,
-              onNotificationLevelChanged: (level) =>
-                  _handleNotificationLevelChanged(notifier, level),
-              onSolutionChanged: _handleSolutionChanged,
-              onQuoteSelection: isLoggedIn ? _handleQuoteSelection : null,
-              onQuoteImage: isLoggedIn ? _handleImageQuote : null,
-              onScrollNotification: _controller.handleScrollNotification,
-              onPointerScroll: _controller.handlePointerScroll,
-              onFillGapBefore: (postId) => notifier.fillGapBefore(postId),
-              onFillGapAfter: (postId) => notifier.fillGapAfter(postId),
-              onExpandHiddenPost: (postId) => notifier.expandHiddenPost(postId),
-              useReplyDialog: notifier.isTopLevelMode,
-              onShowPostDetail: (post) => showPostRepliesSheet(
-                context: context,
-                post: post,
-                topicId: widget.topicId,
-                onJumpToPost: _jumpToPostWithHistory,
-              ),
-            );
-          },
-        );
-      },
+    // 将 selectedPostNumber / highlightPostNumber 监听下沉至单个帖子段，避免触发整表 rebuild
+    Widget scrollView = TopicPostList(
+      detail: detail,
+      scrollController: _controller.scrollController,
+      centerKey: _centerKey,
+      headerKey: _headerKey,
+      selectedPostNumberListenable: _controller.selectedPostNumberNotifier,
+      highlightPostNumberListenable: _controller.highlightNotifier,
+      deferCacheExtent:
+          widget.scrollToPostNumber == null || widget.scrollToPostNumber == 0,
+      isLoggedIn: isLoggedIn,
+      hasMoreBefore: notifier.hasMoreBefore,
+      hasMoreAfter: notifier.hasMoreAfter,
+      isLoadingPrevious: notifier.isLoadingPrevious,
+      isLoadingMore: notifier.isLoadingMore,
+      isLoadMoreFailed: notifier.isLoadMoreFailed,
+      isLoadPreviousFailed: notifier.isLoadPreviousFailed,
+      onRetryLoadMore: () => notifier.retryLoadMore(),
+      onRetryLoadPrevious: () => notifier.retryLoadPrevious(),
+      centerPostIndex: centerPostIndex,
+      dividerPostIndex: dividerPostIndex,
+      onFirstVisiblePostChanged: _updateStreamIndexForPostNumber,
+      onVisiblePostsChanged: _updateVisiblePosts,
+      onScrollIndexMappingChanged: _controller.updateScrollIndexMapping,
+      onScrollIndexToPostNumberChanged:
+          _controller.updateScrollIndexToPostNumber,
+      onPostSegmentRangesChanged: _controller.updatePostSegmentRanges,
+      onJumpToPost: _jumpToPostWithHistory,
+      onReply: _handleReply,
+      onEdit: _handleEdit,
+      onShareAsImage: _sharePostAsImage,
+      onRefreshPost: _handleRefreshPost,
+      onNotificationLevelChanged: (level) =>
+          _handleNotificationLevelChanged(notifier, level),
+      onSolutionChanged: _handleSolutionChanged,
+      onQuoteSelection: isLoggedIn ? _handleQuoteSelection : null,
+      onQuoteImage: isLoggedIn ? _handleImageQuote : null,
+      onScrollNotification: _controller.handleScrollNotification,
+      onPointerScroll: _controller.handlePointerScroll,
+      onFillGapBefore: (postId) => notifier.fillGapBefore(postId),
+      onFillGapAfter: (postId) => notifier.fillGapAfter(postId),
+      onExpandHiddenPost: (postId) => notifier.expandHiddenPost(postId),
+      useReplyDialog: notifier.isTopLevelMode,
+      onShowPostDetail: (post) => showPostRepliesSheet(
+        context: context,
+        post: post,
+        topicId: widget.topicId,
+        onJumpToPost: _jumpToPostWithHistory,
+      ),
     );
 
     scrollView = DesktopRefreshIndicator(
@@ -1892,15 +1939,63 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage>
       child: scrollView,
     );
 
-    // 使用 ValueListenableBuilder 隔离定位状态变化，避免整页重建
-    // 使用 child 参数避免 scrollView 重建
+    // 定位完成时直接返回 child（零 Opacity saveLayer）；仅跳转未定位完成时用 Visibility 隐藏
     return ValueListenableBuilder<bool>(
       valueListenable: _controller.isPositionedNotifier,
       builder: (context, isPositioned, child) {
-        return Opacity(opacity: isPositioned ? 1.0 : 0.0, child: child);
+        if (isPositioned) return child!;
+        return Visibility(
+          visible: false,
+          maintainSize: true,
+          maintainAnimation: true,
+          maintainState: true,
+          child: child!,
+        );
       },
       child: scrollView,
     );
+  }
+}
+
+/// 隔离 topicSessionProvider（每 3s 已读上报），避免触发 TopicDetailPage / TopicPostList 整树重建
+class _TopicSessionReadSync extends ConsumerWidget {
+  final int topicId;
+  final List<Post> posts;
+  final ValueChanged<Set<int>> onReadPostNumbersChanged;
+
+  const _TopicSessionReadSync({
+    required this.topicId,
+    required this.posts,
+    required this.onReadPostNumbersChanged,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final sessionState = ref.watch(topicSessionProvider(topicId));
+    if (posts.isNotEmpty) {
+      final readPostNumbers = <int>{};
+      for (final post in posts) {
+        if (post.read) {
+          readPostNumbers.add(post.postNumber);
+        }
+      }
+      readPostNumbers.addAll(sessionState.readPostNumbers);
+      onReadPostNumbersChanged(readPostNumbers);
+    }
+    return const SizedBox.shrink();
+  }
+}
+
+/// 隔离 topicAiChatProvider 保活：仅用 ref.listen 保持 autoDispose 存活，流式 token 零 rebuild
+class _TopicAiChatKeepAlive extends ConsumerWidget {
+  final int topicId;
+
+  const _TopicAiChatKeepAlive({required this.topicId});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.listen(topicAiChatProvider(topicId), (_, _) {});
+    return const SizedBox.shrink();
   }
 }
 

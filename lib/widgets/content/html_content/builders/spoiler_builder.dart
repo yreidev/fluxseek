@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/scheduler.dart';
+import '../../../../utils/blur_config.dart';
 import 'spoiler_particles.dart';
 
 /// 块级 Spoiler 隐藏内容组件
@@ -30,19 +30,29 @@ class SpoilerContent extends StatefulWidget {
 class _SpoilerContentState extends State<SpoilerContent>
     with SingleTickerProviderStateMixin {
   final SpoilerParticleSystem _particleSystem = SpoilerParticleSystem();
-  Ticker? _ticker;
+  late final AnimationController _controller;
   Size? _size;
   Duration _lastTime = Duration.zero;
   // 本地揭示状态（点击后立即更新，不等待父组件重建）
   bool _isRevealed = false;
+  bool _tickerEnabled = true;
 
   @override
   void initState() {
     super.initState();
     _isRevealed = widget.isRevealed;
-    if (!_isRevealed) {
-      _ticker = createTicker(_onTick)..start();
-    }
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 1),
+    )..addListener(_onAnimationTick);
+    ModalBlurCoordinator.suspendDynamicContent.addListener(_syncAnimationState);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
+    _syncAnimationState();
   }
 
   @override
@@ -51,44 +61,61 @@ class _SpoilerContentState extends State<SpoilerContent>
     // 同步外部状态
     if (widget.isRevealed && !_isRevealed) {
       _isRevealed = true;
-      _ticker?.stop();
+      _syncAnimationState();
     } else if (!widget.isRevealed && _isRevealed) {
       // 从已揭示变为未揭示（重新渲染）
       _isRevealed = false;
       _particleSystem.clear();
       _size = null;
-      _ticker ??= createTicker(_onTick);
-      _ticker!.start();
+      _syncAnimationState();
     }
   }
 
-  void _initParticles(Size size) {
-    _size = size;
-    _particleSystem.initForSize(size);
+  void _syncAnimationState() {
+    if (!mounted) return;
+    final shouldRun =
+        !_isRevealed &&
+        _tickerEnabled &&
+        !ModalBlurCoordinator.suspendDynamicContent.value;
+    if (shouldRun) {
+      if (!_controller.isAnimating) {
+        _lastTime = Duration.zero;
+        _controller.repeat();
+      }
+    } else {
+      if (_controller.isAnimating) {
+        _controller.stop();
+      }
+    }
   }
 
-  void _onTick(Duration elapsed) {
+  void _onAnimationTick() {
     if (!mounted || _isRevealed || _size == null) return;
 
+    final elapsed = _controller.lastElapsedDuration ?? Duration.zero;
     final dtMs = (elapsed - _lastTime).inMilliseconds.toDouble();
     _lastTime = elapsed;
     if (dtMs <= 0 || dtMs > 100) return;
 
+    // 仅更新粒子坐标，由 CustomPaint(repaint: _controller) 局部重绘，零 setState
     _particleSystem.update(dtMs);
-    setState(() {});
   }
 
   void _reveal() {
     if (_isRevealed) return;
     _isRevealed = true;
-    _ticker?.stop();
+    _syncAnimationState();
     widget.onReveal?.call();
     setState(() {});
   }
 
   @override
   void dispose() {
-    _ticker?.dispose();
+    ModalBlurCoordinator.suspendDynamicContent.removeListener(
+      _syncAnimationState,
+    );
+    _controller.removeListener(_onAnimationTick);
+    _controller.dispose();
     super.dispose();
   }
 
@@ -121,7 +148,7 @@ class _SpoilerContentState extends State<SpoilerContent>
               maintainState: true,
               child: content,
             ),
-            // 粒子层（带不透明背景）
+            // 粒子层（带不透明背景，由 repaint: _controller 驱动局部重绘）
             Positioned.fill(
               child: LayoutBuilder(
                 builder: (context, constraints) {
@@ -129,12 +156,9 @@ class _SpoilerContentState extends State<SpoilerContent>
                     constraints.maxWidth,
                     constraints.maxHeight,
                   );
-                  if (_size != size) {
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (mounted && !_isRevealed) {
-                        _initParticles(size);
-                      }
-                    });
+                  if (_size != size && size.width > 0 && size.height > 0) {
+                    _size = size;
+                    _particleSystem.initForSize(size);
                   }
 
                   return RepaintBoundary(
@@ -143,6 +167,7 @@ class _SpoilerContentState extends State<SpoilerContent>
                         particles: _particleSystem.particles,
                         isDark: isDark,
                         backgroundColor: backgroundColor,
+                        repaint: _controller,
                       ),
                     ),
                   );

@@ -90,16 +90,15 @@ Widget? buildTable({
   }
 
   final borderColor = theme.colorScheme.outlineVariant;
-  final totalWidth =
-      columnWidths.fold<double>(0, (sum, w) => sum + w) +
-      (columnCount - 1); // 列间分隔线 1px
+  // 容器外框左右各 1px 边框（共 2px），单元格左边框计入各自 columnWidth 内部
+  final totalWidth = columnWidths.fold<double>(0, (sum, w) => sum + w) + 2;
   final totalRowCount = rows.length;
 
   // 构建数据行区域
   Widget bodyWidget;
   if (bodyRows.length > _kVirtualizeThreshold) {
     // 大表格：行虚拟化
-    final maxHeight = MediaQuery.of(context).size.height * 0.5;
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.5;
     final estimatedHeight = bodyRows.length * _kEstimatedRowHeight;
     bodyWidget = SizedBox(
       height: math.min(estimatedHeight, maxHeight),
@@ -253,7 +252,7 @@ Widget _buildScreenshotTable({
   );
 }
 
-/// 预计算列宽：基于表头 + 前 N 行的文本内容
+/// 预计算列宽：基于表头 + 前 N 行的文本内容（复用单个 TextPainter 减少分配）
 List<double> _computeColumnWidths(
   List<List<_TableCellData>> rows,
   int columnCount,
@@ -262,27 +261,28 @@ List<double> _computeColumnWidths(
   final widths = List<double>.filled(columnCount, _kMinColumnWidth);
   final sampleCount = math.min(rows.length, _kSampleRows + 1);
   final baseStyle = theme.textTheme.bodyMedium ?? const TextStyle(fontSize: 14);
+  final headerStyle = baseStyle.copyWith(fontWeight: FontWeight.bold);
+  final painter = TextPainter(textDirection: TextDirection.ltr, maxLines: 1);
 
-  for (int i = 0; i < sampleCount; i++) {
-    final row = rows[i];
-    for (int col = 0; col < math.min(row.length, columnCount); col++) {
-      final text = row[col].element.text?.trim() ?? '';
-      if (text.isEmpty) continue;
+  try {
+    for (int i = 0; i < sampleCount; i++) {
+      final row = rows[i];
+      for (int col = 0; col < math.min(row.length, columnCount); col++) {
+        final text = row[col].element.text?.trim() ?? '';
+        if (text.isEmpty) continue;
 
-      final style = row[col].isHeader
-          ? baseStyle.copyWith(fontWeight: FontWeight.bold)
-          : baseStyle;
+        painter.text = TextSpan(
+          text: text,
+          style: row[col].isHeader ? headerStyle : baseStyle,
+        );
+        painter.layout();
 
-      final painter = TextPainter(
-        text: TextSpan(text: text, style: style),
-        textDirection: TextDirection.ltr,
-        maxLines: 1,
-      )..layout();
-
-      final measuredWidth = painter.width + _kCellPadding.horizontal;
-      widths[col] = math.max(widths[col], measuredWidth);
-      painter.dispose();
+        final measuredWidth = painter.width + _kCellPadding.horizontal;
+        widths[col] = math.max(widths[col], measuredWidth);
+      }
     }
+  } finally {
+    painter.dispose();
   }
 
   // Clamp 列宽
@@ -331,7 +331,81 @@ Widget _buildFixedRow({
   );
 }
 
-/// 构建单元格内容：纯文本走快速路径，含 HTML 走完整渲染
+/// 尝试将仅含简单行内排版标签（b/strong/i/em/del/s/u/br/p）的单元格转为轻量 InlineSpan，
+/// 避免为每个富文本单元格创建整套 HtmlContent + HtmlWidgetFactory + SelectionArea 子树。
+InlineSpan? _tryBuildSimpleInlineSpan(dynamic node, TextStyle? baseStyle) {
+  if (node.nodeType == 3) {
+    final text = node.text as String? ?? '';
+    return TextSpan(text: text, style: baseStyle);
+  }
+  if (node.nodeType != 1) return null;
+
+  final tag = (node.localName as String?)?.toLowerCase();
+  final classes = (node.classes as Iterable<String>?) ?? const <String>[];
+  if (classes.contains('spoiler') || classes.contains('spoiled')) {
+    return null;
+  }
+
+  if (tag == 'br') {
+    return const TextSpan(text: '\n');
+  }
+
+  TextStyle? style = baseStyle;
+  switch (tag) {
+    case 'b':
+    case 'strong':
+      style = (style ?? const TextStyle()).copyWith(
+        fontWeight: FontWeight.bold,
+      );
+      break;
+    case 'i':
+    case 'em':
+      style = (style ?? const TextStyle()).copyWith(
+        fontStyle: FontStyle.italic,
+      );
+      break;
+    case 'del':
+    case 's':
+      style = (style ?? const TextStyle()).copyWith(
+        decoration: TextDecoration.lineThrough,
+      );
+      break;
+    case 'u':
+      style = (style ?? const TextStyle()).copyWith(
+        decoration: TextDecoration.underline,
+      );
+      break;
+    case 'p':
+    case 'td':
+    case 'th':
+      break;
+    case 'span':
+      if (classes.isNotEmpty ||
+          (node.attributes as Map).containsKey('style')) {
+        return null;
+      }
+      break;
+    default:
+      // 链接、图片、代码、表格等复杂元素回退至 HtmlContent
+      return null;
+  }
+
+  final childNodes = node.nodes as List<dynamic>? ?? const [];
+  if (childNodes.isEmpty) {
+    return TextSpan(text: '', style: style);
+  }
+
+  final spans = <InlineSpan>[];
+  for (final child in childNodes) {
+    final childSpan = _tryBuildSimpleInlineSpan(child, null);
+    if (childSpan == null) return null;
+    spans.add(childSpan);
+  }
+
+  return TextSpan(style: style, children: spans);
+}
+
+/// 构建单元格内容：纯文本/简单行内格式走快速路径，复杂 HTML 走 HtmlContent 且禁用嵌套 SelectionArea
 Widget _buildCellContent(
   BuildContext context,
   ThemeData theme,
@@ -339,27 +413,32 @@ Widget _buildCellContent(
   List<String>? galleryImages,
 ) {
   final innerHtml = cellData.element.innerHtml ?? '';
+  final headerStyle = cellData.isHeader
+      ? const TextStyle(fontWeight: FontWeight.bold)
+      : null;
 
   // 纯文本快速路径
   if (!_htmlTagRegExp.hasMatch(innerHtml)) {
     final text = cellData.element.text?.trim() ?? '';
-    return Text(
-      text,
-      style: cellData.isHeader
-          ? const TextStyle(fontWeight: FontWeight.bold)
-          : null,
-    );
+    return Text(text, style: headerStyle);
   }
 
-  // 含 HTML 标签：走完整渲染管线
+  // 简单行内格式化快速路径（无嵌套 SelectionArea / HtmlContent 开销）
+  final simpleSpan = _tryBuildSimpleInlineSpan(cellData.element, headerStyle);
+  if (simpleSpan != null) {
+    return Text.rich(simpleSpan);
+  }
+
+  // 复杂 HTML 单元格：复用外层 SelectionArea，禁用每格冗余的嵌套 SelectionArea
   return HtmlContent(
     html: innerHtml,
     compact: true,
     galleryImages: galleryImages,
+    enableSelectionArea: false,
   );
 }
 
-/// 截图模式下的富文本单元格（保持原有行为）
+/// 截图模式下的富文本单元格（禁用每格冗余的嵌套 SelectionArea）
 Widget _buildRichCell(
   BuildContext context,
   ThemeData theme,
@@ -374,6 +453,7 @@ Widget _buildRichCell(
       html: innerHtml,
       compact: true,
       galleryImages: galleryImages,
+      enableSelectionArea: false,
       screenshotMode: screenshotMode,
     ),
   );

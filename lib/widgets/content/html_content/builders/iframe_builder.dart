@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:visibility_detector/visibility_detector.dart';
 import '../../../../constants.dart';
 import '../../../../utils/layout_lock.dart';
 import '../../../../utils/url_helper.dart';
@@ -151,16 +153,27 @@ Widget? buildIframe({required BuildContext context, required dynamic element}) {
 class IframeWidget extends StatefulWidget {
   final IframeAttributes attributes;
 
-  const IframeWidget({super.key, required this.attributes});
+  /// 是否延迟挂载原生 InAppWebView（避免在 scrollCacheExtent 内快速滑动经过即创建原生 Surface）
+  final bool deferMount;
+
+  const IframeWidget({
+    super.key,
+    required this.attributes,
+    this.deferMount = true,
+  });
 
   @override
   State<IframeWidget> createState() => _IframeWidgetState();
 }
 
 class _IframeWidgetState extends State<IframeWidget> with RouteAware {
+  static const Duration _viewportDwellDuration = Duration(milliseconds: 300);
+
+  bool _shouldMountWebView = false;
   bool _isLoaded = false;
   bool _hasError = false;
   bool _didLockLayout = false;
+  Timer? _visibleDwellTimer;
 
   /// 桌面平台：是否进入交互模式
   bool _interacting = false;
@@ -173,6 +186,8 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
   @override
   void initState() {
     super.initState();
+    // 仅当调用方显式关闭延迟挂载且 HTML 未声明 loading="lazy" 时才立即挂载 WebView
+    _shouldMountWebView = !widget.deferMount && !widget.attributes.lazyLoad;
   }
 
   @override
@@ -196,10 +211,115 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
 
   @override
   void dispose() {
+    _visibleDwellTimer?.cancel();
+    _visibleDwellTimer = null;
     appRouteObserver.unsubscribe(this);
     _removeOverlay();
     _unlockLayoutIfNeeded();
     super.dispose();
+  }
+
+  void _activateWebView() {
+    _visibleDwellTimer?.cancel();
+    _visibleDwellTimer = null;
+    if (!_shouldMountWebView && mounted) {
+      setState(() => _shouldMountWebView = true);
+    }
+  }
+
+  void _onPlaceholderVisibilityChanged(VisibilityInfo info) {
+    if (_shouldMountWebView) return;
+    // loading="lazy" 严格等待用户显式点击加载
+    if (widget.attributes.lazyLoad) return;
+
+    if (info.visibleFraction >= 0.1) {
+      // 在视口内停留超过 300ms 才挂载原生 WebView，快速滑过直接取消零开销
+      _visibleDwellTimer ??= Timer(_viewportDwellDuration, _activateWebView);
+    } else {
+      _visibleDwellTimer?.cancel();
+      _visibleDwellTimer = null;
+    }
+  }
+
+  bool _isVideoEmbed(IframeAttributes attrs) {
+    return attrs.classes.contains('youtube-onebox') ||
+        attrs.classes.contains('lazyYT') ||
+        attrs.classes.contains('vimeo-onebox') ||
+        attrs.classes.contains('loom-onebox');
+  }
+
+  Widget _buildDeferredPlaceholder(ThemeData theme, IframeAttributes attrs) {
+    final uri = Uri.tryParse(attrs.fullUrl);
+    final host = (uri != null && uri.host.isNotEmpty)
+        ? uri.host
+        : attrs.fullUrl;
+    final displayTitle = (attrs.title != null && attrs.title!.trim().isNotEmpty)
+        ? attrs.title!.trim()
+        : host;
+    final isVideo = _isVideoEmbed(attrs);
+
+    final placeholder = Material(
+      color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.72),
+      child: InkWell(
+        onTap: _activateWebView,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primaryContainer,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    isVideo
+                        ? Icons.play_arrow_rounded
+                        : Icons.open_in_new_rounded,
+                    size: 24,
+                    color: theme.colorScheme.onPrimaryContainer,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  displayTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: theme.colorScheme.onSurface,
+                  ),
+                ),
+                if (displayTitle != host) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    host,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (attrs.lazyLoad) {
+      return placeholder;
+    }
+
+    return VisibilityDetector(
+      key: Key('iframe-lazy-${attrs.fullUrl.hashCode}-${identityHashCode(this)}'),
+      onVisibilityChanged: _onPlaceholderVisibilityChanged,
+      child: placeholder,
+    );
   }
 
   void _enterInteractMode() {
@@ -263,10 +383,12 @@ class _IframeWidgetState extends State<IframeWidget> with RouteAware {
     final windowsWebViewEnvironment =
         WindowsWebViewEnvironmentService.instance.environment;
 
-    // 构建内容 Widget
+    // 构建内容 Widget（未激活前只渲染轻量占位卡片，不实例化原生 InAppWebView）
     Widget content = ClipRRect(
       borderRadius: BorderRadius.circular(8),
-      child: Stack(
+      child: !_shouldMountWebView
+          ? _buildDeferredPlaceholder(theme, attrs)
+          : Stack(
         children: [
           // WebView - 始终渲染
           // 直接加载 URL，通过设置 Referer 头解决 origin 验证问题
