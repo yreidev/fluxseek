@@ -1,137 +1,100 @@
 import 'dart:async';
-import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
+import 'dart:math';
 
-import '../../../constants.dart';
-import '../../app_logger.dart';
-import '../adapters/platform_adapter.dart';
-import 'app_cookie_manager.dart';
-import 'cookie_jar_service.dart';
 import '../../storage/resilient_secure_storage.dart';
 
-/// Cookie 同步服务
-/// 管理 CSRF token，支持自动刷新（对齐网页端 官方前端策略）
+/// NodeSeek Token 持久化服务。
+///
+/// 管理：
+/// - `csrf_token`（来自 `x-csrf-token` 响应头，用于 `POST /api/invite/buyOne`）
+/// - `security_token`（来自 `x-security-token` 响应头，用于登录/注册接口）
+/// - 内容写接口随机 16 位 `csrf-token` 生成（对齐 `markdownEditor` `e4(16)`）
+///
+/// 切勿记录原始 token 值。
 class CsrfTokenService {
   static final CsrfTokenService _instance = CsrfTokenService._internal();
   factory CsrfTokenService() => _instance;
-  CsrfTokenService._internal();
+  CsrfTokenService._internal() : _storage = ResilientSecureStorage();
 
   static const String _csrfTokenKey = 'linux_do_csrf_token';
+  static const String _securityTokenKey = 'nodeseek_security_token';
+  static const String _tokenAlphabet =
+      'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
-  final ResilientSecureStorage _storage = ResilientSecureStorage();
+  final ResilientSecureStorage _storage;
+  final Random _random = _createRandom();
 
   String? _csrfToken;
-  Dio? _mainSiteDio;
+  String? _securityToken;
 
-  /// 正在进行的 CSRF 刷新请求（防止并发重复请求，与 网页端的 activeCsrfRequest 对齐）
-  Future<void>? _activeCsrfRequest;
+  static Random _createRandom() {
+    try {
+      return Random.secure();
+    } catch (_) {
+      return Random();
+    }
+  }
 
   String? get csrfToken => _csrfToken;
+  String? get securityToken => _securityToken;
 
-  /// 初始化：从本地存储恢复 CSRF token
+  /// 初始化：从本地存储恢复 CSRF token 与 security token
   Future<void> init() async {
-    final raw = await _storage.read(key: _csrfTokenKey);
-    if (raw != null && raw.isNotEmpty) {
-      _csrfToken = raw;
+    final rawCsrf = await _storage.read(key: _csrfTokenKey);
+    if (rawCsrf != null && rawCsrf.trim().isNotEmpty) {
+      _csrfToken = rawCsrf.trim();
+    }
+    final rawSecurity = await _storage.read(key: _securityTokenKey);
+    if (rawSecurity != null && rawSecurity.trim().isNotEmpty) {
+      _securityToken = rawSecurity.trim();
     }
   }
 
   void setCsrfToken(String? token) {
-    if (token == null || token.isEmpty) return;
-    _csrfToken = token;
-    unawaited(_storage.write(key: _csrfTokenKey, value: token));
+    final trimmed = token?.trim();
+    if (trimmed == null || trimmed.isEmpty) return;
+    _csrfToken = trimmed;
+    unawaited(_storage.write(key: _csrfTokenKey, value: trimmed));
   }
 
-  /// 清空 CSRF token（BAD CSRF 时调用，下次 POST 前会自动刷新）
   void clearCsrfToken() {
     _csrfToken = null;
     unawaited(_storage.delete(key: _csrfTokenKey));
   }
 
-  /// 从主站 /session/csrf 获取新的 CSRF token
-  /// 带去重：多个并发调用共享同一个请求（对齐网页端 前端的 updateCsrfToken）
-  Future<void> updateCsrfToken() {
-    _activeCsrfRequest ??= _fetchCsrfToken().whenComplete(() {
-      _activeCsrfRequest = null;
-    });
-    return _activeCsrfRequest!;
+  void setSecurityToken(String? token) {
+    final trimmed = token?.trim();
+    if (trimmed == null || trimmed.isEmpty) return;
+    _securityToken = trimmed;
+    unawaited(_storage.write(key: _securityTokenKey, value: trimmed));
   }
 
-  Future<Dio> _getMainSiteDio() async {
-    if (_mainSiteDio != null) return _mainSiteDio!;
+  void clearSecurityToken() {
+    _securityToken = null;
+    unawaited(_storage.delete(key: _securityTokenKey));
+  }
 
-    final cookieJarService = CookieJarService();
-    if (!cookieJarService.isInitialized) {
-      await cookieJarService.initialize();
+  /// 生成 NodeSeek 内容写接口使用的随机 `csrf-token`（`[A-Za-z0-9]`）。
+  String generateContentCsrfToken([int length = 16]) {
+    if (length <= 0) return '';
+    final buffer = StringBuffer();
+    for (var i = 0; i < length; i++) {
+      buffer.write(_tokenAlphabet[_random.nextInt(_tokenAlphabet.length)]);
     }
-
-    final dio = Dio(
-      BaseOptions(
-        baseUrl: AppConstants.baseUrl,
-        connectTimeout: const Duration(seconds: 30),
-        receiveTimeout: const Duration(seconds: 30),
-        followRedirects: false,
-        validateStatus: (status) =>
-            status != null && status >= 200 && status < 400,
-      ),
-    );
-
-    configurePlatformAdapter(dio);
-    dio.interceptors.add(AppCookieManager(cookieJarService.cookieJar));
-    _mainSiteDio = dio;
-    return dio;
+    return buffer.toString();
   }
 
-  Future<void> _fetchCsrfToken() async {
-    try {
-      final dio = await _getMainSiteDio();
-      const path = '/session/csrf';
-      final response = await dio.get(
-        path,
-        options: Options(
-          extra: {
-            'skipCsrf': true,
-            'skipAuthCheck': true,
-            'isSilent': true,
-            'skipScheduler': true, // 绕过并发调度，避免与调用方的并发槽位死锁
-          },
-        ),
-      );
-      final csrf = (response.data as Map<String, dynamic>?)?['csrf'] as String?;
-      if (csrf != null && csrf.isNotEmpty) {
-        setCsrfToken(csrf);
-        debugPrint('[CsrfTokenService] CSRF token 已刷新');
-        AppLogger.info('CSRF token 已刷新', tag: 'CsrfTokenService');
-      }
-    } on DioException catch (e) {
-      final statusCode = e.response?.statusCode;
-      final uri = e.requestOptions.uri.toString();
-      final responseText = e.response?.data?.toString();
-      final responsePreview = responseText == null
-          ? '<null>'
-          : responseText.substring(
-              0,
-              responseText.length > 200 ? 200 : responseText.length,
-            );
-      final message =
-          'CSRF token 刷新失败: status=$statusCode, url=$uri, '
-          'type=${e.type}, response=$responsePreview';
-      debugPrint('[CsrfTokenService] $message');
-      AppLogger.warning(message, tag: 'CsrfTokenService');
-    } catch (e, stackTrace) {
-      debugPrint('[CsrfTokenService] CSRF token 刷新失败: $e');
-      AppLogger.error(
-        'CSRF token 刷新异常',
-        tag: 'CsrfTokenService',
-        error: e,
-        stackTrace: stackTrace,
-      );
-    }
-  }
+  /// NodeSeek 不存在 Discourse 的 `GET /session/csrf`，保留安全空实现以兼容旧调用方。
+  ///
+  /// - `x-csrf-token` 与 `x-security-token` 仅从登录/注册/改密等响应头持久化
+  /// - 内容写接口使用 [generateContentCsrfToken] 生成前端随机 `csrf-token`
+  Future<void> updateCsrfToken() async {}
 
   /// 重置（登出时调用）
   Future<void> reset() async {
     _csrfToken = null;
+    _securityToken = null;
     await _storage.delete(key: _csrfTokenKey);
+    await _storage.delete(key: _securityTokenKey);
   }
 }

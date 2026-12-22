@@ -275,6 +275,26 @@ class WebViewHttpAdapter implements HttpClientAdapter {
           };
           $bodyScript
 
+          // fetch() 会丢弃手动设置的 User-Agent，若请求携带 x-dynamic-sign，
+          // 则使用 WebView 实际发送的 navigator.userAgent 与最终 body 重算签名。
+          const dynamicSignKeys = Object.keys(fetchOptions.headers).filter(
+            (key) => key.toLowerCase() === 'x-dynamic-sign'
+          );
+          if (dynamicSignKeys.length > 0 && typeof crypto !== 'undefined' && crypto.subtle) {
+            try {
+              const bodyText = typeof fetchOptions.body === 'string' ? fetchOptions.body : '';
+              const signPayload = [${jsonEncode(method)}, ${jsonEncode(url)}, navigator.userAgent || '', bodyText].join('\\n\\n');
+              const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(signPayload));
+              const signHex = Array.from(new Uint8Array(digest))
+                .map((b) => b.toString(16).padStart(2, '0'))
+                .join('');
+              for (const key of dynamicSignKeys) {
+                delete fetchOptions.headers[key];
+              }
+              fetchOptions.headers['x-dynamic-sign'] = signHex;
+            } catch (_) {}
+          }
+
           const response = await fetch('$url', fetchOptions);
 
           let bodyData;

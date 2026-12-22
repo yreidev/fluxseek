@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -33,14 +34,23 @@ class ErrorInterceptor extends Interceptor {
         ? extra['showErrorToast'] == true
         : _mutationMethods.contains(method);
 
-    // 提取错误信息
+    // 提取错误信息（兼容 Map 与 JSON String 响应体、Discourse error/errors 与 NodeSeek message）
     String? errorMessage;
     final data = err.response?.data;
-    if (data is Map<String, dynamic>) {
-      // 服务端 API 错误格式
+    final dataMap = _decodeJsonMap(data);
+    final isNodeSeekUserNotFound = _isNodeSeekUserNotFound(statusCode, dataMap);
+    if (dataMap != null) {
       errorMessage =
-          data['error'] as String? ??
-          (data['errors'] as List?)?.firstOrNull?.toString();
+          _nonEmptyString(dataMap['error']) ??
+          _nonEmptyString(dataMap['message']) ??
+          _nonEmptyString((dataMap['errors'] as List?)?.firstOrNull?.toString());
+    }
+
+    // NodeSeek 未登录/会话失效返回 HTTP 500 + USER NOT FOUND，
+    // 交由认证拦截器探针处理，避免弹出误导性的服务器内部错误提示。
+    if (isNodeSeekUserNotFound) {
+      handler.next(err);
+      return;
     }
 
     // 重试耗尽后抛出自定义异常供 UI 层处理
@@ -123,9 +133,45 @@ class ErrorInterceptor extends Interceptor {
     return null;
   }
 
-  int? _extractRetryAfterFromData(dynamic data) {
+  Map<String, dynamic>? _decodeJsonMap(dynamic data) {
+    if (data is Map<String, dynamic>) return data;
     if (data is Map) {
-      final extras = data['extras'];
+      return data.map((key, value) => MapEntry(key.toString(), value));
+    }
+    if (data is String) {
+      final trimmed = data.trim();
+      if (trimmed.isEmpty || !trimmed.startsWith('{')) return null;
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is Map<String, dynamic>) return decoded;
+        if (decoded is Map) {
+          return decoded.map((key, value) => MapEntry(key.toString(), value));
+        }
+      } catch (_) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  String? _nonEmptyString(dynamic value) {
+    if (value is! String) return null;
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  bool _isNodeSeekUserNotFound(int? statusCode, Map<String, dynamic>? dataMap) {
+    if (statusCode != 500 || dataMap == null) return false;
+    final message = dataMap['message']?.toString().trim().toUpperCase();
+    return dataMap['success'] == false &&
+        dataMap['status'] == 404 &&
+        message == 'USER NOT FOUND';
+  }
+
+  int? _extractRetryAfterFromData(dynamic data) {
+    final dataMap = _decodeJsonMap(data);
+    if (dataMap != null) {
+      final extras = dataMap['extras'];
       if (extras is Map) {
         final waitSecondsRaw = extras['wait_seconds'] ?? extras['time_left'];
         final waitSeconds = int.tryParse(waitSecondsRaw?.toString() ?? '');
@@ -134,13 +180,19 @@ class ErrorInterceptor extends Interceptor {
         }
       }
 
-      final error = data['error'];
+      final error = dataMap['error'];
       if (error is String) {
         final parsed = _parseWaitSecondsFromText(error);
         if (parsed != null) return parsed;
       }
 
-      final errors = data['errors'];
+      final message = dataMap['message'];
+      if (message is String) {
+        final parsed = _parseWaitSecondsFromText(message);
+        if (parsed != null) return parsed;
+      }
+
+      final errors = dataMap['errors'];
       if (errors is List) {
         for (final item in errors) {
           final parsed = _parseWaitSecondsFromText(item.toString());

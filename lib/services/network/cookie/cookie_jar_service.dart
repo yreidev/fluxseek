@@ -31,21 +31,23 @@ class CookieJarService {
   bool _initialized = false;
   late final PlatformCookieStrategy _strategy;
 
-  /// 可配置的关键 cookie 名集合。
+  /// 会话 cookie 名集合。
   ///
-  /// NodeSeek 当前站点登录态以 `session` 为主，`smac` / `hmti_` /
-  /// `fog` 为同站辅助 cookie。`_t` / `_forum_session` 仅保留旧兼容。
+  /// NodeSeek 当前站点登录态以 `session` 为主；`_t` / `_forum_session`
+  /// 仅保留旧兼容。反爬辅助 cookie（`smac` / `hmti_` / `fog`）见
+  /// [antiBotCookieNames]，避免被误判为登录态。
   static const Set<String> sessionCookieNames = {
     'session',
-    'smac',
-    'hmti_',
-    'fog',
     '_t',
     '_forum_session',
   };
 
+  /// 同站反爬/风控辅助 cookie（不代表登录态，但边界同步时仍需保留）。
+  static const Set<String> antiBotCookieNames = {'smac', 'hmti_', 'fog'};
+
   static Set<String> criticalCookieNames = {
     ...sessionCookieNames,
+    ...antiBotCookieNames,
     'cf_clearance',
   };
 
