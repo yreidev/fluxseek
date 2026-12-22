@@ -1,6 +1,8 @@
 import 'dart:collection';
 import 'dart:convert';
 
+import 'package:common_ui/common_ui.dart'
+    show PageTransitionStyle, PredictiveBackMode;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ignore: depend_on_referenced_packages
@@ -54,12 +56,12 @@ class TopicCardDisplayConfig {
     this.showTags = true,
     this.showReplies = true,
     this.showLikes = true,
-    this.showViews = false,
-    this.avatarLayout = TopicCardAvatarLayout.column,
+    this.showViews = true,
+    this.avatarLayout = TopicCardAvatarLayout.inline,
     this.titleFontSize = defaultTitleFontSize,
     this.animatedAvatar = true,
     this.showExcerpt = false,
-    this.maxCollapsedLines = 2,
+    this.maxCollapsedLines = 3,
   });
 
   /// 仅包含离散开关的 key，连续字号滑块拖动时不触发整卡闪烁切换。
@@ -79,21 +81,21 @@ class TopicCardDisplayConfig {
     final layoutRaw = json['avatarLayout'] as String?;
     final layout = TopicCardAvatarLayout.values.firstWhere(
       (e) => e.name == layoutRaw,
-      orElse: () => TopicCardAvatarLayout.column,
+      orElse: () => TopicCardAvatarLayout.inline,
     );
     final rawSize = (json['titleFontSize'] as num?)?.toDouble();
     final titleFontSize = (rawSize ?? defaultTitleFontSize)
         .clamp(minTitleFontSize, maxTitleFontSize)
         .toDouble();
     final rawLines = (json['maxCollapsedLines'] as num?)?.toInt();
-    final maxCollapsedLines = (rawLines ?? 2).clamp(1, 3);
+    final maxCollapsedLines = (rawLines ?? 3).clamp(1, 3);
 
     return TopicCardDisplayConfig(
       showAuthor: json['showAuthor'] as bool? ?? true,
       showTags: json['showTags'] as bool? ?? true,
       showReplies: json['showReplies'] as bool? ?? true,
       showLikes: json['showLikes'] as bool? ?? true,
-      showViews: json['showViews'] as bool? ?? false,
+      showViews: json['showViews'] as bool? ?? true,
       avatarLayout: layout,
       titleFontSize: titleFontSize,
       animatedAvatar: json['animatedAvatar'] as bool? ?? true,
@@ -207,9 +209,15 @@ class ThemeVisualKey {
   /// 构建或命中缓存的明暗两套 [ThemeData]。
   ({ThemeData light, ThemeData dark}) buildThemes({
     List<String>? fontFamilyFallback,
+    bool fullscreenSwipeBack = true,
+    PageTransitionStyle pageTransitionStyle = PageTransitionStyle.slideParallax,
+    PredictiveBackMode predictiveBackMode = PredictiveBackMode.nativeCard,
   }) => _ThemeDataMemoCache.getOrBuild(
     visualKey: this,
     fontFamilyFallback: fontFamilyFallback,
+    fullscreenSwipeBack: fullscreenSwipeBack,
+    pageTransitionStyle: pageTransitionStyle,
+    predictiveBackMode: predictiveBackMode,
   );
 
   @override
@@ -247,6 +255,9 @@ class _ThemeBuildCacheKey {
     required this.effectiveSeedColorValue,
     required this.schemeVariant,
     required this.m3eEnabled,
+    required this.fullscreenSwipeBack,
+    required this.pageTransitionStyle,
+    required this.predictiveBackMode,
     required this.activeAccentId,
     required this.shapeOverride,
     required this.fontFamilyName,
@@ -258,6 +269,9 @@ class _ThemeBuildCacheKey {
   final int effectiveSeedColorValue;
   final DynamicSchemeVariant schemeVariant;
   final bool m3eEnabled;
+  final bool fullscreenSwipeBack;
+  final PageTransitionStyle pageTransitionStyle;
+  final PredictiveBackMode predictiveBackMode;
   final String? activeAccentId;
   final ShapePreset? shapeOverride;
   final String? fontFamilyName;
@@ -272,6 +286,9 @@ class _ThemeBuildCacheKey {
           other.effectiveSeedColorValue == effectiveSeedColorValue &&
           other.schemeVariant == schemeVariant &&
           other.m3eEnabled == m3eEnabled &&
+          other.fullscreenSwipeBack == fullscreenSwipeBack &&
+          other.pageTransitionStyle == pageTransitionStyle &&
+          other.predictiveBackMode == predictiveBackMode &&
           other.activeAccentId == activeAccentId &&
           other.shapeOverride == shapeOverride &&
           other.fontFamilyName == fontFamilyName &&
@@ -284,6 +301,9 @@ class _ThemeBuildCacheKey {
     effectiveSeedColorValue,
     schemeVariant,
     m3eEnabled,
+    fullscreenSwipeBack,
+    pageTransitionStyle,
+    predictiveBackMode,
     activeAccentId,
     shapeOverride,
     fontFamilyName,
@@ -320,6 +340,9 @@ class _ThemeDataMemoCache {
   static ({ThemeData light, ThemeData dark}) getOrBuild({
     required ThemeVisualKey visualKey,
     List<String>? fontFamilyFallback,
+    bool fullscreenSwipeBack = true,
+    PageTransitionStyle pageTransitionStyle = PageTransitionStyle.slideParallax,
+    PredictiveBackMode predictiveBackMode = PredictiveBackMode.nativeCard,
   }) {
     final normalizedFallback = fontFamilyFallback == null
         ? null
@@ -330,6 +353,9 @@ class _ThemeDataMemoCache {
       effectiveSeedColorValue: visualKey.effectiveSeedColorValue,
       schemeVariant: visualKey.schemeVariant,
       m3eEnabled: visualKey.m3eEnabled,
+      fullscreenSwipeBack: fullscreenSwipeBack,
+      pageTransitionStyle: pageTransitionStyle,
+      predictiveBackMode: predictiveBackMode,
       activeAccentId: visualKey.activeAccentId,
       shapeOverride: visualKey.shapeOverride,
       fontFamilyName: visualKey.fontFamilyName,
@@ -354,6 +380,9 @@ class _ThemeDataMemoCache {
       seedColor: Color(visualKey.effectiveSeedColorValue),
       schemeVariant: visualKey.schemeVariant,
       m3eEnabled: visualKey.m3eEnabled,
+      fullscreenSwipeBack: fullscreenSwipeBack,
+      pageTransitionStyle: pageTransitionStyle,
+      predictiveBackMode: predictiveBackMode,
       accentId: visualKey.activeAccentId,
       shapeOverride: visualKey.shapeOverride,
       fontFamily: visualKey.fontFamilyName,

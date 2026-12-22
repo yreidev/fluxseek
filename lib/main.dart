@@ -3,6 +3,12 @@ import 'dart:io';
 
 import 'package:catcher_2/catcher_2.dart';
 import 'package:chinese_font_library/chinese_font_library.dart';
+import 'package:common_ui/common_ui.dart'
+    show
+        DesktopScrollInteractionBehavior,
+        GlassCaptureHost,
+        GlassSettingsScope,
+        InteractionPageRoute;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_acrylic/flutter_acrylic.dart' as acrylic;
 import 'package:video_player_media_kit/video_player_media_kit.dart';
 import 'pages/topics_page.dart';
+import 'widgets/topic/category_drawer.dart' show CategoryDrawerHost;
 import 'pages/data_management_page.dart';
 import 'providers/nodeseek_providers.dart';
 import 'providers/locale_provider.dart';
@@ -76,7 +83,9 @@ import 'widgets/onboarding_gate.dart';
 import 'widgets/layout/adaptive_scaffold.dart';
 import 'widgets/layout/adaptive_navigation.dart';
 import 'widgets/browser/browser_dock_host.dart';
+import 'theme/app_theme.dart' show AppThemeBridge;
 import 'widgets/common/app_background_layer.dart';
+import 'widgets/common/app_glass_settings.dart';
 import 'widgets/esc_fallback_observer.dart';
 import 'settings/definitions/appearance_defs.dart';
 import 'widgets/notification/notification_quick_panel.dart';
@@ -349,6 +358,16 @@ class _MainAppState extends ConsumerState<MainApp> {
     final themeVisual = ref.watch(
       themeProvider.select((s) => s.themeVisualKey),
     );
+    final (fullscreenSwipeBack, pageTransitionStyle, predictiveBackMode) = ref
+        .watch(
+          preferencesProvider.select(
+            (p) => (
+              p.fullscreenSwipeBack,
+              p.pageTransitionStyle,
+              p.predictiveBackMode,
+            ),
+          ),
+        );
     ref.listen<Locale?>(localeProvider, (_, next) {
       unawaited(_syncSlangLocale(next));
     });
@@ -367,12 +386,16 @@ class _MainAppState extends ConsumerState<MainApp> {
         final chineseFallback = SystemChineseFont.fontFamilyFallback;
         final themes = themeVisual.buildThemes(
           fontFamilyFallback: chineseFallback,
+          fullscreenSwipeBack: fullscreenSwipeBack,
+          pageTransitionStyle: pageTransitionStyle,
+          predictiveBackMode: predictiveBackMode,
         );
 
         return TranslationProvider(
           child: Builder(
             builder: (context) => MaterialApp(
               navigatorKey: navigatorKey,
+              scrollBehavior: const DesktopScrollInteractionBehavior(),
               navigatorObservers: [
                 appRouteObserver,
                 _keyboardFocusGuard,
@@ -460,11 +483,19 @@ class _MainAppState extends ConsumerState<MainApp> {
 
                 result = ScrollBusySignal.wrap(child: result);
 
-                // 桥接未迁移至 package:material_ui 的第三方组件（如 catcher_2、
-                // flutter_math_fork、extended_nested_scroll_view、octo_image、
-                // flutter_inappwebview）
-                // ignore: deprecated_member_use
-                return MaterialUiCompatibilityBridge(child: result);
+                // 恢复 Material Symbols Rounded 默认图标主题 + 柔光玻璃策略与帧截取宿主
+                return AppThemeBridge(
+                  child: AppGlassSettings(
+                    child: Builder(
+                      builder: (context) => GlassCaptureHost(
+                        enabled: GlassSettingsScope.of(context).allowsBlur(
+                          highContrast: MediaQuery.highContrastOf(context),
+                        ),
+                        child: result,
+                      ),
+                    ),
+                  ),
+                );
               },
               home: const OnboardingGate(child: PreheatGate(child: MainPage())),
             ),
@@ -824,7 +855,7 @@ class _MainPageState extends ConsumerState<MainPage>
     if (mounted && action == _AuthErrorDialogAction.clearData) {
       await Navigator.of(
         context,
-      ).push(MaterialPageRoute(builder: (_) => const DataManagementPage()));
+      ).push(InteractionPageRoute(builder: (_) => const DataManagementPage()));
     }
   }
 
@@ -909,6 +940,10 @@ class _MainPageState extends ConsumerState<MainPage>
       canPop: false,
       onPopInvokedWithResult: (bool didPop, dynamic result) {
         if (didPop) return;
+        if (CategoryDrawerHost.isOpen) {
+          CategoryDrawerHost.close();
+          return;
+        }
         if (NotificationQuickPanel.isVisible) {
           NotificationQuickPanel.dismiss();
           return;

@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'tokens/ui_shapes.dart';
+import 'package:common_ui/common_ui.dart' show UiShapesContext;
 
 import 'm3e_flags.dart';
 import 'segmented_card_style.dart';

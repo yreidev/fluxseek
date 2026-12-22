@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:common_ui/common_ui.dart';
 
 import 'm3e_motion.dart';
-import 'tokens/ui_emphasis.dart';
 
 /// 完成态的轻量勾选动效。业务方确认成功后再挂载，并提供对应语义文案。
 class M3eSuccessIndicator extends StatelessWidget {

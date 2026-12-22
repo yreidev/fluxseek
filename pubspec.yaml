@@ -8,6 +8,8 @@ environment:
 
 workspace:
   - packages/ai_model_manager
+  - packages/app_icons
+  - packages/common_ui
   - packages/enhanced_cookie_jar
   - packages/extended_image_lite
   - packages/fluxdo_ocr
@@ -23,6 +25,10 @@ dependencies:
   material_ui: ^1.14.0
   cupertino_ui: ^1.1.8
   material_new_shapes: ^1.0.0
+  app_icons:
+    path: packages/app_icons
+  common_ui:
+    path: packages/common_ui
   m3e_ui:
     path: packages/m3e_ui
   fluxdo_ocr:

@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:common_ui/common_ui.dart'
+    show GlassEffectLevel, PageTransitionStyle, PredictiveBackMode;
 import 'package:flutter/services.dart';
 // ignore: depend_on_referenced_packages
 import 'package:flutter_riverpod/legacy.dart';
@@ -69,6 +71,27 @@ class AppPreferences {
   /// 对话框背景高斯模糊
   final bool dialogBlur;
 
+  /// 柔光玻璃开关（全局）
+  final bool glassEnabled;
+
+  /// 玻璃效果档位（自动 / 基础磨砂 / 完整玻璃）
+  final GlassEffectLevel glassEffectLevel;
+
+  /// 页面转场风格（5 档）
+  final PageTransitionStyle pageTransitionStyle;
+
+  /// Android 预测式返回模式
+  final PredictiveBackMode predictiveBackMode;
+
+  /// 全屏侧滑返回
+  final bool fullscreenSwipeBack;
+
+  /// 底栏无文字紧凑模式
+  final bool bottomNavLabelless;
+
+  /// 底栏悬浮胶囊形态
+  final bool bottomNavFloating;
+
   /// 显示用户签名
   final bool showSignatures;
 
@@ -108,6 +131,13 @@ class AppPreferences {
     required this.expandRelatedLinks,
     required this.aiSwipeEntry,
     required this.dialogBlur,
+    this.glassEnabled = true,
+    this.glassEffectLevel = GlassEffectLevel.auto,
+    this.pageTransitionStyle = PageTransitionStyle.slideParallax,
+    this.predictiveBackMode = PredictiveBackMode.nativeCard,
+    this.fullscreenSwipeBack = true,
+    this.bottomNavLabelless = false,
+    this.bottomNavFloating = false,
     this.showSignatures = true,
     required this.maxConcurrent,
     required this.maxPerWindow,
@@ -135,6 +165,13 @@ class AppPreferences {
     bool? expandRelatedLinks,
     bool? aiSwipeEntry,
     bool? dialogBlur,
+    bool? glassEnabled,
+    GlassEffectLevel? glassEffectLevel,
+    PageTransitionStyle? pageTransitionStyle,
+    PredictiveBackMode? predictiveBackMode,
+    bool? fullscreenSwipeBack,
+    bool? bottomNavLabelless,
+    bool? bottomNavFloating,
     bool? showSignatures,
     int? maxConcurrent,
     int? maxPerWindow,
@@ -162,6 +199,13 @@ class AppPreferences {
       expandRelatedLinks: expandRelatedLinks ?? this.expandRelatedLinks,
       aiSwipeEntry: aiSwipeEntry ?? this.aiSwipeEntry,
       dialogBlur: dialogBlur ?? this.dialogBlur,
+      glassEnabled: glassEnabled ?? this.glassEnabled,
+      glassEffectLevel: glassEffectLevel ?? this.glassEffectLevel,
+      pageTransitionStyle: pageTransitionStyle ?? this.pageTransitionStyle,
+      predictiveBackMode: predictiveBackMode ?? this.predictiveBackMode,
+      fullscreenSwipeBack: fullscreenSwipeBack ?? this.fullscreenSwipeBack,
+      bottomNavLabelless: bottomNavLabelless ?? this.bottomNavLabelless,
+      bottomNavFloating: bottomNavFloating ?? this.bottomNavFloating,
       showSignatures: showSignatures ?? this.showSignatures,
       maxConcurrent: maxConcurrent ?? this.maxConcurrent,
       maxPerWindow: maxPerWindow ?? this.maxPerWindow,
@@ -195,6 +239,13 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
   static const String _expandRelatedLinksKey = 'pref_expand_related_links';
   static const String _aiSwipeEntryKey = 'pref_ai_swipe_entry';
   static const String _dialogBlurKey = 'pref_dialog_blur';
+  static const String _glassEnabledKey = 'pref_glass_enabled';
+  static const String _glassEffectLevelKey = 'pref_glass_effect_level';
+  static const String _pageTransitionStyleKey = 'pref_page_transition_style';
+  static const String _predictiveBackModeKey = 'pref_predictive_back_mode';
+  static const String _fullscreenSwipeBackKey = 'pref_fullscreen_swipe_back';
+  static const String _bottomNavLabellessKey = 'pref_bottom_nav_labelless';
+  static const String _bottomNavFloatingKey = 'pref_bottom_nav_floating';
   static const String _showSignaturesKey = 'pref_show_signatures';
   static const String _maxConcurrentKey = 'pref_max_concurrent';
   static const String _maxPerWindowKey = 'pref_max_per_window';
@@ -230,6 +281,19 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
           expandRelatedLinks: _prefs.getBool(_expandRelatedLinksKey) ?? false,
           aiSwipeEntry: _prefs.getBool(_aiSwipeEntryKey) ?? false,
           dialogBlur: _prefs.getBool(_dialogBlurKey) ?? true,
+          glassEnabled: _prefs.getBool(_glassEnabledKey) ?? true,
+          glassEffectLevel: GlassEffectLevel.fromStorage(
+            _prefs.getString(_glassEffectLevelKey),
+          ),
+          pageTransitionStyle: PageTransitionStyle.fromStorage(
+            _prefs.getString(_pageTransitionStyleKey),
+          ),
+          predictiveBackMode: PredictiveBackMode.fromStorage(
+            _prefs.getString(_predictiveBackModeKey),
+          ),
+          fullscreenSwipeBack: _prefs.getBool(_fullscreenSwipeBackKey) ?? true,
+          bottomNavLabelless: _prefs.getBool(_bottomNavLabellessKey) ?? false,
+          bottomNavFloating: _prefs.getBool(_bottomNavFloatingKey) ?? false,
           showSignatures: _prefs.getBool(_showSignaturesKey) ?? true,
           maxConcurrent: _prefs.getInt(_maxConcurrentKey) ?? 3,
           maxPerWindow: _prefs.getInt(_maxPerWindowKey) ?? 6,
@@ -352,6 +416,48 @@ class PreferencesNotifier extends StateNotifier<AppPreferences> {
   Future<void> setDialogBlur(bool enabled) async {
     state = state.copyWith(dialogBlur: enabled);
     await _prefs.setBool(_dialogBlurKey, enabled);
+  }
+
+  Future<void> setGlassEnabled(bool enabled) async {
+    if (state.glassEnabled == enabled) return;
+    state = state.copyWith(glassEnabled: enabled);
+    await _prefs.setBool(_glassEnabledKey, enabled);
+  }
+
+  Future<void> setGlassEffectLevel(GlassEffectLevel level) async {
+    if (state.glassEffectLevel == level) return;
+    state = state.copyWith(glassEffectLevel: level);
+    await _prefs.setString(_glassEffectLevelKey, level.name);
+  }
+
+  Future<void> setPageTransitionStyle(PageTransitionStyle style) async {
+    if (state.pageTransitionStyle == style) return;
+    state = state.copyWith(pageTransitionStyle: style);
+    await _prefs.setString(_pageTransitionStyleKey, style.name);
+  }
+
+  Future<void> setPredictiveBackMode(PredictiveBackMode mode) async {
+    if (state.predictiveBackMode == mode) return;
+    state = state.copyWith(predictiveBackMode: mode);
+    await _prefs.setString(_predictiveBackModeKey, mode.name);
+  }
+
+  Future<void> setFullscreenSwipeBack(bool enabled) async {
+    if (state.fullscreenSwipeBack == enabled) return;
+    state = state.copyWith(fullscreenSwipeBack: enabled);
+    await _prefs.setBool(_fullscreenSwipeBackKey, enabled);
+  }
+
+  Future<void> setBottomNavLabelless(bool enabled) async {
+    if (state.bottomNavLabelless == enabled) return;
+    state = state.copyWith(bottomNavLabelless: enabled);
+    await _prefs.setBool(_bottomNavLabellessKey, enabled);
+  }
+
+  Future<void> setBottomNavFloating(bool enabled) async {
+    if (state.bottomNavFloating == enabled) return;
+    state = state.copyWith(bottomNavFloating: enabled);
+    await _prefs.setBool(_bottomNavFloatingKey, enabled);
   }
 
   Future<void> setShowSignatures(bool enabled) async {

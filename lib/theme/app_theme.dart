@@ -1,12 +1,83 @@
+import 'package:app_icons/app_icons.dart';
+import 'package:common_ui/common_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoPageTransitionsBuilder;
 import 'package:m3e_ui/m3e_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../widgets/common/fullscreen_swipe_back.dart';
 import 'app_colors.dart';
 import 'shape_presets.dart';
 import 'style_decorations.dart';
 import 'theme_resolver.dart';
 import 'theme_spec.dart';
 import 'theme_style.dart';
+
+/// 旧 Material 的兼容层会重建 IconTheme，需要在其内部恢复应用的图标主题。
+class AppThemeBridge extends StatelessWidget {
+  const AppThemeBridge({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final icons = appIconThemeDefaults.merge(Theme.of(context).iconTheme);
+    // ignore: deprecated_member_use
+    return MaterialUiCompatibilityBridge(
+      child: IconTheme(data: icons, child: child),
+    );
+  }
+}
+
+/// 页面转场装配：全平台支持 5 档高跟手转场（横向视差 / 景深卡片 / 静止覆盖 /
+/// 缩放淡入 / 无动画），主力风格全程零整页 saveLayer；Android 响应三档预测式
+/// 返回模式，移动端支持全屏侧滑返回。
+PageTransitionsTheme _buildPageTransitionsTheme({
+  required bool fullscreenSwipeBack,
+  required PageTransitionStyle pageTransitionStyle,
+  required PredictiveBackMode predictiveBackMode,
+}) {
+  final androidInner = PredictiveBackCupertinoPageTransitionsBuilder(
+    style: pageTransitionStyle,
+    predictiveBackMode: predictiveBackMode,
+  );
+  final PageTransitionsBuilder androidBuilder = fullscreenSwipeBack
+      ? FullscreenSwipeBackTransitionsBuilder(androidInner)
+      : androidInner;
+
+  final PageTransitionsBuilder desktopBuilder =
+      pageTransitionStyle == PageTransitionStyle.slideParallax
+      ? const CupertinoPageTransitionsBuilder()
+      : AppPageTransitionsBuilder(style: pageTransitionStyle);
+
+  final PageTransitionsBuilder iosBuilder;
+  if (pageTransitionStyle == PageTransitionStyle.slideParallax) {
+    iosBuilder = fullscreenSwipeBack
+        ? const FullscreenSwipeBackTransitionsBuilder(
+            CupertinoPageTransitionsBuilder(),
+          )
+        : const CupertinoPageTransitionsBuilder();
+  } else {
+    iosBuilder = FullscreenSwipeBackTransitionsBuilder(
+      AppPageTransitionsBuilder(style: pageTransitionStyle),
+      edgeOnly: !fullscreenSwipeBack,
+    );
+  }
+
+  return PageTransitionsTheme(
+    builders: <TargetPlatform, PageTransitionsBuilder>{
+      TargetPlatform.android: InterruptiblePageTransitionsBuilder(
+        androidBuilder,
+      ),
+      TargetPlatform.iOS: InterruptiblePageTransitionsBuilder(iosBuilder),
+      TargetPlatform.macOS: InterruptiblePageTransitionsBuilder(desktopBuilder),
+      TargetPlatform.windows: InterruptiblePageTransitionsBuilder(
+        desktopBuilder,
+      ),
+      TargetPlatform.linux: InterruptiblePageTransitionsBuilder(desktopBuilder),
+    },
+  );
+}
 
 /// M3E 按钮按压形变：常规态胶囊圆角，按下时收成小圆角方（8dp）。
 ButtonStyle _m3ePressedShapeStyle(UiShapes shapes) => ButtonStyle(
@@ -107,6 +178,9 @@ ThemeData buildAppTheme({
   required UiShapes shapes,
   required ThemeStyle style,
   required bool m3eEnabled,
+  bool fullscreenSwipeBack = true,
+  PageTransitionStyle pageTransitionStyle = PageTransitionStyle.slideParallax,
+  PredictiveBackMode predictiveBackMode = PredictiveBackMode.nativeCard,
   String? fontFamily,
   List<String>? fontFamilyFallback,
 }) {
@@ -151,13 +225,19 @@ ThemeData buildAppTheme({
   final base = ThemeData(
     colorScheme: scheme,
     useMaterial3: true,
+    pageTransitionsTheme: _buildPageTransitionsTheme(
+      fullscreenSwipeBack: fullscreenSwipeBack,
+      pageTransitionStyle: pageTransitionStyle,
+      predictiveBackMode: predictiveBackMode,
+    ),
+    iconTheme: appIconThemeDefaults.copyWith(color: scheme.onSurface),
     fontFamily: fontFamily,
     // 仅注入 fontFamilyFallback，不调用 chinese_font_library 的
     // ThemeData.useSystemChineseFont（避免覆盖 Android OEM 字体导致偏粗）。
     fontFamilyFallback: fontFamilyFallback,
     appBarTheme: AppBarThemeData(
-      iconTheme: IconThemeData(color: emphasis.accent),
-      actionsIconTheme: IconThemeData(color: emphasis.accent),
+      iconTheme: appIconThemeDefaults.copyWith(color: emphasis.accent),
+      actionsIconTheme: appIconThemeDefaults.copyWith(color: emphasis.accent),
       scrolledUnderElevation: style.shadows ? null : 0,
     ),
     listTileTheme: ListTileThemeData(iconColor: emphasis.accent),
@@ -283,6 +363,9 @@ ThemeData buildAppTheme({
   required Color seedColor,
   required DynamicSchemeVariant schemeVariant,
   required bool m3eEnabled,
+  bool fullscreenSwipeBack = true,
+  PageTransitionStyle pageTransitionStyle = PageTransitionStyle.slideParallax,
+  PredictiveBackMode predictiveBackMode = PredictiveBackMode.nativeCard,
   String? accentId,
   ShapePreset? shapeOverride,
   String? fontFamily,
@@ -307,6 +390,9 @@ ThemeData buildAppTheme({
       shapes: effectiveShapes,
       style: spec.style,
       m3eEnabled: m3eEnabled,
+      fullscreenSwipeBack: fullscreenSwipeBack,
+      pageTransitionStyle: pageTransitionStyle,
+      predictiveBackMode: predictiveBackMode,
       fontFamily: fontFamily,
       fontFamilyFallback: fontFamilyFallback,
     ),
@@ -316,6 +402,9 @@ ThemeData buildAppTheme({
       shapes: effectiveShapes,
       style: spec.style,
       m3eEnabled: m3eEnabled,
+      fullscreenSwipeBack: fullscreenSwipeBack,
+      pageTransitionStyle: pageTransitionStyle,
+      predictiveBackMode: predictiveBackMode,
       fontFamily: fontFamily,
       fontFamilyFallback: fontFamilyFallback,
     ),

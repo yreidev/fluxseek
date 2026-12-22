@@ -1,4 +1,4 @@
-import 'tokens/ui_shapes.dart';
+import 'package:common_ui/common_ui.dart' show UiShapesContext;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 

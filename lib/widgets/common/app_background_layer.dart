@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:common_ui/common_ui.dart' show PageBackgroundScope;
 import 'package:material_ui/material_ui.dart';
 
 import '../../theme/app_background.dart';
@@ -458,7 +459,16 @@ class _AppBackgroundLayerState extends State<AppBackgroundLayer> {
     }
 
     if (!bg.hasImage) {
-      return content;
+      return PageBackgroundScope(
+        backgroundBuilder: widget.enablePaperTexture
+            ? (_) => PaperBackground(
+                enabled: true,
+                opacity: widget.paperOpacity,
+                child: const SizedBox.expand(),
+              )
+            : null,
+        child: content,
+      );
     }
 
     final path = bg.imagePath!;
@@ -516,7 +526,16 @@ class _AppBackgroundLayerState extends State<AppBackgroundLayer> {
             Positioned.fill(
               child: IgnorePointer(child: ColoredBox(color: scrimColor)),
             ),
-            content,
+            PageBackgroundScope(
+              backgroundBuilder: (_) => Stack(
+                fit: StackFit.expand,
+                children: [
+                  RepaintBoundary(child: backdrop),
+                  IgnorePointer(child: ColoredBox(color: scrimColor)),
+                ],
+              ),
+              child: content,
+            ),
           ],
         );
       },

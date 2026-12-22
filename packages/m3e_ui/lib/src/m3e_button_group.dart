@@ -3,7 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
-import 'tokens/ui_shapes.dart';
+import 'package:common_ui/common_ui.dart' show UiShapesContext;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
