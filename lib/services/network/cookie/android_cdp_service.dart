@@ -239,7 +239,7 @@ class AndroidCdpService {
         'details': details is Map
             ? Map<String, Object?>.from(details.cast<String, Object?>())
             : details,
-        if (extras != null) ...extras,
+        ...?extras,
       },
       stackTrace: stackTrace,
     );
@@ -257,7 +257,7 @@ class AndroidCdpService {
       error: {
         'operation': operation,
         'error': error.toString(),
-        if (extras != null) ...extras,
+        ...?extras,
       },
       stackTrace: stackTrace,
     );
