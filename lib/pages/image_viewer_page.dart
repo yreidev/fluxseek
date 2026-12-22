@@ -233,10 +233,34 @@ abstract final class ImageViewerHelpers {
     required bool allowResize,
   }) {
     if (!allowResize || maxDimension <= 0) return provider;
+    if (provider is ResizeImage) return provider;
     return ResizeImage(
       provider,
       width: maxDimension,
       height: maxDimension,
+      policy: ResizeImagePolicy.fit,
+    );
+  }
+
+  /// 为画廊缩略图条（44dp）、预览浮窗（88dp）与缩略图网格（120dp）构造有界解码 Provider，
+  /// 避免打开 20+ 张图片画廊时一次性全分辨率解码数十张原图。
+  static ImageProvider wrapThumbnailProvider(
+    String url, {
+    required int maxDimension,
+  }) {
+    final safeDim = maxDimension.clamp(32, 512);
+    if (isLikelyAvifUrl(url)) {
+      return AvifImageProvider(
+        url,
+        singleFrame: true,
+        targetSize: safeDim,
+        headers: contentImageRequestHeaders(url),
+      );
+    }
+    return ResizeImage(
+      appImageProvider(url),
+      width: safeDim,
+      height: safeDim,
       policy: ResizeImagePolicy.fit,
     );
   }
@@ -864,7 +888,10 @@ class _ImageViewerPageState extends State<ImageViewerPage>
                     itemCount: images.length,
                     itemBuilder: (context, index) {
                       final isSelected = index == currentIndex;
-                      final thumbUrl = _getThumbnailForIndex(index) ?? images[index];
+                      final thumbUrl =
+                          _getThumbnailForIndex(index) ?? images[index];
+                      final dpr = MediaQuery.devicePixelRatioOf(context);
+                      final gridThumbPx = (120 * dpr).round().clamp(120, 360);
                       return GestureDetector(
                         onTap: () {
                           Navigator.of(ctx).pop();
@@ -886,8 +913,13 @@ class _ImageViewerPageState extends State<ImageViewerPage>
                             fit: StackFit.expand,
                             children: [
                               Image(
-                                image: appImageProvider(thumbUrl),
+                                image: ImageViewerHelpers.wrapThumbnailProvider(
+                                  thumbUrl,
+                                  maxDimension: gridThumbPx,
+                                ),
                                 fit: BoxFit.cover,
+                                gaplessPlayback: true,
+                                filterQuality: FilterQuality.low,
                                 errorBuilder: (_, _, _) => const Icon(
                                   Icons.broken_image_outlined,
                                   color: Colors.white38,
@@ -1168,6 +1200,9 @@ class _ImageViewerPageState extends State<ImageViewerPage>
     const tileWidth = 44.0;
     const tileSpacing = 4.0;
     const itemExtent = tileWidth + tileSpacing;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final stripThumbPx = (tileWidth * dpr).round().clamp(88, 256);
+    final previewThumbPx = (88 * dpr).round().clamp(120, 320);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1217,11 +1252,14 @@ class _ImageViewerPageState extends State<ImageViewerPage>
                               width: 88,
                               height: 64,
                               child: Image(
-                                image: appImageProvider(
+                                image: ImageViewerHelpers.wrapThumbnailProvider(
                                   _getThumbnailForIndex(previewIdx) ??
                                       images[previewIdx],
+                                  maxDimension: previewThumbPx,
                                 ),
                                 fit: BoxFit.cover,
+                                gaplessPlayback: true,
+                                filterQuality: FilterQuality.low,
                                 errorBuilder: (_, _, _) => const Icon(
                                   Icons.broken_image_outlined,
                                   color: Colors.white38,
@@ -1318,8 +1356,13 @@ class _ImageViewerPageState extends State<ImageViewerPage>
                         child: Opacity(
                           opacity: active ? 1.0 : 0.62,
                           child: Image(
-                            image: appImageProvider(thumb),
+                            image: ImageViewerHelpers.wrapThumbnailProvider(
+                              thumb,
+                              maxDimension: stripThumbPx,
+                            ),
                             fit: BoxFit.cover,
+                            gaplessPlayback: true,
+                            filterQuality: FilterQuality.low,
                             errorBuilder: (_, _, _) => Container(
                               color: Colors.white12,
                               child: const Icon(
@@ -1500,11 +1543,14 @@ class _ImageViewerPageState extends State<ImageViewerPage>
     required bool inPageView,
   }) {
     final maxDim = _viewerDecodeCap;
-    final allowResize = !ImageViewerHelpers.isLikelyAvifUrl(url);
+    final isAvif = ImageViewerHelpers.isLikelyAvifUrl(url);
+    final baseProvider = isAvif
+        ? appImageProvider(url, maxWidth: maxDim, maxHeight: maxDim)
+        : appImageProvider(url);
     final provider = ImageViewerHelpers.wrapViewerProvider(
-      appImageProvider(url),
+      baseProvider,
       maxDimension: maxDim,
-      allowResize: allowResize,
+      allowResize: !isAvif,
     );
 
     return RotatedBox(
@@ -1527,7 +1573,11 @@ class _ImageViewerPageState extends State<ImageViewerPage>
           if (state.extendedImageLoadState == LoadState.loading) {
             if (thumbUrl != null && thumbUrl != url) {
               return Image(
-                image: appImageProvider(thumbUrl),
+                image: ImageViewerHelpers.wrapViewerProvider(
+                  appImageProvider(thumbUrl),
+                  maxDimension: maxDim,
+                  allowResize: !ImageViewerHelpers.isLikelyAvifUrl(thumbUrl),
+                ),
                 fit: BoxFit.contain,
               );
             }
@@ -1537,6 +1587,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
             return _ImageDecodeFallback(
               imageUrl: url,
               cacheManager: _cacheManager,
+              maxDecodeDimension: maxDim,
             );
           }
           if (state.extendedImageLoadState == LoadState.completed) {
@@ -1863,10 +1914,12 @@ class _ImageViewerPageState extends State<ImageViewerPage>
 class _ImageDecodeFallback extends StatefulWidget {
   final String imageUrl;
   final AppCacheManager cacheManager;
+  final int maxDecodeDimension;
 
   const _ImageDecodeFallback({
     required this.imageUrl,
     required this.cacheManager,
+    required this.maxDecodeDimension,
   });
 
   @override
@@ -1953,7 +2006,11 @@ class _ImageDecodeFallbackState extends State<_ImageDecodeFallback> {
     if (_isAvif) {
       return Center(
         child: Image(
-          image: AvifImageProvider(widget.imageUrl),
+          image: AvifImageProvider(
+            widget.imageUrl,
+            targetWidth: widget.maxDecodeDimension,
+            targetHeight: widget.maxDecodeDimension,
+          ),
           fit: BoxFit.contain,
         ),
       );

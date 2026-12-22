@@ -186,6 +186,8 @@ class _TabCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final thumbCacheWidth = (56 * dpr).round().clamp(56, 256);
 
     return Material(
       color: active ? cs.secondaryContainer.withValues(alpha: 0.5) : cs.surfaceContainerLow,
@@ -203,7 +205,7 @@ class _TabCard extends StatelessWidget {
           padding: const EdgeInsets.all(10),
           child: Row(
             children: [
-              // 缩略图或域名占位
+              // 缩略图或域名占位（限制解码宽度，避免 12 张全屏快照一次性解码占用 ~120MB GPU 纹理）
               ClipRRect(
                 borderRadius: BorderRadius.circular(10),
                 child: SizedBox(
@@ -212,7 +214,9 @@ class _TabCard extends StatelessWidget {
                   child: tab.snapshot != null
                       ? Image.memory(
                           tab.snapshot!,
+                          cacheWidth: thumbCacheWidth,
                           fit: BoxFit.cover,
+                          filterQuality: FilterQuality.low,
                           gaplessPlayback: true,
                         )
                       : Container(

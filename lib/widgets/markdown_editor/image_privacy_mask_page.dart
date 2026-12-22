@@ -109,6 +109,22 @@ class ImagePrivacyMaskPage extends StatefulWidget {
   final OcrModelStore? modelStore;
   final LocalOcrService? ocrService;
 
+  static OcrModelStore? _sharedModelStore;
+  static LocalOcrService? _sharedOcrService;
+
+  /// 进程级共享 [OcrModelStore]，保留模型文件 SHA-256 校验缓存，避免每次打开重算 15.7 MiB 哈希。
+  static OcrModelStore get sharedModelStore =>
+      _sharedModelStore ??= OcrModelStore();
+
+  /// 进程级共享 [LocalOcrService]，保留其 45 秒温热后台 Isolate worker、字典与 8 条结果 LRU 缓存。
+  static LocalOcrService get sharedOcrService =>
+      _sharedOcrService ??= LocalOcrService();
+
+  /// 系统内存压力回调：立即清理 OCR 结果缓存并关闭空闲 worker（不销毁单例，后续打开可无缝复用）。
+  static void clearSharedOcrCache() {
+    _sharedOcrService?.clearCache();
+  }
+
   @override
   State<ImagePrivacyMaskPage> createState() => _ImagePrivacyMaskPageState();
 }
@@ -118,8 +134,6 @@ class _ImagePrivacyMaskPageState extends State<ImagePrivacyMaskPage> {
   final _transformController = TransformationController();
   late final OcrModelStore _modelStore;
   late final LocalOcrService _ocrService;
-  late final bool _ownsModelStore;
-  late final bool _ownsOcrService;
 
   Uint8List? _normalizedPng;
   ui.Image? _decodedImage;
@@ -152,10 +166,8 @@ class _ImagePrivacyMaskPageState extends State<ImagePrivacyMaskPage> {
   @override
   void initState() {
     super.initState();
-    _ownsModelStore = widget.modelStore == null;
-    _ownsOcrService = widget.ocrService == null;
-    _modelStore = widget.modelStore ?? OcrModelStore();
-    _ocrService = widget.ocrService ?? LocalOcrService();
+    _modelStore = widget.modelStore ?? ImagePrivacyMaskPage.sharedModelStore;
+    _ocrService = widget.ocrService ?? ImagePrivacyMaskPage.sharedOcrService;
     _prepareAndScan();
   }
 
@@ -165,8 +177,8 @@ class _ImagePrivacyMaskPageState extends State<ImagePrivacyMaskPage> {
     _transformController.dispose();
     _decodedImage?.dispose();
     _mosaicPreviewImage?.dispose();
-    if (_ownsOcrService) _ocrService.dispose();
-    if (_ownsModelStore) _modelStore.dispose();
+    // 共享或外部注入的 OcrModelStore / LocalOcrService 不随页面销毁，
+    // 依赖 LocalOcrService 内置的 45 秒空闲回收机制复用温热 worker。
     super.dispose();
   }
 

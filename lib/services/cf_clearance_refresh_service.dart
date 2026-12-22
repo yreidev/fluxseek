@@ -33,20 +33,30 @@ class CfClearanceRefreshService {
 
   void initialize(SharedPreferences prefs) {
     _prefs = prefs;
+    if (!isEnabled && (_headlessWebView != null || _isRunning || _shouldBeRunning)) {
+      CfChallengeLogger.log('[CfRefresh] 初始化检测到开关已关闭，释放残留 WebView');
+      stop();
+    }
   }
 
   Future<void> setEnabled(bool enabled) async {
     final previous = isEnabled;
     await _prefs?.setBool(prefKeyEnabled, enabled);
-    if (previous == enabled) return;
 
-    if (enabled) {
-      CfChallengeLogger.log('[CfRefresh] 已启用自动续期');
-      start();
-    } else {
-      CfChallengeLogger.log('[CfRefresh] 已禁用自动续期');
-      stop();
+    if (!enabled) {
+      if (previous != enabled ||
+          _headlessWebView != null ||
+          _isRunning ||
+          _shouldBeRunning) {
+        CfChallengeLogger.log('[CfRefresh] 已禁用自动续期，释放 HeadlessWebView');
+        stop();
+      }
+      return;
     }
+
+    if (previous == enabled) return;
+    CfChallengeLogger.log('[CfRefresh] 已启用自动续期');
+    start();
   }
 
   /// 缓存的 sitekey（来自预热 HTML 或 403 响应体）
@@ -85,8 +95,13 @@ class CfClearanceRefreshService {
   /// 销毁前等待原生回调栈退出的缓冲时间
   static const Duration _disposeGracePeriod = Duration(milliseconds: 150);
 
+  /// 休眠/无活动 WebView 自动释放超时（略大于 Turnstile 290s 刷新周期，
+  /// 确保长期闲置或卡住的 HeadlessInAppWebView 不会永久占用原生 Chromium 内存）
+  static const Duration _idleReleaseTimeout = Duration(minutes: 6);
+
   Timer? _initialTimer;
   Timer? _delayedStopTimer;
+  Timer? _idleReleaseTimer;
 
   // ---------------------------------------------------------------------------
   // sitekey 管理
@@ -172,10 +187,34 @@ class CfClearanceRefreshService {
     _shouldBeRunning = false;
     _generation++;
     _delayedStopTimer?.cancel();
+    _delayedStopTimer = null;
+    _cancelIdleReleaseTimer();
     unawaited(_disposeWebView(reason: 'stop'));
     _consecutiveFailures = 0;
     CfChallengeLogger.log('[CfRefresh] 服务已停止');
   }
+
+  /// 系统内存压力回调：立即释放休眠中的 HeadlessInAppWebView 以回收原生 Chromium 内存。
+  /// 下次应用回到前台调用 [resume] 或显式调用 [start] 时会按需重建。
+  void handleMemoryPressure() {
+    releaseIdleWebView(reason: 'memory_pressure');
+  }
+
+  /// 主动释放处于休眠/空闲状态的 HeadlessInAppWebView（无进行中的 rc 续期时立即销毁）。
+  void releaseIdleWebView({String reason = 'idle'}) {
+    if (_isCallingRc) return;
+    if (_headlessWebView == null && !_isRunning && !_shouldBeRunning) return;
+    _shouldBeRunning = false;
+    _generation++;
+    _delayedStopTimer?.cancel();
+    _delayedStopTimer = null;
+    _cancelIdleReleaseTimer();
+    CfChallengeLogger.log('[CfRefresh] 释放空闲 HeadlessWebView: reason=$reason');
+    unawaited(_disposeWebView(reason: reason));
+  }
+
+  /// 当前是否持有存活的 HeadlessInAppWebView 实例。
+  bool get hasActiveWebView => _headlessWebView != null;
 
   // ---------------------------------------------------------------------------
   // WebView 管理
@@ -183,6 +222,10 @@ class CfClearanceRefreshService {
 
   /// 启动持久 HeadlessWebView
   void _startWebView() {
+    if (!isEnabled) {
+      CfChallengeLogger.log('[CfRefresh] 自动续期未启用，跳过创建 WebView');
+      return;
+    }
     if (_isRunning || _isDisposing) return;
     if (_sitekey == null) {
       CfChallengeLogger.log('[CfRefresh] 无 sitekey，跳过启动');
@@ -196,7 +239,8 @@ class CfClearanceRefreshService {
       if (gen != _generation ||
           _isDisposing ||
           _isRunning ||
-          !_shouldBeRunning) {
+          !_shouldBeRunning ||
+          !isEnabled) {
         return;
       }
       if (cookie == null) {
@@ -209,7 +253,12 @@ class CfClearanceRefreshService {
 
   /// 创建并运行 HeadlessWebView
   Future<void> _createAndRunWebView(int gen) async {
-    if (_isRunning || _isDisposing || _sitekey == null || !_shouldBeRunning) {
+    if (gen != _generation ||
+        _isRunning ||
+        _isDisposing ||
+        _sitekey == null ||
+        !_shouldBeRunning ||
+        !isEnabled) {
       return;
     }
 
@@ -243,6 +292,7 @@ class CfClearanceRefreshService {
             }
 
             _cancelInitialTimer();
+            _resetIdleReleaseTimer(gen);
 
             if (args.isNotEmpty && args[0] is Map) {
               final data = args[0] as Map;
@@ -291,7 +341,12 @@ class CfClearanceRefreshService {
       CfChallengeLogger.log('[CfRefresh] 启动 Turnstile WebView');
 
       await webView.run();
-      if (!_canHandleGeneration(gen)) return;
+      if (!_canHandleGeneration(gen)) {
+        if (identical(_headlessWebView, webView)) {
+          await _disposeWebView(reason: 'aborted_after_run');
+        }
+        return;
+      }
 
       await webView.webViewController?.loadData(
         data: html,
@@ -299,7 +354,12 @@ class CfClearanceRefreshService {
         mimeType: 'text/html',
         encoding: 'utf-8',
       );
-      if (!_canHandleGeneration(gen)) return;
+      if (!_canHandleGeneration(gen)) {
+        if (identical(_headlessWebView, webView)) {
+          await _disposeWebView(reason: 'aborted_after_load');
+        }
+        return;
+      }
 
       // 首次解题超时检测
       _initialTimer = Timer(_initialTimeout, () {
@@ -308,10 +368,14 @@ class CfClearanceRefreshService {
         _consecutiveFailures++;
         _checkAndStopIfNeeded();
       });
+
+      // 休眠兜底超时：若超过一个完整刷新周期仍无活动，自动释放 WebView 防止长驻 Chromium RAM
+      _resetIdleReleaseTimer(gen);
     } catch (e) {
       debugPrint('[CfRefresh] WebView 启动失败: $e');
       CfChallengeLogger.log('[CfRefresh] WebView 启动失败: $e');
       _cancelInitialTimer();
+      _cancelIdleReleaseTimer();
       _isRunning = false;
       if (identical(_headlessWebView, webView)) {
         _headlessWebView = null;
@@ -339,6 +403,7 @@ class CfClearanceRefreshService {
     _isRunning = false;
     _isCallingRc = false;
     _cancelInitialTimer();
+    _cancelIdleReleaseTimer();
     _delayedStopTimer?.cancel();
     _delayedStopTimer = null;
 
@@ -377,7 +442,7 @@ class CfClearanceRefreshService {
       '[CfRefresh] disposing end: reason=$reason, shouldRun=$_shouldBeRunning',
     );
 
-    if (_shouldBeRunning && !_isRunning) {
+    if (_shouldBeRunning && isEnabled && !_isRunning) {
       CfChallengeLogger.log('[CfRefresh] dispose 后按期望状态重启 WebView');
       _startWebView();
     }
@@ -435,13 +500,14 @@ class CfClearanceRefreshService {
   ) async {
     if (!_canHandleGeneration(gen)) return;
     _isCallingRc = true;
+    Dio? rcDio;
     try {
-      final dio = NodeSeekDio.create(
+      rcDio = NodeSeekDio.create(
         enableCfChallenge: false,
         enableRetry: false,
       );
 
-      final response = await dio.post(
+      final response = await rcDio.post(
         '/cdn-cgi/challenge-platform/h/g/rc/$chlId',
         data: {
           if (secondaryToken != null && secondaryToken.isNotEmpty)
@@ -497,6 +563,7 @@ class CfClearanceRefreshService {
       _consecutiveFailures++;
       _checkAndStopIfNeeded();
     } finally {
+      rcDio?.close(force: false);
       _isCallingRc = false;
     }
   }
@@ -536,6 +603,25 @@ class CfClearanceRefreshService {
   void _cancelInitialTimer() {
     _initialTimer?.cancel();
     _initialTimer = null;
+  }
+
+  void _resetIdleReleaseTimer(int gen) {
+    _idleReleaseTimer?.cancel();
+    _idleReleaseTimer = Timer(_idleReleaseTimeout, () {
+      _idleReleaseTimer = null;
+      if (!_canHandleGeneration(gen) || _isCallingRc) return;
+      CfChallengeLogger.log(
+        '[CfRefresh] HeadlessWebView 休眠超过 ${_idleReleaseTimeout.inMinutes} 分钟，自动释放回收原生内存',
+      );
+      _shouldBeRunning = false;
+      _generation++;
+      unawaited(_disposeWebView(reason: 'idle_timeout'));
+    });
+  }
+
+  void _cancelIdleReleaseTimer() {
+    _idleReleaseTimer?.cancel();
+    _idleReleaseTimer = null;
   }
 
   void _scheduleStop(String reason, {required int gen}) {
