@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,6 +13,19 @@ part 'topic_detail/_loading_methods.dart';
 part 'topic_detail/_filter_methods.dart';
 part 'topic_detail/_post_updates.dart';
 part 'topic_detail/_gap_methods.dart';
+
+class _KeptAliveTopicEntry {
+  _KeptAliveTopicEntry(this._closeLink);
+
+  final VoidCallback _closeLink;
+  Timer? timer;
+
+  void close() {
+    timer?.cancel();
+    timer = null;
+    _closeLink();
+  }
+}
 
 /// 话题详情参数
 /// 使用 instanceId 确保每次打开页面都是独立的 provider 实例
@@ -45,6 +59,19 @@ class TopicDetailParams {
 class TopicDetailNotifier extends AsyncNotifier<TopicDetail> {
   TopicDetailNotifier(this.arg);
   final TopicDetailParams arg;
+
+  /// 无 watcher 后最多保留 15 秒，且空闲保活池最多保留 5 个实例（LRU 淘汰），
+  /// 防止每次打开随机 instanceId 在内存中堆积。
+  @visibleForTesting
+  static const Duration idleKeepAliveDuration = Duration(seconds: 15);
+  @visibleForTesting
+  static const int maxKeptAliveInstances = 5;
+
+  static final LinkedHashMap<TopicDetailParams, _KeptAliveTopicEntry>
+  _idleKeepAlivePool = LinkedHashMap();
+
+  @visibleForTesting
+  static int get idleKeepAliveCount => _idleKeepAlivePool.length;
 
   bool _hasMoreAfter = true;
   bool _hasMoreBefore = true;
@@ -151,20 +178,46 @@ class TopicDetailNotifier extends AsyncNotifier<TopicDetail> {
       '[TopicDetailNotifier] build called with topicId=${arg.topicId}, postNumber=${arg.postNumber}',
     );
 
-    // 保持存活，防止布局切换的短暂间隙被 autoDispose 清理
-    // 使用 onCancel/onResume 模式：最后一个 watcher 移除后才开始倒计时
+    // 保持存活，防止布局切换的短暂间隙被 autoDispose 清理；
+    // 使用 onCancel/onResume + LRU 上限（最多 5 个空闲实例、15 秒超时），避免随机 instanceId 堆积内存。
     final link = ref.keepAlive();
-    Timer? disposeTimer;
+    final entry = _KeptAliveTopicEntry(link.close);
+
+    void removeFromPool() {
+      final existing = _idleKeepAlivePool[arg];
+      if (identical(existing, entry)) {
+        _idleKeepAlivePool.remove(arg);
+      }
+    }
+
     ref.onCancel(() {
-      // 最后一个 watcher 移除后，延迟 30 秒再允许 dispose
-      disposeTimer = Timer(const Duration(seconds: 30), link.close);
+      entry.timer?.cancel();
+      entry.timer = Timer(idleKeepAliveDuration, () {
+        removeFromPool();
+        entry.close();
+      });
+
+      final previous = _idleKeepAlivePool.remove(arg);
+      if (previous != null && !identical(previous, entry)) {
+        previous.close();
+      }
+      _idleKeepAlivePool[arg] = entry;
+
+      while (_idleKeepAlivePool.length > maxKeptAliveInstances) {
+        final oldestKey = _idleKeepAlivePool.keys.first;
+        final oldest = _idleKeepAlivePool.remove(oldestKey);
+        oldest?.close();
+      }
     });
     ref.onResume(() {
-      // 新的 watcher 出现，取消清理定时器
-      disposeTimer?.cancel();
+      entry.timer?.cancel();
+      entry.timer = null;
+      removeFromPool();
     });
     ref.onDispose(() {
-      disposeTimer?.cancel();
+      entry.timer?.cancel();
+      entry.timer = null;
+      removeFromPool();
     });
 
     _hasMoreAfter = true;

@@ -1,4 +1,7 @@
+import 'dart:collection';
 import 'dart:convert';
+import 'dart:isolate';
+import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' hide Category;
@@ -19,11 +22,23 @@ class NodeSeekTopicPaging {
     required this.pageSize,
     required this.pageCount,
     required this.totalPosts,
+    this.exactTotalPosts = false,
   });
 
   final int pageSize;
   final int pageCount;
   final int totalPosts;
+  final bool exactTotalPosts;
+}
+
+class _CachedTopicDetailPage {
+  const _CachedTopicDetailPage({
+    required this.data,
+    required this.cachedAt,
+  });
+
+  final NodeSeekTopicDetailSsrData data;
+  final DateTime cachedAt;
 }
 
 class NodeSeekService {
@@ -36,9 +51,110 @@ class NodeSeekService {
   final Dio _dio;
   final Map<int, NodeSeekTopicPaging> _topicPaging = {};
   final Map<int, int> _topicRanks = {};
+  final Map<int, int> _topicCacheVersion = {};
+  final LinkedHashMap<(int, int), _CachedTopicDetailPage>
+  _topicDetailPageCache = LinkedHashMap();
+  final Map<(int, int), Future<NodeSeekTopicDetailSsrData?>>
+  _inFlightTopicDetailPage = {};
 
   static final Expando<NodeSeekService> _instances = Expando<NodeSeekService>();
   static bool _nativeSsrBlocked = false;
+  static bool _sortByVerified = false;
+
+  /// SSR 页面长度超过阈值时切到后台 Isolate 解析，避免阻塞 UI 帧。
+  static const int isolateParseThreshold = 8192;
+
+  /// 话题详情页短期内存缓存 TTL（25s，支持长按预览 -> 点开秒渲染与回看命中）。
+  static const Duration topicDetailCacheTtl = Duration(seconds: 25);
+  static const int _maxTopicDetailCacheEntries = 32;
+
+  /// 可在测试中替换的时钟源。
+  @visibleForTesting
+  static DateTime Function() clock = DateTime.now;
+
+  static final RegExp _slugPostIdRegex = RegExp(r'post-(\d+)');
+  static final RegExp _slugPostPageRegex = RegExp(r'post-\d+-(\d+)');
+  static final RegExp _searchOrderRegex = RegExp(
+    r'\border:(relevance|latest|likes|views|latest_topic)\b',
+  );
+  static final RegExp _searchCategoryRegex = RegExp(
+    r'(?:^|\s)#([a-z0-9-]+)(?=\s|$)',
+  );
+  static final RegExp _searchHashTagRegex = RegExp(
+    r'(?:^|\s)#[a-z0-9:-]+(?=\s|$)',
+  );
+  static final RegExp _searchFilterRegex = RegExp(
+    r'\b(tags|status|before|after|in):\S+',
+  );
+  static final RegExp _multiWhitespaceRegex = RegExp(r'\s+');
+
+  /// 重置 sortBy cookie 校验缓存（登出或清理 Cookie 后调用）。
+  static void resetSortByCache() {
+    _sortByVerified = false;
+  }
+
+  /// 失效指定话题的所有页缓存与在途请求（回复、编辑、删除、下拉刷新时调用）。
+  void invalidateTopicCache(int topicId) {
+    _topicCacheVersion[topicId] = (_topicCacheVersion[topicId] ?? 0) + 1;
+    _topicDetailPageCache.removeWhere((key, _) => key.$1 == topicId);
+    _inFlightTopicDetailPage.removeWhere((key, _) => key.$1 == topicId);
+    final existingPaging = _topicPaging[topicId];
+    if (existingPaging != null && existingPaging.exactTotalPosts) {
+      _topicPaging[topicId] = NodeSeekTopicPaging(
+        pageSize: existingPaging.pageSize,
+        pageCount: existingPaging.pageCount,
+        totalPosts: existingPaging.totalPosts,
+        exactTotalPosts: false,
+      );
+    }
+  }
+
+  /// 通过评论 ID 失效包含该评论的话题缓存（如 edit-comment / delete-comment 无 topicId）。
+  void invalidateTopicCacheByCommentId(int commentId) {
+    final affectedTopicIds = <int>{};
+    for (final entry in _topicDetailPageCache.entries) {
+      final posts = entry.value.data.detail.postStream.posts;
+      if (posts.any((post) => post.id == commentId)) {
+        affectedTopicIds.add(entry.key.$1);
+      }
+    }
+    if (affectedTopicIds.isEmpty) {
+      clearTopicCache();
+      return;
+    }
+    for (final topicId in affectedTopicIds) {
+      invalidateTopicCache(topicId);
+    }
+  }
+
+  /// 清空全部话题详情页缓存（登出等场景调用）。
+  void clearTopicCache() {
+    for (final key in _topicDetailPageCache.keys) {
+      _topicCacheVersion[key.$1] = (_topicCacheVersion[key.$1] ?? 0) + 1;
+    }
+    for (final key in _inFlightTopicDetailPage.keys) {
+      _topicCacheVersion[key.$1] = (_topicCacheVersion[key.$1] ?? 0) + 1;
+    }
+    _topicDetailPageCache.clear();
+    _inFlightTopicDetailPage.clear();
+    _topicPaging.clear();
+  }
+
+  static Future<NodeSeekSsrData?> _parseSsrHtmlAsync(String html) {
+    if (html.length <= isolateParseThreshold) {
+      return Future.value(parseNodeSeekSsrHtml(html));
+    }
+    return Isolate.run(() => parseNodeSeekSsrHtml(html));
+  }
+
+  static Future<NodeSeekTopicDetailSsrData?> _parseTopicDetailSsrHtmlAsync(
+    String html,
+  ) {
+    if (html.length <= isolateParseThreshold) {
+      return Future.value(parseNodeSeekTopicDetailSsrHtml(html));
+    }
+    return Isolate.run(() => parseNodeSeekTopicDetailSsrHtml(html));
+  }
 
   static const staticCategoryData = <Map<String, dynamic>>[
     {'key': 'daily', 'cn_text': '日常', 'icon': 'tea'},
@@ -165,7 +281,7 @@ class NodeSeekService {
     final response = await getSsrResponse(path);
     final data = response.data;
     final html = data is String ? data : data?.toString() ?? '';
-    final ssr = parseNodeSeekSsrHtml(html);
+    final ssr = await _parseSsrHtmlAsync(html);
     return ssr?.topicListResponse;
   }
 
@@ -173,11 +289,15 @@ class NodeSeekService {
   /// - replyTime：按最后回复时间（默认）
   /// - postTime：按发帖时间（新帖优先）
   Future<void> _ensureSortByPostTime() async {
+    if (_sortByVerified) return;
     final jar = CookieJarService();
     if (!jar.isInitialized) return;
     try {
       final current = await jar.getCookieValue('sortBy');
-      if (current == 'postTime') return;
+      if (current == 'postTime') {
+        _sortByVerified = true;
+        return;
+      }
       await jar.setCookie(
         'sortBy',
         'postTime',
@@ -185,6 +305,7 @@ class NodeSeekService {
         path: '/',
         secure: true,
       );
+      _sortByVerified = true;
     } catch (e) {
       debugPrint('[NodeSeek] set sortBy cookie failed: $e');
     }
@@ -235,8 +356,25 @@ class NodeSeekService {
     return TopicListResponse(topics: [], moreTopicsUrl: null);
   }
 
-  Future<TopicDetail?> getTopicDetail(int id, {int? page}) async {
-    final firstPage = await _getTopicDetailPage(id, page: page);
+  /// 获取话题主贴的 HTML 内容（仅请求第 1 页并写入共享详情缓存，不阻塞末页请求）。
+  Future<String?> getTopicFirstPostCooked(int topicId) async {
+    final firstPage = await _getTopicDetailPage(topicId, page: 1);
+    return firstPage?.detail.postStream.posts.firstOrNull?.cooked;
+  }
+
+  Future<TopicDetail?> getTopicDetail(
+    int id, {
+    int? page,
+    bool forceRefresh = false,
+  }) async {
+    if (forceRefresh) {
+      invalidateTopicCache(id);
+    }
+    final firstPage = await _getTopicDetailPage(
+      id,
+      page: page,
+      forceRefresh: forceRefresh,
+    );
     if (firstPage == null) return null;
 
     final posts = firstPage.detail.postStream.posts;
@@ -244,30 +382,38 @@ class NodeSeekService {
     final pageSize = firstPage.commentPerPage > 0
         ? firstPage.commentPerPage
         : 10;
-    var totalPosts = _maxPostNumber(posts);
+    final maxLoadedPostNumber = _maxPostNumber(posts);
+    final isLastPage = firstPage.page >= pageCount;
+    final existingPaging = _topicPaging[id];
 
-    if (pageCount > 1 && firstPage.page != pageCount) {
-      try {
-        final lastPage = await _getTopicDetailPage(id, page: pageCount);
-        if (lastPage != null) {
-          totalPosts = _maxPostNumber(lastPage.detail.postStream.posts);
-        }
-      } catch (e) {
-        debugPrint('[NodeSeek] 加载话题 $id 最后一页失败: $e');
+    int totalPosts;
+    bool exactTotalPosts;
+    if (isLastPage) {
+      totalPosts = math.max(maxLoadedPostNumber, posts.length);
+      if (totalPosts == 0) {
+        totalPosts = pageCount * pageSize;
       }
-    }
-
-    if (totalPosts < posts.length) {
-      totalPosts = posts.length;
-    }
-    if (totalPosts == 0) {
-      totalPosts = pageCount * pageSize;
+      exactTotalPosts = true;
+    } else if (existingPaging != null &&
+        existingPaging.exactTotalPosts &&
+        existingPaging.pageCount == pageCount) {
+      totalPosts = math.max(maxLoadedPostNumber, existingPaging.totalPosts);
+      exactTotalPosts = true;
+    } else {
+      // 首屏绝不串行阻塞等待 lastPage；用 max(_maxPostNumber, pageCount * pageSize)
+      // 立即返回，待用户翻到末页时再惰性修正精确总楼层数。
+      totalPosts = math.max(maxLoadedPostNumber, pageCount * pageSize);
+      if (totalPosts < posts.length) {
+        totalPosts = posts.length;
+      }
+      exactTotalPosts = false;
     }
 
     _topicPaging[id] = NodeSeekTopicPaging(
       pageSize: pageSize,
       pageCount: pageCount,
       totalPosts: totalPosts,
+      exactTotalPosts: exactTotalPosts,
     );
 
     return firstPage.detail.copyWith(
@@ -280,10 +426,10 @@ class NodeSeekService {
   }
 
   Future<TopicDetail> getTopicDetailBySlug(String slug) async {
-    final match = RegExp(r'post-(\d+)').firstMatch(slug);
+    final match = _slugPostIdRegex.firstMatch(slug);
     final id = match == null ? int.tryParse(slug) : int.tryParse(match[1]!);
     if (id != null) {
-      final pageMatch = RegExp(r'post-\d+-(\d+)').firstMatch(slug);
+      final pageMatch = _slugPostPageRegex.firstMatch(slug);
       final page = pageMatch == null ? null : int.tryParse(pageMatch[1]!);
       final detail = await getTopicDetail(id, page: page);
       if (detail != null) return detail;
@@ -316,16 +462,33 @@ class NodeSeekService {
 
     final ssrPage = await _getTopicDetailPage(topicId, page: targetPage);
     final posts = ssrPage?.detail.postStream.posts ?? const <Post>[];
-    final totalPosts = [
-      paging?.totalPosts ?? 0,
-      _maxPostNumber(posts),
-    ].reduce((a, b) => a > b ? a : b);
+    final maxLoadedPostNumber = _maxPostNumber(posts);
+    final effectivePageCount = (ssrPage?.pageCount ?? pageCount) < 1
+        ? 1
+        : (ssrPage?.pageCount ?? pageCount);
+    final reachedLastPage = ssrPage != null && targetPage >= effectivePageCount;
+
+    final int totalPosts;
+    final bool exactTotalPosts;
+    if (reachedLastPage && maxLoadedPostNumber > 0) {
+      // 抵达末页时用真实最大楼层号惰性收口总楼层数。
+      totalPosts = math.max(maxLoadedPostNumber, posts.length);
+      exactTotalPosts = true;
+    } else {
+      totalPosts = math.max(paging?.totalPosts ?? 0, maxLoadedPostNumber);
+      exactTotalPosts =
+          paging?.exactTotalPosts == true &&
+          paging?.pageCount == effectivePageCount;
+    }
 
     if (ssrPage != null && totalPosts > 0) {
       _topicPaging[topicId] = NodeSeekTopicPaging(
-        pageSize: pageSize,
-        pageCount: ssrPage.pageCount,
+        pageSize: ssrPage.commentPerPage > 0
+            ? ssrPage.commentPerPage
+            : pageSize,
+        pageCount: effectivePageCount,
         totalPosts: totalPosts,
+        exactTotalPosts: exactTotalPosts,
       );
     }
 
@@ -852,21 +1015,16 @@ class NodeSeekService {
   }
 
   _ParsedSearchQuery _parseSearchQuery(String query) {
-    var term = query.replaceAll(
-      RegExp(r'\border:(relevance|latest|likes|views|latest_topic)\b'),
-      ' ',
-    );
+    var term = query.replaceAll(_searchOrderRegex, ' ');
     String? categorySlug;
-    final categoryMatch = RegExp(
-      r'(?:^|\s)#([a-z0-9-]+)(?=\s|$)',
-    ).firstMatch(term);
+    final categoryMatch = _searchCategoryRegex.firstMatch(term);
     if (categoryMatch != null) {
       categorySlug = categoryMatch.group(1);
     }
     term = term
-        .replaceAll(RegExp(r'(?:^|\s)#[a-z0-9:-]+(?=\s|$)'), ' ')
-        .replaceAll(RegExp(r'\b(tags|status|before|after|in):\S+'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
+        .replaceAll(_searchHashTagRegex, ' ')
+        .replaceAll(_searchFilterRegex, ' ')
+        .replaceAll(_multiWhitespaceRegex, ' ')
         .trim();
     return _ParsedSearchQuery(term: term, categorySlug: categorySlug);
   }
@@ -979,17 +1137,69 @@ class NodeSeekService {
   Future<NodeSeekTopicDetailSsrData?> _getTopicDetailPage(
     int id, {
     int? page,
+    bool forceRefresh = false,
   }) async {
     final effectivePage = page == null || page < 1 ? 1 : page;
+    final cacheKey = (id, effectivePage);
+
+    if (!forceRefresh) {
+      final cached = _topicDetailPageCache[cacheKey];
+      if (cached != null) {
+        if (clock().difference(cached.cachedAt) < topicDetailCacheTtl) {
+          // 命中 LRU：移到队尾
+          _topicDetailPageCache.remove(cacheKey);
+          _topicDetailPageCache[cacheKey] = cached;
+          _topicRanks[id] = cached.data.rank;
+          return cached.data;
+        }
+        _topicDetailPageCache.remove(cacheKey);
+      }
+
+      final inFlight = _inFlightTopicDetailPage[cacheKey];
+      if (inFlight != null) {
+        return inFlight;
+      }
+    } else {
+      _topicDetailPageCache.remove(cacheKey);
+    }
+
+    final cacheVersion = _topicCacheVersion[id] ?? 0;
+    late final Future<NodeSeekTopicDetailSsrData?> future;
+    future = _fetchTopicDetailPageFromNetwork(id, effectivePage, cacheVersion)
+        .whenComplete(() {
+          if (identical(_inFlightTopicDetailPage[cacheKey], future)) {
+            _inFlightTopicDetailPage.remove(cacheKey);
+          }
+        });
+    _inFlightTopicDetailPage[cacheKey] = future;
+    return future;
+  }
+
+  Future<NodeSeekTopicDetailSsrData?> _fetchTopicDetailPageFromNetwork(
+    int id,
+    int effectivePage,
+    int cacheVersion,
+  ) async {
     final response = await getSsrResponse(
       '/post-$id-$effectivePage',
       acceptNotFound: true,
     );
     final data = response.data;
     final html = data is String ? data : data?.toString() ?? '';
-    final parsed = parseNodeSeekTopicDetailSsrHtml(html);
+    final parsed = await _parseTopicDetailSsrHtmlAsync(html);
     if (parsed != null) {
       _topicRanks[id] = parsed.rank;
+      if ((_topicCacheVersion[id] ?? 0) == cacheVersion) {
+        final cacheKey = (id, effectivePage);
+        _topicDetailPageCache.remove(cacheKey);
+        _topicDetailPageCache[cacheKey] = _CachedTopicDetailPage(
+          data: parsed,
+          cachedAt: clock(),
+        );
+        while (_topicDetailPageCache.length > _maxTopicDetailCacheEntries) {
+          _topicDetailPageCache.remove(_topicDetailPageCache.keys.first);
+        }
+      }
       return parsed;
     }
 

@@ -8,6 +8,34 @@ import '../../models/search_result.dart';
 import '../../models/topic.dart';
 import '../emoji_handler.dart';
 
+/// 预编译正则常量（避免每次解析重复编译，同时保持纯函数 Isolate 安全）。
+final class _SsrRegex {
+  static final RegExp tempScript = RegExp(
+    r'''<script\b[^>]*id=["']temp-script["'][^>]*>([\s\S]*?)</script>''',
+    caseSensitive: false,
+  );
+  static final RegExp atobCall = RegExp(
+    r'''atob\(\s*["']([^"']+)["']\s*\)''',
+    dotAll: true,
+  );
+  static final RegExp longEncodedString = RegExp(
+    r'''["']([A-Za-z0-9+/=_-]{40,})["']''',
+    dotAll: true,
+  );
+  static final RegExp categoryHref = RegExp(r'^/categories/([^/?#]+)');
+  static final RegExp postIdPath = RegExp(r'/post-(\d+)');
+  static final RegExp spaceIdPath = RegExp(r'/space/(\d+)');
+  static final RegExp digits = RegExp(r'\d+');
+  static final RegExp whitespace = RegExp(r'\s+');
+  static final RegExp markdownImageLeading = RegExp(
+    r'(?<!\n\n)(!\[[^\]]*\]\([^)]+\))',
+  );
+  static final RegExp markdownImageTrailing = RegExp(
+    r'(!\[[^\]]*\]\([^)]+\))(?!\n\n)',
+  );
+  static final RegExp tripleNewline = RegExp(r'\n{3,}');
+}
+
 class NodeSeekSsrData {
   const NodeSeekSsrData({
     required this.config,
@@ -346,50 +374,93 @@ NodeSeekTopicDetailSsrData? parseNodeSeekTopicDetailSsrHtml(String html) {
 
 Map<String, dynamic>? decodeNodeSeekSsrConfig(String html) {
   final script = _extractTempScript(html);
-  if (script == null || script.trim().isEmpty) return null;
+  if (script == null) return null;
+  final trimmed = script.trim();
+  if (trimmed.isEmpty) return null;
 
-  final candidates = <String>[
-    ...RegExp(
-      r'''atob\(\s*["']([^"']+)["']\s*\)''',
-      dotAll: true,
-    ).allMatches(script).map((m) => m.group(1)!),
-    ...RegExp(
-      r'''["']([A-Za-z0-9+/=_-]{40,})["']''',
-      dotAll: true,
-    ).allMatches(script).map((m) => m.group(1)!),
-    script.trim(),
-  ];
+  // 快路径：直接内联 JSON 对象（常见于测试及未编码 SSR 页面）
+  if (trimmed.startsWith('{')) {
+    final direct = _tryJsonDecodeMap(trimmed);
+    if (direct != null) return direct;
+  }
 
-  for (final candidate in candidates) {
-    final decoded = _tryDecodeConfigCandidate(candidate);
+  // 惰性优先匹配 atob("...")，命中后无需再扫描全文长字符串
+  for (final match in _SsrRegex.atobCall.allMatches(script)) {
+    final decoded = _tryDecodeConfigCandidate(
+      match.group(1)!,
+      preferBase64: true,
+    );
     if (decoded != null) return decoded;
   }
+
+  for (final match in _SsrRegex.longEncodedString.allMatches(script)) {
+    final decoded = _tryDecodeConfigCandidate(
+      match.group(1)!,
+      preferBase64: true,
+    );
+    if (decoded != null) return decoded;
+  }
+
+  final fallback = _tryDecodeConfigCandidate(trimmed);
+  if (fallback != null) return fallback;
+
   return _tryExtractObjectAssignment(script);
 }
 
 String? _extractTempScript(String html) {
-  final match = RegExp(
-    r'''<script\b[^>]*id=["']temp-script["'][^>]*>([\s\S]*?)</script>''',
-    caseSensitive: false,
-  ).firstMatch(html);
+  final match = _SsrRegex.tempScript.firstMatch(html);
   return match?.group(1);
 }
 
-Map<String, dynamic>? _tryDecodeConfigCandidate(String raw) {
-  final candidates = <String>[raw.trim()];
+Map<String, dynamic>? _tryJsonDecodeMap(String text) {
+  if (text.isEmpty) return null;
   try {
-    candidates.add(utf8.decode(base64.decode(base64.normalize(raw.trim()))));
+    final decoded = jsonDecode(text);
+    if (decoded is Map<String, dynamic>) return decoded;
+    if (decoded is Map) return decoded.cast<String, dynamic>();
+  } catch (_) {}
+  return null;
+}
+
+Map<String, dynamic>? _tryDecodeJsonOrUriEncoded(String text) {
+  if (text.isEmpty) return null;
+  if (text.startsWith('{')) {
+    final direct = _tryJsonDecodeMap(text);
+    if (direct != null) return direct;
+  }
+  if (text.contains('%')) {
+    final uriDecoded = _tryUriDecode(text);
+    if (uriDecoded != null && uriDecoded.isNotEmpty) {
+      final decoded = _tryJsonDecodeMap(uriDecoded);
+      if (decoded != null) return decoded;
+    }
+  }
+  if (!text.startsWith('{')) {
+    return _tryJsonDecodeMap(text);
+  }
+  return null;
+}
+
+Map<String, dynamic>? _tryDecodeConfigCandidate(
+  String raw, {
+  bool preferBase64 = false,
+}) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+
+  if (!preferBase64) {
+    final direct = _tryDecodeJsonOrUriEncoded(trimmed);
+    if (direct != null) return direct;
+  }
+
+  try {
+    final b64Decoded = utf8.decode(base64.decode(base64.normalize(trimmed)));
+    final fromBase64 = _tryDecodeJsonOrUriEncoded(b64Decoded);
+    if (fromBase64 != null) return fromBase64;
   } catch (_) {}
 
-  for (final candidate in candidates) {
-    for (final text in [candidate, _tryUriDecode(candidate)]) {
-      if (text == null || text.isEmpty) continue;
-      try {
-        final decoded = jsonDecode(text);
-        if (decoded is Map<String, dynamic>) return decoded;
-        if (decoded is Map) return decoded.cast<String, dynamic>();
-      } catch (_) {}
-    }
+  if (preferBase64) {
+    return _tryDecodeJsonOrUriEncoded(trimmed);
   }
   return null;
 }
@@ -578,8 +649,7 @@ Map<String, dynamic>? _buildRenderedTopicListData(
         item.querySelector('a[href^="/categories/"]');
     final categoryHref = categoryLink?.attributes['href'] ?? '';
     final categoryKey =
-        RegExp(r'^/categories/([^/?#]+)').firstMatch(categoryHref)?.group(1) ??
-        '';
+        _SsrRegex.categoryHref.firstMatch(categoryHref)?.group(1) ?? '';
     final categoryWord = _cleanText(categoryLink?.text);
 
     final lastTime = item.querySelector('.info-last-comment-time time');
@@ -657,24 +727,24 @@ String? _nonEmpty(String? value) {
 }
 
 int? _postIdFromNodeSeekPath(String path) {
-  final match = RegExp(r'/post-(\d+)').firstMatch(path);
+  final match = _SsrRegex.postIdPath.firstMatch(path);
   return match == null ? null : int.tryParse(match[1]!);
 }
 
 int? _spaceIdFromPath(String? path) {
   if (path == null) return null;
-  final match = RegExp(r'/space/(\d+)').firstMatch(path);
+  final match = _SsrRegex.spaceIdPath.firstMatch(path);
   return match == null ? null : int.tryParse(match[1]!);
 }
 
 int _firstInt(String? value, {int fallback = 0}) {
   if (value == null) return fallback;
-  final match = RegExp(r'\d+').firstMatch(value.replaceAll(',', ''));
+  final match = _SsrRegex.digits.firstMatch(value.replaceAll(',', ''));
   return match == null ? fallback : int.tryParse(match[0]!) ?? fallback;
 }
 
 String? _cleanText(String? value) {
-  final text = value?.replaceAll(RegExp(r'\s+'), ' ').trim();
+  final text = value?.replaceAll(_SsrRegex.whitespace, ' ').trim();
   return text == null || text.isEmpty ? null : text;
 }
 
@@ -755,19 +825,25 @@ String _categoryColor(String key) {
 String _markdownToBasicHtml(String markdown) {
   if (markdown.isEmpty) return '';
   // 先把 NodeSeek 贴图 / emoji 短码替换成 <img>，再交给 markdown 解析
-  final withEmoji = EmojiHandler().replaceEmojis(markdown);
-  final normalized = withEmoji
-      .replaceAllMapped(
-        RegExp(r'(?<!\n\n)(!\[[^\]]*\]\([^)]+\))'),
-        (match) => '\n\n${match.group(1)!}',
-      )
-      .replaceAllMapped(
-        RegExp(r'(!\[[^\]]*\]\([^)]+\))(?!\n\n)'),
-        (match) => '${match.group(1)!}\n\n',
-      )
-      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
-      .trim();
-  return _markdownToHtmlWithNodeSeekBlocks(normalized);
+  final withEmoji = markdown.contains(':')
+      ? EmojiHandler().replaceEmojis(markdown)
+      : markdown;
+  var normalized = withEmoji;
+  if (normalized.contains('![')) {
+    normalized = normalized
+        .replaceAllMapped(
+          _SsrRegex.markdownImageLeading,
+          (match) => '\n\n${match.group(1)!}',
+        )
+        .replaceAllMapped(
+          _SsrRegex.markdownImageTrailing,
+          (match) => '${match.group(1)!}\n\n',
+        );
+  }
+  if (normalized.contains('\n\n\n')) {
+    normalized = normalized.replaceAll(_SsrRegex.tripleNewline, '\n\n');
+  }
+  return _markdownToHtmlWithNodeSeekBlocks(normalized.trim());
 }
 
 String _markdownToHtmlWithNodeSeekBlocks(String markdown) {

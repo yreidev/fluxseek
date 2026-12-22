@@ -27,6 +27,16 @@ import 'adapter_log_metadata.dart';
 /// 全平台支持：Android (Chrome WebView)、iOS/macOS (WKWebView)、
 /// Windows (WebView2)、Linux (WebKitGTK)。
 class WebViewHttpAdapter implements HttpClientAdapter {
+  WebViewHttpAdapter({this.idleTimeout = defaultIdleTimeout});
+
+  /// 空闲超时释放 WebView 内存（5 分钟无请求自动释放，下次请求透明重建）。
+  static const Duration defaultIdleTimeout = Duration(minutes: 5);
+  static const Duration _initialPageReuseTtl = Duration(seconds: 15);
+  static const Duration _backgroundCookieSyncThrottle = Duration(seconds: 15);
+  static const Duration _duplicateRepairThrottle = Duration(seconds: 30);
+
+  final Duration idleTimeout;
+
   static const Set<String> _forbiddenBrowserHeaders = {
     'accept-charset',
     'accept-encoding',
@@ -71,11 +81,76 @@ class WebViewHttpAdapter implements HttpClientAdapter {
   Completer<void>? _initCompleter;
   Future<void>? _activeCriticalCookieSync;
   DateTime? _lastCriticalCookieSyncAt;
+  String? _pendingCriticalCookieSyncUrl;
+  int? _pendingCriticalCookieSyncGeneration;
+  bool _pendingCriticalCookieSyncForce = false;
   Future<bool>? _activeSessionCookieRepair;
   DateTime? _lastSessionCookieRepairAt;
 
+  // 冷启动首屏首页 HTML 复用状态（消除 initialize 加载首页后立即二次 fetch('/')）
+  bool _initialPageAvailable = false;
+  Uri? _initialPageUri;
+  DateTime? _initialPageLoadedAt;
+
+  // Cookie 同步代际/指纹追踪（空队列且 Cookie 未变化时跳过冗余 MethodChannel 推送）
+  int? _lastSyncedCookieHash;
+  int _lastSyncedQueueGeneration = -1;
+  int _lastSyncedAuthGeneration = -1;
+  bool _hasCompletedInitialCookieSync = false;
+
+  // 空闲释放定时器
+  Timer? _idleTimer;
+  int _inFlightRequests = 0;
+
   final Map<String, Completer<String>> _pendingRequests = {};
   int _requestId = 0;
+
+  @visibleForTesting
+  static bool canReuseInitialPageUri(Uri requestUri, Uri loadedUri) {
+    if (requestUri.scheme.toLowerCase() != loadedUri.scheme.toLowerCase()) {
+      return false;
+    }
+    if (requestUri.host.toLowerCase() != loadedUri.host.toLowerCase()) {
+      return false;
+    }
+    if (requestUri.port != loadedUri.port) {
+      return false;
+    }
+    final reqPath = requestUri.path.isEmpty ? '/' : requestUri.path;
+    final loadedPath = loadedUri.path.isEmpty ? '/' : loadedUri.path;
+    if (reqPath != loadedPath) {
+      return false;
+    }
+    return requestUri.query == loadedUri.query;
+  }
+
+  @visibleForTesting
+  static bool isReusableInitialHtml(String html) {
+    if (html.length < 64) return false;
+    return html.contains('temp-script') ||
+        html.contains('post-list') ||
+        html.contains('__config__');
+  }
+
+  @visibleForTesting
+  static int computeCookieFingerprint(List<CanonicalCookie> cookies) {
+    if (cookies.isEmpty) return 0;
+    final entries = cookies
+        .map(
+          (c) => Object.hash(
+            c.storageKey,
+            c.value,
+            c.expiresAt?.millisecondsSinceEpoch,
+            c.secure,
+            c.httpOnly,
+            c.hostOnly,
+            c.sameSite,
+          ),
+        )
+        .toList(growable: false)
+      ..sort();
+    return Object.hashAll(entries);
+  }
 
   Future<void> runStartupSessionCookieSelfCheckOnce({
     String reason = 'startup',
@@ -102,6 +177,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
 
   /// 初始化 WebView
   Future<void> initialize() async {
+    _cancelIdleTimer();
     if (_isInitialized && _controller != null) return;
     if (_initCompleter != null && !_initCompleter!.isCompleted) {
       await _initCompleter!.future;
@@ -112,6 +188,17 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     _initCompleter = initCompleter;
 
     try {
+      // 在首次加载首页前先同步应用 Cookie，确保初始文档即携带登录态与 sortBy=postTime，
+      // 从而可直接复用给首屏请求，避免冷启动重复加载两次首页。
+      try {
+        await _syncAppCookiesIfNeeded(
+          Uri.parse(AppConstants.baseUrl),
+          force: true,
+        );
+      } catch (e) {
+        debugPrint('[WebViewAdapter] Pre-init cookie sync skipped: $e');
+      }
+
       _headlessWebView = HeadlessInAppWebView(
         // 桌面端共享同一个 WebView 环境，确保 cookie/时区等上下文一致。
         webViewEnvironment: (Platform.isWindows || Platform.isLinux)
@@ -146,7 +233,13 @@ class WebViewHttpAdapter implements HttpClientAdapter {
         },
         onLoadStop: (controller, url) {
           debugPrint('[WebViewAdapter] Page loaded: $url');
+          final loadedUri = url != null
+              ? Uri.tryParse(url.toString())
+              : Uri.tryParse(AppConstants.baseUrl);
           if (!initCompleter.isCompleted) {
+            _initialPageUri = loadedUri;
+            _initialPageLoadedAt = DateTime.now();
+            _initialPageAvailable = loadedUri != null;
             initCompleter.complete();
           }
         },
@@ -171,6 +264,7 @@ class WebViewHttpAdapter implements HttpClientAdapter {
       );
 
       _isInitialized = true;
+      _scheduleIdleReleaseIfUnused();
       debugPrint('[WebViewAdapter] Initialized');
     } catch (e) {
       debugPrint('[WebViewAdapter] Init failed: $e');
@@ -190,82 +284,93 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     setRequestAdapterLogName(options, 'webview');
+    _inFlightRequests++;
+    _cancelIdleTimer();
 
-    if (!_isInitialized || _controller == null) {
-      await initialize();
-    }
-
-    if (_controller == null) {
-      throw DioException(
-        requestOptions: options,
-        error: 'WebView controller not available',
-        type: DioExceptionType.unknown,
-      );
-    }
-
-    final url = options.uri.toString();
-    final method = options.method.toUpperCase();
-    final requestId = (++_requestId).toString();
-    final requestUri = Uri.parse(url);
-    final baseUri = Uri.parse(AppConstants.baseUrl);
-    final shouldSyncAppCookies = _shouldSyncAppCookies(requestUri, baseUri);
-
-    if (shouldSyncAppCookies) {
-      final written = await RawSetCookieQueue.instance.flushToWebView();
-      final repaired = await _repairDuplicatedSessionCookiesIfNeeded(
-        requestUri,
-      );
-      if (written == 0 && !repaired) {
-        await _syncCookiesFromJar(requestUri);
+    try {
+      if (!_isInitialized || _controller == null) {
+        await initialize();
       }
-    }
 
-    // 非应用站点的备选路径：通过 CookieManager 写入 cookie
-    final cookieHeader = options.headers['Cookie']?.toString();
-    if (!shouldSyncAppCookies &&
-        cookieHeader != null &&
-        cookieHeader.isNotEmpty) {
-      await _syncCookiesViaCookieManager(url, cookieHeader);
-    }
+      if (_controller == null) {
+        throw DioException(
+          requestOptions: options,
+          error: 'WebView controller not available',
+          type: DioExceptionType.unknown,
+        );
+      }
 
-    // 构建 headers（移除 Cookie，由 WebView 自动处理）
-    final headersMap = _buildBrowserSafeHeaders(options.headers);
-    final fetchCacheMode = resolveFetchCacheMode(options);
-    if (fetchCacheMode != null) {
-      final currentFields = options.extra['_networkLogFields'];
-      if (currentFields is Map<String, dynamic>) {
-        currentFields['webViewCacheMode'] = fetchCacheMode;
-      } else {
-        final mergedFields = <String, dynamic>{};
-        if (currentFields is Map) {
-          currentFields.forEach((key, value) {
-            if (key is String) {
-              mergedFields[key] = value;
-            }
-          });
+      final url = options.uri.toString();
+      final method = options.method.toUpperCase();
+      final requestUri = Uri.parse(url);
+      final baseUri = Uri.parse(AppConstants.baseUrl);
+      final shouldSyncAppCookies = _shouldSyncAppCookies(requestUri, baseUri);
+
+      // 冷启动首次请求若与 initialize() 刚加载完成的同源页面一致，直接复用已加载 HTML，
+      // 省去一次完整首页网络往返与渲染开销。
+      final initialResponse = await _tryConsumeInitialLoadedPage(
+        options,
+        url: url,
+        method: method,
+        requestUri: requestUri,
+        shouldSyncAppCookies: shouldSyncAppCookies,
+      );
+      if (initialResponse != null) {
+        return initialResponse;
+      }
+
+      final requestId = (++_requestId).toString();
+
+      if (shouldSyncAppCookies) {
+        await _syncAppCookiesIfNeeded(requestUri);
+      }
+
+      // 非应用站点的备选路径：通过 CookieManager 写入 cookie
+      final cookieHeader = options.headers['Cookie']?.toString();
+      if (!shouldSyncAppCookies &&
+          cookieHeader != null &&
+          cookieHeader.isNotEmpty) {
+        await _syncCookiesViaCookieManager(url, cookieHeader);
+      }
+
+      // 构建 headers（移除 Cookie，由 WebView 自动处理）
+      final headersMap = _buildBrowserSafeHeaders(options.headers);
+      final fetchCacheMode = resolveFetchCacheMode(options);
+      if (fetchCacheMode != null) {
+        final currentFields = options.extra['_networkLogFields'];
+        if (currentFields is Map<String, dynamic>) {
+          currentFields['webViewCacheMode'] = fetchCacheMode;
+        } else {
+          final mergedFields = <String, dynamic>{};
+          if (currentFields is Map) {
+            currentFields.forEach((key, value) {
+              if (key is String) {
+                mergedFields[key] = value;
+              }
+            });
+          }
+          mergedFields['webViewCacheMode'] = fetchCacheMode;
+          options.extra['_networkLogFields'] = mergedFields;
         }
-        mergedFields['webViewCacheMode'] = fetchCacheMode;
-        options.extra['_networkLogFields'] = mergedFields;
       }
-    }
 
-    // 构建 body
-    final bodyPlan = await _buildRequestBodyPlan(
-      options,
-      requestStream,
-      method: method,
-      requestId: requestId,
-      requestUri: requestUri,
-    );
-    final bodyScript = bodyPlan.script;
+      // 构建 body
+      final bodyPlan = await _buildRequestBodyPlan(
+        options,
+        requestStream,
+        method: method,
+        requestId: requestId,
+        requestUri: requestUri,
+      );
+      final bodyScript = bodyPlan.script;
 
-    final completer = Completer<String>();
-    _pendingRequests[requestId] = completer;
+      final completer = Completer<String>();
+      _pendingRequests[requestId] = completer;
 
-    final isBinary = options.responseType == ResponseType.bytes;
+      final isBinary = options.responseType == ResponseType.bytes;
 
-    final script =
-        '''
+      final script =
+          '''
       (async function() {
         try {
           const fetchOptions = {
@@ -302,13 +407,14 @@ class WebViewHttpAdapter implements HttpClientAdapter {
 
           if ($isBinary) {
             const buffer = await response.arrayBuffer();
-            let binary = '';
             const bytes = new Uint8Array(buffer);
             const len = bytes.byteLength;
-            for (let i = 0; i < len; i++) {
-              binary += String.fromCharCode(bytes[i]);
+            const chunks = [];
+            const chunkSize = 8192;
+            for (let i = 0; i < len; i += chunkSize) {
+              chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize)));
             }
-            bodyData = window.btoa(binary);
+            bodyData = window.btoa(chunks.join(''));
             isBase64 = true;
           } else {
             bodyData = await response.text();
@@ -339,94 +445,294 @@ class WebViewHttpAdapter implements HttpClientAdapter {
       })();
     ''';
 
-    debugPrint(
-      '[WebViewAdapter] Fetching: $method $url (id: $requestId, binary: $isBinary)',
-    );
+      debugPrint(
+        '[WebViewAdapter] Fetching: $method $url (id: $requestId, binary: $isBinary)',
+      );
 
-    await _controller!.evaluateJavascript(source: script);
+      await _controller!.evaluateJavascript(source: script);
 
-    // 超时从 RequestOptions 读取，默认 30 秒
-    final timeout =
-        options.receiveTimeout ??
-        options.connectTimeout ??
-        const Duration(seconds: 30);
+      // 超时从 RequestOptions 读取，默认 30 秒
+      final timeout =
+          options.receiveTimeout ??
+          options.connectTimeout ??
+          const Duration(seconds: 30);
 
-    final resultStr = await completer.future.timeout(
-      timeout,
-      onTimeout: () {
-        _pendingRequests.remove(requestId);
+      final resultStr = await completer.future.timeout(
+        timeout,
+        onTimeout: () {
+          _pendingRequests.remove(requestId);
+          throw DioException(
+            requestOptions: options,
+            error: 'WebView request timeout',
+            type: DioExceptionType.receiveTimeout,
+          );
+        },
+      );
+
+      final responseData = jsonDecode(resultStr) as Map<String, dynamic>;
+
+      if (responseData['ok'] != true) {
         throw DioException(
           requestOptions: options,
-          error: 'WebView request timeout',
-          type: DioExceptionType.receiveTimeout,
+          error: responseData['error']?.toString() ?? 'Unknown error',
+          type: DioExceptionType.unknown,
         );
-      },
-    );
+      }
 
-    final responseData = jsonDecode(resultStr) as Map<String, dynamic>;
+      final statusCode = responseData['status'] as int? ?? 200;
+      final bodyContent = responseData['body'] as String? ?? '';
+      final isBase64 = responseData['isBase64'] as bool? ?? false;
 
-    if (responseData['ok'] != true) {
-      throw DioException(
-        requestOptions: options,
-        error: responseData['error']?.toString() ?? 'Unknown error',
-        type: DioExceptionType.unknown,
-      );
-    }
+      final responseHeaders = <String, List<String>>{};
 
-    final statusCode = responseData['status'] as int? ?? 200;
-    final bodyContent = responseData['body'] as String? ?? '';
-    final isBase64 = responseData['isBase64'] as bool? ?? false;
+      if (responseData['headers'] is Map) {
+        (responseData['headers'] as Map).forEach((key, value) {
+          responseHeaders[key.toString()] = [value.toString()];
+        });
+      }
 
-    final responseHeaders = <String, List<String>>{};
+      _throwIfSessionExpired(options);
 
-    if (responseData['headers'] is Map) {
-      (responseData['headers'] as Map).forEach((key, value) {
-        responseHeaders[key.toString()] = [value.toString()];
-      });
-    }
+      // 响应后 Cookie 回写移出关键返回路径：异步合并执行，不再阻塞首屏渲染。
+      if (shouldSyncAppCookies) {
+        _scheduleBackgroundCriticalCookieSync(
+          url,
+          force: method != 'GET' && method != 'HEAD',
+          requestGeneration: options.extra['_sessionGeneration'] as int?,
+        );
+      }
 
-    _throwIfSessionExpired(options);
+      debugPrint('[WebViewAdapter] Response: $statusCode (binary: $isBase64)');
 
-    if (shouldSyncAppCookies) {
-      await _syncCriticalCookiesBackToJar(
-        url,
-        force: method != 'GET' && method != 'HEAD',
-        requestGeneration: options.extra['_sessionGeneration'] as int?,
-      );
-    }
-
-    _throwIfSessionExpired(options);
-
-    debugPrint('[WebViewAdapter] Response: $statusCode (binary: $isBase64)');
-
-    if (isBase64) {
-      final bytes = base64Decode(bodyContent);
-      return ResponseBody.fromBytes(
-        bytes,
-        statusCode,
-        headers: responseHeaders,
-      );
-    } else {
-      return ResponseBody.fromString(
-        bodyContent,
-        statusCode,
-        headers: responseHeaders,
-      );
+      if (isBase64) {
+        final bytes = base64Decode(bodyContent);
+        return ResponseBody.fromBytes(
+          bytes,
+          statusCode,
+          headers: responseHeaders,
+        );
+      } else {
+        return ResponseBody.fromString(
+          bodyContent,
+          statusCode,
+          headers: responseHeaders,
+        );
+      }
+    } finally {
+      _inFlightRequests = (_inFlightRequests - 1).clamp(0, 1 << 30);
+      _scheduleIdleReleaseIfUnused();
     }
   }
 
-  @override
-  void close({bool force = false}) {
+  Future<ResponseBody?> _tryConsumeInitialLoadedPage(
+    RequestOptions options, {
+    required String url,
+    required String method,
+    required Uri requestUri,
+    required bool shouldSyncAppCookies,
+  }) async {
+    if (!_initialPageAvailable ||
+        _initialPageUri == null ||
+        _initialPageLoadedAt == null) {
+      return null;
+    }
+    if (method != 'GET' || options.responseType == ResponseType.bytes) {
+      return null;
+    }
+    if (options.extra['skipInitialPageReuse'] == true) {
+      return null;
+    }
+    final requestedCacheMode = options.extra[fetchCacheModeExtraKey]
+        ?.toString()
+        .trim()
+        .toLowerCase();
+    if (requestedCacheMode == 'reload') {
+      return null;
+    }
+    if (DateTime.now().difference(_initialPageLoadedAt!) >
+        _initialPageReuseTtl) {
+      _initialPageAvailable = false;
+      return null;
+    }
+    if (!canReuseInitialPageUri(requestUri, _initialPageUri!)) {
+      return null;
+    }
+
+    // 仅允许消费一次，防止并发请求重复读取
+    _initialPageAvailable = false;
+
+    final controller = _controller;
+    if (controller == null) return null;
+
+    try {
+      final rawHtml = await controller.evaluateJavascript(
+        source:
+            'document.documentElement ? document.documentElement.outerHTML : ""',
+      );
+      final html = rawHtml is String ? rawHtml : null;
+      if (html == null || !isReusableInitialHtml(html)) {
+        return null;
+      }
+
+      _throwIfSessionExpired(options);
+
+      if (shouldSyncAppCookies) {
+        _scheduleBackgroundCriticalCookieSync(
+          url,
+          force: false,
+          requestGeneration: options.extra['_sessionGeneration'] as int?,
+        );
+      }
+
+      debugPrint('[WebViewAdapter] Reused initial loaded page HTML for $url');
+      return ResponseBody.fromString(
+        '<!DOCTYPE html>\n$html',
+        200,
+        headers: const {
+          'content-type': ['text/html; charset=utf-8'],
+        },
+      );
+    } catch (e) {
+      debugPrint('[WebViewAdapter] Failed to reuse initial page HTML: $e');
+      return null;
+    }
+  }
+
+  Future<void> _syncAppCookiesIfNeeded(
+    Uri requestUri, {
+    bool force = false,
+  }) async {
+    final queue = RawSetCookieQueue.instance;
+    final jar = CookieJarService();
+    if (!jar.isInitialized) {
+      await jar.initialize();
+    }
+
+    final canonicalCookies = await jar.loadCanonicalCookiesForRequest(
+      requestUri,
+    );
+    final cookieHash = computeCookieFingerprint(canonicalCookies);
+    final queueGeneration = queue.mutationGeneration;
+    final authGeneration = AuthSession().generation;
+    final hasPendingQueue = queue.hasPendingEntries;
+
+    if (!force &&
+        _hasCompletedInitialCookieSync &&
+        !hasPendingQueue &&
+        queueGeneration == _lastSyncedQueueGeneration &&
+        authGeneration == _lastSyncedAuthGeneration &&
+        cookieHash == _lastSyncedCookieHash) {
+      return;
+    }
+
+    final written = await queue.flushToWebView(
+      allowJarFallback: !hasPendingQueue,
+    );
+    final repaired = await _repairDuplicatedSessionCookiesIfNeeded(
+      requestUri,
+      force: force || hasPendingQueue || !_hasCompletedInitialCookieSync,
+    );
+    if (written == 0 && !repaired) {
+      await _syncCookiesFromJar(
+        requestUri,
+        preloadedCookies: canonicalCookies,
+      );
+    }
+
+    _lastSyncedCookieHash = cookieHash;
+    _lastSyncedQueueGeneration = queue.mutationGeneration;
+    _lastSyncedAuthGeneration = authGeneration;
+    _hasCompletedInitialCookieSync = true;
+  }
+
+  void _cancelIdleTimer() {
+    _idleTimer?.cancel();
+    _idleTimer = null;
+  }
+
+  void _scheduleIdleReleaseIfUnused() {
+    if (!_isInitialized ||
+        _inFlightRequests > 0 ||
+        _pendingRequests.isNotEmpty ||
+        idleTimeout <= Duration.zero) {
+      return;
+    }
+    _idleTimer?.cancel();
+    _idleTimer = Timer(idleTimeout, _handleIdleTimeout);
+  }
+
+  void _handleIdleTimeout() {
+    _idleTimer = null;
+    if (!_isInitialized ||
+        _inFlightRequests > 0 ||
+        _pendingRequests.isNotEmpty) {
+      return;
+    }
+
+    final activeSync = _activeCriticalCookieSync;
+    if (activeSync != null) {
+      unawaited(
+        activeSync.whenComplete(() {
+          if (_isInitialized &&
+              _inFlightRequests == 0 &&
+              _pendingRequests.isEmpty &&
+              _activeCriticalCookieSync == null) {
+            _releaseIdleWebView();
+          }
+        }),
+      );
+      return;
+    }
+
+    _releaseIdleWebView();
+  }
+
+  void _releaseIdleWebView() {
+    debugPrint(
+      '[WebViewAdapter] Releasing idle WebView after ${idleTimeout.inSeconds}s',
+    );
     _headlessWebView?.dispose();
     _headlessWebView = null;
     _controller = null;
     _isInitialized = false;
+    _initCompleter = null;
+    _initialPageAvailable = false;
+    _initialPageUri = null;
+    _initialPageLoadedAt = null;
+    _lastSyncedCookieHash = null;
+    _lastSyncedQueueGeneration = -1;
+    _lastSyncedAuthGeneration = -1;
+    _hasCompletedInitialCookieSync = false;
+    _lastCriticalCookieSyncAt = null;
+    _lastSessionCookieRepairAt = null;
+    _pendingCriticalCookieSyncUrl = null;
+    _pendingCriticalCookieSyncGeneration = null;
+    _pendingCriticalCookieSyncForce = false;
+  }
+
+  @override
+  void close({bool force = false}) {
+    _cancelIdleTimer();
+    _headlessWebView?.dispose();
+    _headlessWebView = null;
+    _controller = null;
+    _isInitialized = false;
+    _initialPageAvailable = false;
+    _initialPageUri = null;
+    _initialPageLoadedAt = null;
+    _lastSyncedCookieHash = null;
+    _lastSyncedQueueGeneration = -1;
+    _lastSyncedAuthGeneration = -1;
+    _hasCompletedInitialCookieSync = false;
     if (_initCompleter != null && !_initCompleter!.isCompleted) {
       _initCompleter!.completeError(StateError('WebView adapter closed'));
     }
     _initCompleter = null;
     _activeCriticalCookieSync = null;
     _lastCriticalCookieSyncAt = null;
+    _pendingCriticalCookieSyncUrl = null;
+    _pendingCriticalCookieSyncGeneration = null;
+    _pendingCriticalCookieSyncForce = false;
     _activeSessionCookieRepair = null;
     _lastSessionCookieRepairAt = null;
     for (final completer in _pendingRequests.values) {
@@ -894,13 +1200,20 @@ class WebViewHttpAdapter implements HttpClientAdapter {
         : CookieManager.instance();
   }
 
-  Future<void> _syncCookiesFromJar(Uri requestUri) async {
-    final jar = CookieJarService();
-    if (!jar.isInitialized) {
-      await jar.initialize();
+  Future<void> _syncCookiesFromJar(
+    Uri requestUri, {
+    List<CanonicalCookie>? preloadedCookies,
+  }) async {
+    final List<CanonicalCookie> cookies;
+    if (preloadedCookies != null) {
+      cookies = preloadedCookies;
+    } else {
+      final jar = CookieJarService();
+      if (!jar.isInitialized) {
+        await jar.initialize();
+      }
+      cookies = await jar.loadCanonicalCookiesForRequest(requestUri);
     }
-
-    final cookies = await jar.loadCanonicalCookiesForRequest(requestUri);
     if (cookies.isEmpty) return;
 
     final cookieManager = _resolveCookieManager();
@@ -1014,15 +1327,19 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     });
   }
 
-  Future<bool> _repairDuplicatedSessionCookiesIfNeeded(Uri requestUri) async {
+  Future<bool> _repairDuplicatedSessionCookiesIfNeeded(
+    Uri requestUri, {
+    bool force = false,
+  }) async {
     final active = _activeSessionCookieRepair;
     if (active != null) {
       return active;
     }
 
     final lastRepairAt = _lastSessionCookieRepairAt;
-    if (lastRepairAt != null &&
-        DateTime.now().difference(lastRepairAt) < const Duration(seconds: 2)) {
+    if (!force &&
+        lastRepairAt != null &&
+        DateTime.now().difference(lastRepairAt) < _duplicateRepairThrottle) {
       return false;
     }
 
@@ -1268,11 +1585,12 @@ class WebViewHttpAdapter implements HttpClientAdapter {
     }
   }
 
-  Future<void> _syncCriticalCookiesBackToJar(
+  /// 非阻塞异步合并回写关键 Cookie，避免把 MethodChannel 与磁盘落盘叠加到接口响应延迟。
+  void _scheduleBackgroundCriticalCookieSync(
     String currentUrl, {
     bool force = false,
     int? requestGeneration,
-  }) async {
+  }) {
     final controller = _controller;
     if (controller == null) return;
 
@@ -1280,34 +1598,53 @@ class WebViewHttpAdapter implements HttpClientAdapter {
       final lastSyncAt = _lastCriticalCookieSyncAt;
       if (lastSyncAt != null &&
           DateTime.now().difference(lastSyncAt) <
-              const Duration(milliseconds: 800)) {
-        final active = _activeCriticalCookieSync;
-        if (active != null) {
-          await active;
-        }
+              _backgroundCookieSyncThrottle) {
         return;
       }
     }
 
-    final active = _activeCriticalCookieSync;
-    if (active != null) {
-      await active;
+    if (_activeCriticalCookieSync != null) {
+      if (force) {
+        _pendingCriticalCookieSyncUrl = currentUrl;
+        _pendingCriticalCookieSyncGeneration = requestGeneration;
+        _pendingCriticalCookieSyncForce = true;
+      }
       return;
     }
 
-    final future = BoundarySyncService.instance.syncFromWebView(
-      currentUrl: currentUrl,
-      controller: controller,
-      cookieNames: CookieJarService.criticalCookieNames,
-      requestGeneration: requestGeneration,
-    );
+    final future = BoundarySyncService.instance
+        .syncFromWebView(
+          currentUrl: currentUrl,
+          controller: controller,
+          cookieNames: CookieJarService.criticalCookieNames,
+          requestGeneration: requestGeneration,
+        )
+        .catchError((Object error) {
+          debugPrint('[WebViewAdapter] Background cookie sync failed: $error');
+        });
 
-    _activeCriticalCookieSync = future.whenComplete(() {
+    late final Future<void> tracked;
+    tracked = future.whenComplete(() {
       _lastCriticalCookieSyncAt = DateTime.now();
-      _activeCriticalCookieSync = null;
+      if (identical(_activeCriticalCookieSync, tracked)) {
+        _activeCriticalCookieSync = null;
+      }
+      final pendingUrl = _pendingCriticalCookieSyncUrl;
+      if (pendingUrl != null && _controller != null) {
+        final pendingGen = _pendingCriticalCookieSyncGeneration;
+        final pendingForce = _pendingCriticalCookieSyncForce;
+        _pendingCriticalCookieSyncUrl = null;
+        _pendingCriticalCookieSyncGeneration = null;
+        _pendingCriticalCookieSyncForce = false;
+        _scheduleBackgroundCriticalCookieSync(
+          pendingUrl,
+          force: pendingForce,
+          requestGeneration: pendingGen,
+        );
+      }
     });
-
-    await _activeCriticalCookieSync!;
+    _activeCriticalCookieSync = tracked;
+    unawaited(tracked);
   }
 }
 

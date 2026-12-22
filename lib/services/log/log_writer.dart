@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/widgets.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -11,6 +13,7 @@ import '../../utils/share_utils.dart';
 /// 额外提供：
 /// - 进程级 [sessionId] 标记，支持按「本次启动 / 全部保留历史」导出
 /// - 敏感键与 URL 查询参数脱敏，避免导出的日志泄露 token / cookie / password
+/// - 异步批量缓冲落盘（约每 2 秒 / 达到缓冲阈值 / error / 显式 flush / App 退后台）
 class LogWriter {
   LogWriter._();
 
@@ -42,14 +45,6 @@ class LogWriter {
     'proxy-authorization',
   };
 
-  /// 初始化应用版本号（应用启动时调用一次）。
-  static Future<void> init() async {
-    try {
-      final pkg = await PackageInfo.fromPlatform();
-      _appVersion = '${pkg.version}+${pkg.buildNumber}';
-    } catch (_) {}
-  }
-
   /// 最大文件大小 2MB。
   static const int _maxFileSize = 2 * 1024 * 1024;
 
@@ -59,10 +54,55 @@ class LogWriter {
   /// 旧日志文件名（用于一次性迁移）。
   static const String _oldFileName = 'app_error.jsonl';
 
-  /// 用 Future 链串行化写入，避免并发冲突。
+  /// 批量刷盘默认间隔与缓冲阈值。
+  static const Duration defaultFlushInterval = Duration(seconds: 2);
+  static const int flushThresholdCount = 20;
+  static const int flushThresholdBytes = 16 * 1024;
+
+  @visibleForTesting
+  static Duration flushInterval = defaultFlushInterval;
+
+  @visibleForTesting
+  static Future<File> Function()? logFileProviderForTesting;
+
+  static File? _cachedLogFile;
+  static Future<File>? _resolvingLogFile;
+  static _LogWriterLifecycleObserver? _lifecycleObserver;
+
+  /// 初始化应用版本号并注册应用生命周期监听（应用启动时调用一次）。
+  static Future<void> init() async {
+    _attachLifecycleObserver();
+    try {
+      final pkg = await PackageInfo.fromPlatform();
+      _appVersion = '${pkg.version}+${pkg.buildNumber}';
+    } catch (_) {}
+  }
+
+  static void _attachLifecycleObserver() {
+    if (_lifecycleObserver != null) return;
+    try {
+      final observer = _LogWriterLifecycleObserver();
+      WidgetsBinding.instance.addObserver(observer);
+      _lifecycleObserver = observer;
+    } catch (_) {
+      // 纯 Dart / 未初始化 WidgetsBinding 的测试环境静默忽略
+    }
+  }
+
+  /// 用 Future 链串行化异步写入，避免并发冲突。
   Future<void> _writeChain = Future.value();
+  final List<String> _buffer = [];
+  int _bufferedBytes = 0;
+  Timer? _flushTimer;
+  int? _knownFileSize;
+
+  /// 当前内存中尚未刷盘的日志条数。
+  @visibleForTesting
+  int get pendingEntryCount => _buffer.length;
 
   /// 写入一条日志条目，自动注入 appVersion、sessionId 并脱敏敏感字段。
+  ///
+  /// 普通日志进入内存缓冲队列批量异步落盘；error/fatal 或达到阈值时立即刷盘。
   void write(Map<String, dynamic> entry) {
     final sanitized = redactEntry(entry);
     if (_appVersion != null) {
@@ -70,7 +110,42 @@ class LogWriter {
     }
     sanitized['sessionId'] ??= sessionId;
     final line = '${jsonEncode(sanitized)}\n';
-    _writeChain = _writeChain.then((_) => _writeLine(line));
+
+    _buffer.add(line);
+    _bufferedBytes += line.length;
+
+    final level = sanitized['level']?.toString().toLowerCase();
+    final isUrgent = level == 'error' || level == 'fatal';
+
+    if (isUrgent ||
+        _buffer.length >= flushThresholdCount ||
+        _bufferedBytes >= flushThresholdBytes) {
+      unawaited(flush(syncToDisk: isUrgent));
+    } else {
+      _flushTimer ??= Timer(flushInterval, () {
+        _flushTimer = null;
+        unawaited(flush());
+      });
+    }
+  }
+
+  /// 将内存缓冲区中的所有日志条目批量异步写入磁盘。
+  Future<void> flush({bool syncToDisk = false}) {
+    _flushTimer?.cancel();
+    _flushTimer = null;
+
+    if (_buffer.isEmpty) {
+      return _writeChain;
+    }
+
+    final batch = _buffer.join();
+    _buffer.clear();
+    _bufferedBytes = 0;
+
+    _writeChain = _writeChain.then(
+      (_) => _writeBatch(batch, syncToDisk: syncToDisk),
+    );
+    return _writeChain;
   }
 
   /// 递归脱敏敏感键与 URL 查询参数。
@@ -115,6 +190,7 @@ class LogWriter {
     required bool fullHistory,
     String headerContent = '',
   }) async {
+    await instance.flush(syncToDisk: true);
     final file = await getLogFile();
     final buf = StringBuffer();
     if (headerContent.isNotEmpty) {
@@ -157,51 +233,125 @@ class LogWriter {
     return outFile.path;
   }
 
-  /// 写入一行日志到文件。
-  Future<void> _writeLine(String line) async {
+  /// 批量写入日志到文件（全异步，无主线程同步文件系统调用）。
+  Future<void> _writeBatch(String batch, {required bool syncToDisk}) async {
     try {
       final file = await getLogFile();
-      await _truncateIfNeeded(file);
-      await file.writeAsString(line, mode: FileMode.append, flush: true);
+      final batchBytes = utf8.encode(batch).length;
+      await _truncateIfNeeded(file, incomingBytes: batchBytes);
+      await file.writeAsString(batch, mode: FileMode.append, flush: syncToDisk);
+      _knownFileSize = (_knownFileSize ?? 0) + batchBytes;
     } catch (_) {
       // 写入失败时静默忽略，避免日志写入导致应用崩溃
     }
   }
 
   /// 超过 2MB 时截断保留后半部分。
-  Future<void> _truncateIfNeeded(File file) async {
-    if (!file.existsSync()) return;
-    final size = await file.length();
-    if (size < _maxFileSize) return;
+  Future<void> _truncateIfNeeded(File file, {int incomingBytes = 0}) async {
+    var size = _knownFileSize;
+    if (size == null) {
+      if (!await file.exists()) {
+        _knownFileSize = 0;
+        return;
+      }
+      size = await file.length();
+      _knownFileSize = size;
+    }
+    if (size + incomingBytes < _maxFileSize) return;
+    if (!await file.exists()) {
+      _knownFileSize = 0;
+      return;
+    }
+
+    final actualSize = await file.length();
+    if (actualSize < _maxFileSize) {
+      _knownFileSize = actualSize;
+      return;
+    }
 
     final content = await file.readAsString();
     final lines = content.split('\n');
     final halfIndex = lines.length ~/ 2;
     final retained = lines.sublist(halfIndex).join('\n');
     await file.writeAsString(retained);
+    _knownFileSize = utf8.encode(retained).length;
   }
 
-  /// 获取日志文件，包含旧文件迁移逻辑。
-  static Future<File> getLogFile() async {
+  /// 获取日志文件（含缓存与一次性旧文件异步迁移逻辑）。
+  static Future<File> getLogFile() {
+    final override = logFileProviderForTesting;
+    if (override != null) {
+      return override();
+    }
+    final cached = _cachedLogFile;
+    if (cached != null) {
+      return Future.value(cached);
+    }
+    final pending = _resolvingLogFile;
+    if (pending != null) {
+      return pending;
+    }
+    final future = _resolveLogFile().then((file) {
+      _cachedLogFile = file;
+      return file;
+    }).whenComplete(() {
+      _resolvingLogFile = null;
+    });
+    _resolvingLogFile = future;
+    return future;
+  }
+
+  static Future<File> _resolveLogFile() async {
     final dir = await getApplicationDocumentsDirectory();
     final logDir = Directory('${dir.path}/logs');
-    if (!logDir.existsSync()) {
+    if (!await logDir.exists()) {
       await logDir.create(recursive: true);
     }
 
     final newFile = File('${logDir.path}/$_fileName');
     final oldFile = File('${logDir.path}/$_oldFileName');
 
-    if (oldFile.existsSync() && !newFile.existsSync()) {
-      await oldFile.rename(newFile.path);
-    } else if (oldFile.existsSync() && newFile.existsSync()) {
-      final oldContent = await oldFile.readAsString();
-      if (oldContent.trim().isNotEmpty) {
-        await newFile.writeAsString(oldContent, mode: FileMode.append);
+    final oldExists = await oldFile.exists();
+    if (oldExists) {
+      final newExists = await newFile.exists();
+      if (!newExists) {
+        await oldFile.rename(newFile.path);
+      } else {
+        final oldContent = await oldFile.readAsString();
+        if (oldContent.trim().isNotEmpty) {
+          await newFile.writeAsString(oldContent, mode: FileMode.append);
+        }
+        await oldFile.delete();
       }
-      await oldFile.delete();
     }
 
     return newFile;
+  }
+
+  /// 仅供测试重置缓存与缓冲区状态。
+  @visibleForTesting
+  static Future<void> resetForTesting() async {
+    instance._flushTimer?.cancel();
+    instance._flushTimer = null;
+    instance._buffer.clear();
+    instance._bufferedBytes = 0;
+    await instance._writeChain;
+    instance._knownFileSize = null;
+    _cachedLogFile = null;
+    _resolvingLogFile = null;
+    flushInterval = defaultFlushInterval;
+    logFileProviderForTesting = null;
+  }
+}
+
+class _LogWriterLifecycleObserver with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      unawaited(LogWriter.instance.flush(syncToDisk: true));
+    }
   }
 }

@@ -91,13 +91,23 @@ mixin _TopicsMixin on _NodeSeekClientBase {
     String? filter,
     String? usernameFilters,
     bool filterTopLevelReplies = false,
+    bool forceRefresh = false,
   }) async {
     final page = postNumber == null
         ? null
         : _nodeSeekTopics.pageForPostNumber(id, postNumber);
-    final detail = await _nodeSeekTopics.getTopicDetail(id, page: page);
+    final detail = await _nodeSeekTopics.getTopicDetail(
+      id,
+      page: page,
+      forceRefresh: forceRefresh,
+    );
     if (detail != null) return detail;
     throw Exception('NodeSeek topic not found: $id');
+  }
+
+  /// 失效指定话题的详情缓存
+  void invalidateTopicCache(int topicId) {
+    _nodeSeekTopics.invalidateTopicCache(topicId);
   }
 
   /// 通过 slug 获取话题详情（返回真实的 topic ID）
@@ -218,9 +228,8 @@ mixin _TopicsMixin on _NodeSeekClientBase {
     return null;
   }
 
-  /// 获取话题主贴的 HTML 内容（轻量请求，只解析第一楼）
-  Future<String?> getTopicFirstPostCooked(int topicId) async {
-    final detail = await _nodeSeekTopics.getTopicDetail(topicId);
-    return detail?.postStream.posts.firstOrNull?.cooked;
+  /// 获取话题主贴的 HTML 内容（轻量请求，仅拉取第 1 页并写入共享详情缓存）
+  Future<String?> getTopicFirstPostCooked(int topicId) {
+    return _nodeSeekTopics.getTopicFirstPostCooked(topicId);
   }
 }

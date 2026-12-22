@@ -54,10 +54,30 @@ mixin _AuthMixin on _NodeSeekClientBase {
   // 或 token rotation 窗口导致的误判。
   static const Duration _strikeWindow = Duration(seconds: 45);
   static const Duration _inconclusiveCooldown = Duration(seconds: 30);
+  static const Duration _sessionSnapshotCacheTtl = Duration(milliseconds: 500);
+  static final Uri _baseAuthUri = Uri.parse(AppConstants.baseUrl);
+  static final RegExp _sentSessionCookieRegex = RegExp(
+    r'(?:^|;\s*)session=([^;]*)',
+  );
+  static final RegExp _sentLegacyTCookieRegex = RegExp(
+    r'(?:^|;\s*)_t=([^;]*)',
+  );
+  static final RegExp _setCookieSplitRegex = RegExp('(?<=)(,)(?=[^;]+?=)');
+
   int _authStrikeCount = 0;
   DateTime? _lastStrikeAt;
   DateTime? _lastInconclusiveAt;
   Future<bool?>? _activeProbe;
+
+  SessionSnapshot? _cachedSessionSnapshot;
+  DateTime? _cachedSessionSnapshotAt;
+  int _cachedSessionAuthGeneration = -1;
+
+  void _invalidateSessionSnapshotCache() {
+    _cachedSessionSnapshot = null;
+    _cachedSessionSnapshotAt = null;
+    _cachedSessionAuthGeneration = -1;
+  }
 
   void _resetStrikes() {
     _authStrikeCount = 0;
@@ -124,12 +144,13 @@ mixin _AuthMixin on _NodeSeekClientBase {
     final threshold = isStrong ? 1 : 2;
 
     // 记录诊断日志
-    final jarTToken = await _cookieJar.getTToken();
+    final jarSnapshot = await _readSessionCookieState(forceRefresh: true);
+    final jarTToken = jarSnapshot.tToken;
     final sentCookieHeader = requestOptions.headers['cookie']?.toString() ?? '';
     // 优先匹配 NodeSeek 的 session cookie，兼容旧 _t
     final sentTMatch =
-        RegExp(r'(?:^|;\s*)session=([^;]*)').firstMatch(sentCookieHeader) ??
-        RegExp(r'(?:^|;\s*)_t=([^;]*)').firstMatch(sentCookieHeader);
+        _sentSessionCookieRegex.firstMatch(sentCookieHeader) ??
+        _sentLegacyTCookieRegex.firstMatch(sentCookieHeader);
 
     LogWriter.instance.write({
       'timestamp': now.toIso8601String(),
@@ -436,12 +457,14 @@ mixin _AuthMixin on _NodeSeekClientBase {
           }
 
           options.extra['_sessionCookieFingerprint'] = sessionState.fingerprint;
+          options.extra['_sessionSnapshot'] = sessionState;
 
           debugPrint('[DIO] ${options.method} ${options.uri}');
           handler.next(options);
         },
         onResponse: (response, handler) async {
           _captureAuthTokensFromResponse(response);
+          _invalidateTopicCacheForMutation(response);
           final sessionState = await _syncSessionStateFromResponse(
             response.requestOptions,
             response: response,
@@ -570,14 +593,94 @@ mixin _AuthMixin on _NodeSeekClientBase {
     );
   }
 
-  Future<SessionSnapshot> _readSessionCookieState() async {
-    final tToken = await _cookieJar.getTToken();
-    final forumSession = await _cookieJar.getCookieValue('_forum_session');
+  Future<SessionSnapshot> _readSessionCookieState({
+    bool forceRefresh = false,
+  }) async {
+    final now = DateTime.now();
+    final currentAuthGen = AuthSession().generation;
+    if (!forceRefresh &&
+        _cachedSessionSnapshot != null &&
+        _cachedSessionSnapshotAt != null &&
+        _cachedSessionAuthGeneration == currentAuthGen &&
+        now.difference(_cachedSessionSnapshotAt!) < _sessionSnapshotCacheTtl) {
+      return _cachedSessionSnapshot!;
+    }
 
-    return SessionSnapshot.fromValues(
-      tToken: tToken,
-      forumSession: forumSession,
-    );
+    final snapshot = await _loadSessionSnapshotSinglePass();
+    _cachedSessionSnapshot = snapshot;
+    _cachedSessionSnapshotAt = now;
+    _cachedSessionAuthGeneration = currentAuthGen;
+    return snapshot;
+  }
+
+  /// 单次 loadForRequest 遍历提取 session / _t / _forum_session，
+  /// 避免每次请求触发 2–3 次重复全量 CookieJar 扫描。
+  Future<SessionSnapshot> _loadSessionSnapshotSinglePass() async {
+    try {
+      if (!_cookieJar.isInitialized) {
+        await _cookieJar.initialize();
+      }
+      final cookies = await _cookieJar.cookieJar.loadForRequest(_baseAuthUri);
+      String? sessionValue;
+      String? legacyTValue;
+      String? forumSession;
+
+      for (final cookie in cookies) {
+        final name = cookie.name;
+        if (name == 'session') {
+          if (sessionValue == null) {
+            final decoded = CookieValueCodec.decode(cookie.value);
+            if (decoded.isNotEmpty) sessionValue = decoded;
+          }
+        } else if (name == '_t') {
+          if (legacyTValue == null) {
+            final decoded = CookieValueCodec.decode(cookie.value);
+            if (decoded.isNotEmpty) legacyTValue = decoded;
+          }
+        } else if (name == '_forum_session') {
+          if (forumSession == null) {
+            final decoded = CookieValueCodec.decode(cookie.value);
+            if (decoded.isNotEmpty) forumSession = decoded;
+          }
+        }
+      }
+
+      return SessionSnapshot.fromValues(
+        tToken: sessionValue ?? legacyTValue,
+        forumSession: forumSession,
+      );
+    } catch (e) {
+      debugPrint('[Auth] Failed to read session cookies: $e');
+      return const SessionSnapshot();
+    }
+  }
+
+  void _invalidateTopicCacheForMutation(Response response) {
+    final options = response.requestOptions;
+    if (options.method.toUpperCase() != 'POST') return;
+    final status = response.statusCode ?? 0;
+    if (status < 200 || status >= 300) return;
+
+    final path = options.uri.path;
+    final body = options.data;
+    final topicService = NodeSeekService(_dio);
+    if (path == '/api/content/new-comment' ||
+        path == '/api/content/edit-discussion' ||
+        path == '/api/content/delete-discussion' ||
+        path == '/api/statistics/collection') {
+      final postId = body is Map ? _asInt(body['postId']) : null;
+      if (postId != null && postId > 0) {
+        topicService.invalidateTopicCache(postId);
+      }
+    } else if (path == '/api/content/edit-comment' ||
+        path == '/api/content/delete-comment') {
+      final commentId = body is Map ? _asInt(body['commentId']) : null;
+      if (commentId != null && commentId > 0) {
+        topicService.invalidateTopicCacheByCommentId(commentId);
+      } else {
+        topicService.clearTopicCache();
+      }
+    }
   }
 
   Future<SessionSnapshot> _syncSessionStateFromResponse(
@@ -585,7 +688,10 @@ mixin _AuthMixin on _NodeSeekClientBase {
     Response? response,
     required String phase,
   }) async {
-    final sessionState = await _readSessionStateAfterResponse(response);
+    final sessionState = await _readSessionStateAfterResponse(
+      requestOptions,
+      response,
+    );
     final beforeFingerprint =
         requestOptions.extra['_sessionCookieFingerprint'] as String?;
     final afterFingerprint = sessionState.fingerprint;
@@ -602,6 +708,7 @@ mixin _AuthMixin on _NodeSeekClientBase {
     }
 
     requestOptions.extra['_sessionCookieFingerprint'] = afterFingerprint;
+    requestOptions.extra['_sessionSnapshot'] = sessionState;
 
     LogWriter.instance.write({
       'timestamp': DateTime.now().toIso8601String(),
@@ -625,64 +732,99 @@ mixin _AuthMixin on _NodeSeekClientBase {
   }
 
   Future<SessionSnapshot> _readSessionStateAfterResponse(
+    RequestOptions requestOptions,
     Response? response,
   ) async {
-    final tTokenFromResponse = _extractTTokenFromSetCookie(response);
-    if (tTokenFromResponse != null || _hasExplicitTDeletion(response)) {
-      final forumSession = await _cookieJar.getCookieValue('_forum_session');
-      return SessionSnapshot.fromValues(
-        tToken: tTokenFromResponse,
-        forumSession: forumSession,
-      );
+    final headers = _flattenSetCookieHeaders(response);
+    final beforeSnapshot = requestOptions.extra['_sessionSnapshot'];
+    final currentAuthGen = AuthSession().generation;
+
+    if (headers.isEmpty) {
+      // 无 Set-Cookie 响应：优先复用本轮已缓存的同代会话快照，避免每次响应重复扫 CookieJar
+      if (_cachedSessionSnapshot != null &&
+          _cachedSessionAuthGeneration == currentAuthGen) {
+        return _cachedSessionSnapshot!;
+      }
+      if (beforeSnapshot is SessionSnapshot) {
+        return beforeSnapshot;
+      }
+      return _readSessionCookieState();
     }
 
-    return _readSessionCookieState();
-  }
-
-  String? _extractTTokenFromSetCookie(Response? response) {
-    final headers = _flattenSetCookieHeaders(response);
-    String? token;
+    var hasSessionCookieUpdate = false;
+    var hasExplicitTDeletion = false;
+    String? tTokenFromResponse;
+    var hasForumSessionUpdate = false;
+    String? forumSessionFromResponse;
 
     for (final header in headers) {
       final lower = header.toLowerCase();
-      // NodeSeek 主 session cookie 优先，旧 _t 兼容
-      String? prefix;
       if (lower.startsWith('session=')) {
-        prefix = 'session=';
+        hasSessionCookieUpdate = true;
+        final value = header.substring('session='.length).split(';').first;
+        if (value.isEmpty || value == 'del') {
+          tTokenFromResponse = null;
+          hasExplicitTDeletion = true;
+        } else {
+          tTokenFromResponse = value;
+          hasExplicitTDeletion = false;
+        }
       } else if (lower.startsWith('_t=')) {
-        prefix = '_t=';
+        hasSessionCookieUpdate = true;
+        final value = header.substring('_t='.length).split(';').first;
+        if (value.isEmpty || value == 'del') {
+          tTokenFromResponse = null;
+          hasExplicitTDeletion = true;
+        } else {
+          tTokenFromResponse = value;
+          hasExplicitTDeletion = false;
+        }
+      } else if (lower.startsWith('_forum_session=')) {
+        hasForumSessionUpdate = true;
+        final value = header
+            .substring('_forum_session='.length)
+            .split(';')
+            .first;
+        forumSessionFromResponse = (value.isEmpty || value == 'del')
+            ? null
+            : value;
       }
-      if (prefix == null) continue;
+    }
 
-      final value = header.substring(prefix.length).split(';').first;
-      if (value.isEmpty || value == 'del') {
-        token = null;
+    if (!hasSessionCookieUpdate && !hasForumSessionUpdate) {
+      if (_cachedSessionSnapshot != null &&
+          _cachedSessionAuthGeneration == currentAuthGen) {
+        return _cachedSessionSnapshot!;
+      }
+      if (beforeSnapshot is SessionSnapshot) {
+        return beforeSnapshot;
+      }
+      return _readSessionCookieState();
+    }
+
+    _invalidateSessionSnapshotCache();
+
+    if (tTokenFromResponse != null || hasExplicitTDeletion) {
+      final String? resolvedForumSession;
+      if (hasForumSessionUpdate) {
+        resolvedForumSession = forumSessionFromResponse;
+      } else if (beforeSnapshot is SessionSnapshot) {
+        resolvedForumSession = beforeSnapshot.forumSession;
       } else {
-        token = value;
+        resolvedForumSession = (await _loadSessionSnapshotSinglePass())
+            .forumSession;
       }
+      final updated = SessionSnapshot.fromValues(
+        tToken: tTokenFromResponse,
+        forumSession: resolvedForumSession,
+      );
+      _cachedSessionSnapshot = updated;
+      _cachedSessionSnapshotAt = DateTime.now();
+      _cachedSessionAuthGeneration = currentAuthGen;
+      return updated;
     }
 
-    return token;
-  }
-
-  bool _hasExplicitTDeletion(Response? response) {
-    final headers = _flattenSetCookieHeaders(response);
-    for (final header in headers) {
-      final lower = header.toLowerCase();
-      String? prefix;
-      if (lower.startsWith('session=')) {
-        prefix = 'session=';
-      } else if (lower.startsWith('_t=')) {
-        prefix = '_t=';
-      }
-      if (prefix == null) continue;
-
-      final value = header.substring(prefix.length).split(';').first;
-      if (value.isEmpty || value == 'del') {
-        return true;
-      }
-    }
-    return false;
+    return _readSessionCookieState(forceRefresh: true);
   }
 
   List<String> _flattenSetCookieHeaders(Response? response) {
@@ -690,7 +832,7 @@ mixin _AuthMixin on _NodeSeekClientBase {
     if (rawHeaders == null || rawHeaders.isEmpty) return const [];
 
     return rawHeaders
-        .map((str) => str.split(RegExp('(?<=)(,)(?=[^;]+?=)')))
+        .map((str) => str.split(_setCookieSplitRegex))
         .expand((cookie) => cookie)
         .where((cookie) => cookie.isNotEmpty)
         .toList(growable: false);
@@ -809,6 +951,7 @@ mixin _AuthMixin on _NodeSeekClientBase {
     // ===== 第一步：立即切断所有在途请求 =====
     // 先于 logout 执行，防止用户在失效状态下继续操作产生更多 403
     AuthSession().advance();
+    _invalidateSessionSnapshotCache();
 
     // 收集 _t cookie 诊断信息（不含实际值，仅状态）
     final jarTToken = await _cookieJar.getTToken();
@@ -849,14 +992,8 @@ mixin _AuthMixin on _NodeSeekClientBase {
   /// 除了检查本地 _t cookie，旧兼容路径还会做服务端验证。
   /// 网络异常时保守返回 true（保留本地状态）。
   Future<bool> isLoggedIn() async {
-    String? sessionValue;
-    for (final name in CookieJarService.sessionCookieNames) {
-      final value = await _cookieJar.getCookieValue(name);
-      if (value != null && value.isNotEmpty) {
-        sessionValue = value;
-        break;
-      }
-    }
+    final snapshot = await _readSessionCookieState(forceRefresh: true);
+    final sessionValue = snapshot.tToken ?? snapshot.forumSession;
     if (sessionValue == null || sessionValue.isEmpty) return false;
 
     final username = await _storage.read(key: NodeSeekClient._usernameKey);
@@ -913,6 +1050,7 @@ mixin _AuthMixin on _NodeSeekClientBase {
   void setToken(String tToken) {
     _tToken = tToken;
     _credentialsLoaded = false;
+    _invalidateSessionSnapshotCache();
   }
 
   /// 登录成功后通知监听者（应在预加载数据就绪后调用）
@@ -920,6 +1058,7 @@ mixin _AuthMixin on _NodeSeekClientBase {
   void onLoginSuccess(String tToken) {
     _tToken = tToken;
     _credentialsLoaded = false;
+    _invalidateSessionSnapshotCache();
     AuthIssueNoticeService.instance.clearSessionCookieRepairHint();
     _authStateController.add(null);
   }
@@ -960,6 +1099,7 @@ mixin _AuthMixin on _NodeSeekClientBase {
     }
 
     _tToken = token;
+    _invalidateSessionSnapshotCache();
     AuthSession().advance();
 
     await PreloadedDataService().refresh();
@@ -1181,6 +1321,9 @@ mixin _AuthMixin on _NodeSeekClientBase {
     _userSummaryCacheTime = null;
     await _storage.delete(key: NodeSeekClient._usernameKey);
     _credentialsLoaded = false;
+    _invalidateSessionSnapshotCache();
+    NodeSeekService(_dio).clearTopicCache();
+    NodeSeekService.resetSortByCache();
 
     // ===== 第五步：清除 Cookie（保留 cf_clearance）=====
     await _cookieSync.reset();

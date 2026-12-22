@@ -16,6 +16,18 @@ class StickerHandler {
   /// 短码正则：`(\D+)(\d+)`
   static final RegExp _shortcodePattern = RegExp(r'^(\D+)(\d+)$');
 
+  /// 预计算的短码 -> 完整 URL 映射（O(1) 查找）
+  static final Map<String, String> _shortcodeToUrl = _buildShortcodeToUrl();
+
+  /// 预计算的合法短码集合（O(1) 判定）
+  static final Set<String> _validShortcodes = Set<String>.unmodifiable(
+    _shortcodeToUrl.keys,
+  );
+
+  /// 预计算的分组 -> 短码列表映射（保持 bundle 原序）
+  static final Map<String, List<String>> _shortcodesByGroup =
+      _buildShortcodesByGroup();
+
   /// 解析短码，返回 `(group, number)`，失败返回 null
   static ({String group, String number})? parseShortcode(String raw) {
     final match = _shortcodePattern.firstMatch(raw);
@@ -29,35 +41,41 @@ class StickerHandler {
 
   /// 根据短码生成完整 URL；分组不认识或编号不在 `files` 里返回 null
   static String? resolveUrl(String shortcode) {
-    final parsed = parseShortcode(shortcode);
-    if (parsed == null) return null;
-    return _resolveUrlInternal(parsed.group, parsed.number);
+    return _shortcodeToUrl[shortcode];
   }
 
   /// 判断短码是否属于 NodeSeek 贴图
   static bool isSticker(String shortcode) {
-    return resolveUrl(shortcode) != null;
+    return _validShortcodes.contains(shortcode);
   }
 
-  /// 将一个 `{group}{number}` 短码解析成最终 URL。
-  static String? _resolveUrlInternal(String group, String number) {
-    final files = _stickerGroups[group];
-    if (files == null) return null;
-
-    // `emoji` 分组在 bundle 里 files 不带扩展名（视频），这里统一给它加 `.png`
-    // 对应 NodeSeek 服务端每个编号都同时存在 `.png` 静态封面的事实。
-    final isVideo = _videoGroups.contains(group);
-
-    for (final file in files) {
-      final fileBase = isVideo ? file : _stripExt(file);
-      if (fileBase == number) {
+  static Map<String, String> _buildShortcodeToUrl() {
+    final map = <String, String>{};
+    for (final entry in _stickerGroups.entries) {
+      final group = entry.key;
+      final isVideo = _videoGroups.contains(group);
+      for (final file in entry.value) {
+        final fileBase = isVideo ? file : _stripExt(file);
+        // `emoji` 分组在 bundle 里 files 不带扩展名（视频），统一拼 `.png` 用静态封面
         final fileName = isVideo ? '$file.png' : file;
-        return UrlHelper.resolveUrlWithCdn(
+        map['$group$fileBase'] = UrlHelper.resolveUrlWithCdn(
           '/static/image/sticker/$group/$fileName',
         );
       }
     }
-    return null;
+    return Map<String, String>.unmodifiable(map);
+  }
+
+  static Map<String, List<String>> _buildShortcodesByGroup() {
+    final map = <String, List<String>>{};
+    for (final entry in _stickerGroups.entries) {
+      final group = entry.key;
+      final isVideo = _videoGroups.contains(group);
+      map[group] = List<String>.unmodifiable(
+        entry.value.map((f) => '$group${isVideo ? f : _stripExt(f)}'),
+      );
+    }
+    return Map<String, List<String>>.unmodifiable(map);
   }
 
   static String _stripExt(String filename) {
@@ -148,10 +166,6 @@ class StickerHandler {
 
   /// 列出某个分组下所有贴图的短码（`{group}{number}`），按 bundle 原序。
   static List<String> shortcodesOf(String group) {
-    final files = _stickerGroups[group];
-    if (files == null) return const [];
-    return files
-        .map((f) => '$group${_videoGroups.contains(group) ? f : _stripExt(f)}')
-        .toList(growable: false);
+    return _shortcodesByGroup[group] ?? const [];
   }
 }

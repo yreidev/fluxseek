@@ -67,18 +67,16 @@ class NodeSeekDio {
     dio.interceptors.add(CronetFallbackInterceptor(dio));
 
     // 6. 重试拦截器 (dio_smart_retry)
+    // 仅对幂等 GET/HEAD 请求的瞬态网关错误 (502/503/504) 重试 1 次，
+    // 绝不重试写操作、HTTP 500（NodeSeek 用 500 表示 USER NOT FOUND）或已取消请求。
     if (enableRetry) {
       dio.interceptors.add(
         RetryInterceptor(
           dio: dio,
           logPrint: (msg) => debugPrint('[Dio Retry] $msg'),
-          retries: 0, // TODO: 调试完成后改回 3
-          retryDelays: const [
-            Duration(seconds: 1),
-            Duration(seconds: 2),
-            Duration(seconds: 4),
-          ],
-          retryableExtraStatuses: {429, 502, 503, 504},
+          retries: 1,
+          retryDelays: const [Duration(milliseconds: 600)],
+          retryEvaluator: shouldRetryIdempotentGet,
         ),
       );
     }
@@ -105,5 +103,22 @@ class NodeSeekDio {
     dio.interceptors.add(NetworkLogInterceptor());
 
     return dio;
+  }
+
+  static const Set<int> _retryableGatewayStatuses = {502, 503, 504};
+
+  /// 仅对幂等 GET/HEAD 请求的 502/503/504 瞬态网关错误重试。
+  @visibleForTesting
+  static bool shouldRetryIdempotentGet(DioException error, int attempt) {
+    final method = error.requestOptions.method.toUpperCase();
+    if (method != 'GET' && method != 'HEAD') return false;
+    if (error.type == DioExceptionType.cancel) return false;
+    if (error.requestOptions.cancelToken?.isCancelled ?? false) return false;
+    if (error.type == DioExceptionType.badResponse) {
+      final statusCode = error.response?.statusCode;
+      return statusCode != null &&
+          _retryableGatewayStatuses.contains(statusCode);
+    }
+    return false;
   }
 }

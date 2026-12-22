@@ -133,6 +133,32 @@ AdapterType _resolveAdapterType(
   return AdapterType.native;
 }
 
+/// Android 共享 CronetEngine 实例（跨多个 Dio 复用连接池、H2/HTTP3 QUIC 与 Brotli）
+CronetEngine? _sharedCronetEngine;
+
+CronetEngine _getOrCreateSharedCronetEngine() {
+  final existing = _sharedCronetEngine;
+  if (existing != null) return existing;
+
+  final baseHost = Uri.tryParse(AppConstants.baseUrl)?.host;
+  final engine = CronetEngine.build(
+    cacheMode: CacheMode.memory,
+    cacheMaxSize: 4 * 1024 * 1024,
+    enableHttp2: true,
+    enableQuic: true,
+    enableBrotli: true,
+    quicHints: [
+      if (baseHost != null && baseHost.isNotEmpty) (baseHost, 443, 443),
+    ],
+  );
+  _sharedCronetEngine = engine;
+  debugPrint(
+    '[DIO] Initialized shared CronetEngine '
+    '(H2=true, QUIC=true, Brotli=true, host=$baseHost)',
+  );
+  return engine;
+}
+
 /// 创建当前平台对应的 NativeAdapter
 HttpClientAdapter _createNativeAdapter() {
   if (Platform.isWindows) {
@@ -151,6 +177,15 @@ HttpClientAdapter _createNativeAdapter() {
     // 参见 https://github.com/dart-lang/native/issues/3011
     debugPrint('[DIO] Dynamic adapter -> IOHttpClientAdapter (macOS < 14)');
     return IOHttpClientAdapter();
+  }
+  if (Platform.isAndroid) {
+    // 共享 CronetEngine 且 closeEngine: false，避免单个 Dio 关闭时销毁全局连接池，
+    // 同时保留 cronetHttpNoPlay 与 CronetFallbackInterceptor 的既有降级语义。
+    debugPrint('[DIO] Dynamic adapter -> shared CronetAdapter');
+    return CronetAdapter(
+      _getOrCreateSharedCronetEngine(),
+      closeEngine: false,
+    );
   }
   if (Platform.isIOS || Platform.isMacOS) {
     // Release 模式: URLSession 默认会自动管理 Cookie（httpShouldSetCookies=true），
@@ -338,7 +373,7 @@ class _DynamicAdapter implements HttpClientAdapter {
     RequestOptions options,
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
-  ) {
+  ) async {
     if (_closed) {
       throw StateError(
         "Can't establish connection after the adapter was closed.",
